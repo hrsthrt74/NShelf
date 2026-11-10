@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- 深色：避免深色系统下启动时先闪一帧浅色 -->
+    <style name="Theme.NShelf" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#FF000000</item>
+    </style>
+</resources>

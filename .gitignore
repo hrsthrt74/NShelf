@@ -1,0 +1,35 @@
+*.iml
+.gradle
+/local.properties
+/.idea/caches
+/.idea/libraries
+/.idea/modules.xml
+/.idea/workspace.xml
+/.idea/navEditor.xml
+/.idea/assetWizardSettings.xml
+/.idea/deploymentTargetSelector.xml
+.idea/deploymentTargetSelector.xml
+/.idea/markdown.xml
+/.idea/deviceManager.xml
+/.kotlin/
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+
+# adb，不过这文件是咋来的
+adb
+
+# ai
+.vscode
+.agents
+.workbuddy
+.zcode
+/.zcodeignore
+
+# 签名文件
+*.jks
+*.keystore
+key.properties
