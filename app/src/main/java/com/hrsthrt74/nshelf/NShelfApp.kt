@@ -118,10 +118,7 @@ fun NShelfApp() {
                                 onRefresh = { transfer.probe(silent = false) },
                                 onOpenWifiSettings = { openWifiSettings(context) },
                                 onReconnect = transfer::reconnect,
-                                onToggle = transfer::toggleSelection,
-                                onSelectAll = transfer::selectAll,
-                                onClearSelection = transfer::clearSelection,
-                                onDownload = transfer::download,
+                                onRetryDownload = transfer::download,
                                 onCancelDownload = transfer::cancelDownload,
                                 onGoGallery = {
                                     gallery.refresh()

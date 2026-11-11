@@ -60,9 +60,10 @@ data class TransferUiState(
     val message: String? = null,
     /** 需要用户去系统 Wi-Fi 设置里手动连的网络名。 */
     val pendingSsid: String? = null,
-    val selected: Set<String> = emptySet(),
     val download: DownloadProgress? = null,
     val result: DownloadResult? = null,
+    /** 用户手动点了「取消」：既没有进度也不是正常结束，用来把「再传一次」露出来。 */
+    val cancelled: Boolean = false,
     /** 系统里有 VPN 在跑时置位：它会把发往 192.168.0.1 的流量也带走。 */
     val vpnActive: Boolean = false,
     /** 上一次扫码拿到的热点名，用来在失败后一键重连，不必重新扫码。 */
@@ -81,6 +82,14 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
         private set
 
     private var downloadJob: Job? = null
+
+    /**
+     * 已经自动传过的那批文件名。
+     *
+     * 连上之后是自动开传的，所以必须记住「这一批传过了」：
+     * 否则每次回到前台 `probe()` 重读一遍列表，就会把同样的东西再下一遍。
+     */
+    private var autoDownloadedShare: Set<String>? = null
 
     /** 当前请求要走的网络（Switch 那条）。null 表示还没连上。 */
     private var activeNetwork: Network? = null
@@ -303,7 +312,7 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                 try {
                     val session = SwitchApi.fetchSession()
                     val names = session.items.map { it.fileName }.toSet()
-                    // 同一批分享再探一次时保留下载结果，否则「已保存 N 项 / 去图库」会被刷没
+                    // 探测到的是不是上一次那批文件：是的话所有「已下载」相关状态都得留着
                     val sameShare = names == state.session?.items?.map { it.fileName }?.toSet()
                     Log.i("NShelfTransfer", "$transport 读到 data.json 了（第 $attempt 次尝试）")
                     state = state.copy(
@@ -312,10 +321,13 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                         session = session,
                         message = null,
                         pendingSsid = null,
+                        // 同一批分享再探一次时保留下载结果，否则「已保存 N 项 / 去图库」会被刷没
                         result = if (sameShare) state.result else null,
-                        // 默认全选：多数情况下用户就是想把这一次分享的都拿走
-                        selected = if (sameShare) state.selected else names,
+                        cancelled = if (sameShare) state.cancelled else false,
                     )
+                    // Switch 那边是「挑好了再分享」，扫到列表就等于用户已经确认过要传这些，
+                    // 所以这里直接开传，不再让用户点一次「下载」。
+                    autoDownload(names)
                     return
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -344,26 +356,31 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun toggleSelection(fileName: String) {
-        val selected = state.selected
-        state = state.copy(
-            selected = if (fileName in selected) selected - fileName else selected + fileName,
-        )
+    /**
+     * 连接成功、拿到分享列表后就立刻开始下载。
+     *
+     * 这里是「不再二次确认」的落点：用户是在 Switch 相册里挑完才点「发送到智能设备」的，
+     * 扫到列表就等价于已经确认过要传这些内容，再让他点一次按钮纯属多余。
+     *
+     * 同一批文件只自动传一次 —— 回到前台 `probe()` 会重新读一遍列表，
+     * 不挡一下就会把已经下过的内容反复往相册里塞。
+     */
+    private fun autoDownload(names: Set<String>) {
+        if (names.isEmpty()) return
+        if (names == autoDownloadedShare) return
+        autoDownloadedShare = names
+        download()
     }
 
-    fun selectAll() {
-        val session = state.session ?: return
-        state = state.copy(selected = session.items.map { it.fileName }.toSet())
-    }
-
-    fun clearSelection() {
-        state = state.copy(selected = emptySet())
-    }
-
+    /**
+     * 把这次分享的内容全部下载下来。
+     *
+     * 已经没有「选中」这一步了，所以直接照单全收；结果卡片里的「再传一次」也走这里。
+     */
     fun download() {
         val session = state.session ?: return
         if (state.downloading) return
-        val targets = session.items.filter { it.fileName in state.selected }
+        val targets = session.items
         if (targets.isEmpty()) return
 
         val resolver = getApplication<Application>().contentResolver
@@ -371,7 +388,7 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
         downloadJob = viewModelScope.launch {
             var succeeded = 0
             val failures = mutableListOf<String>()
-            state = state.copy(result = null, message = null)
+            state = state.copy(result = null, message = null, cancelled = false)
             try {
                 targets.forEachIndexed { index, item ->
                     state = state.copy(
@@ -410,6 +427,11 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                     download = null,
                     result = DownloadResult(succeeded, failures.size, failures),
                 )
+            } catch (stop: CancellationException) {
+                // 用户点了「取消」：进度条收掉，同时留个标记 ——
+                // 下载按钮已经删了，不把这个状态露出来，这一页就再没有能继续的操作了。
+                state = state.copy(download = null, cancelled = true)
+                throw stop
             } finally {
                 if (state.downloading) state = state.copy(download = null)
             }

@@ -2,8 +2,6 @@ package com.hrsthrt74.nshelf.ui.transfer
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -61,17 +59,13 @@ fun TransferPage(
     onRefresh: () -> Unit,
     onOpenWifiSettings: () -> Unit,
     onReconnect: () -> Unit,
-    onToggle: (String) -> Unit,
-    onSelectAll: () -> Unit,
-    onClearSelection: () -> Unit,
-    onDownload: () -> Unit,
+    onRetryDownload: () -> Unit,
     onCancelDownload: () -> Unit,
     onGoGallery: () -> Unit,
 ) {
     val session = state.session
     MochiLargeTitleScaffold(
         title = "传输",
-        subtitle = session?.let { "来自 ${it.consoleName}" } ?: "把 Switch 相册里的截图和视频取回手机",
         actions = {
             MochiBarIconButton(onClick = onRefresh, contentKey = "transfer.refresh") {
                 MochiIonicon("refresh", contentDescription = "重新检查连接")
@@ -94,23 +88,20 @@ fun TransferPage(
         }
         ActionCard(state = state, onScan = onScan, onRefresh = onRefresh)
         if (session == null) {
-            HowToCard()
+//            HowToCard()
         }
         if (session != null && session.count > 0) {
-            MediaCard(
-                items = session.items,
-                selected = state.selected,
-                locked = state.downloading,
-                onToggle = onToggle,
-                onSelectAll = onSelectAll,
-                onClearSelection = onClearSelection,
-            )
-            DownloadCard(
-                state = state,
-                onDownload = onDownload,
-                onCancelDownload = onCancelDownload,
-                onGoGallery = onGoGallery,
-            )
+            // 这批内容在 Switch 上就已经挑好了，这里只当预览用，不再让用户勾选
+            MediaCard(items = session.items)
+            // 下载是连上之后自动开始的：这张卡片只在「正在下载 / 有结果 / 被取消」时才需要出现
+            if (state.downloading || state.result != null || state.cancelled) {
+                DownloadCard(
+                    state = state,
+                    onRetryDownload = onRetryDownload,
+                    onCancelDownload = onCancelDownload,
+                    onGoGallery = onGoGallery,
+                )
+            }
         }
     }
 }
@@ -310,34 +301,25 @@ private fun HowToCard() {
 private fun ActionCard(state: TransferUiState, onScan: () -> Unit, onRefresh: () -> Unit) {
     MochiListCard {
         MochiListRow(
-            title = "扫码连接 Switch",
-            subtitle = "扫 Switch 屏幕上的第一张二维码",
+            title = "扫码连接",
             leading = { MochiIonicon("qr-code", size = 22.dp) },
             chevron = true,
             enabled = !state.downloading,
             onClick = onScan,
         )
-        MochiListRow(
-            title = "重新检查连接",
-            leading = { MochiIonicon("refresh", size = 22.dp) },
-            loading = state.busy,
-            enabled = !state.busy && !state.downloading,
-            onClick = onRefresh,
-        )
+//        MochiListRow(
+//            title = "重新检查连接",
+//            leading = { MochiIonicon("refresh", size = 22.dp) },
+//            loading = state.busy,
+//            enabled = !state.busy && !state.downloading,
+//            onClick = onRefresh,
+//        )
     }
 }
 
 @Composable
-private fun MediaCard(
-    items: List<SwitchMediaItem>,
-    selected: Set<String>,
-    locked: Boolean,
-    onToggle: (String) -> Unit,
-    onSelectAll: () -> Unit,
-    onClearSelection: () -> Unit,
-) {
+private fun MediaCard(items: List<SwitchMediaItem>) {
     val styles = MochiTheme.textStyles
-    val scheme = MochiTheme.colorScheme
     MochiListCard {
         Column(
             Modifier
@@ -345,18 +327,8 @@ private fun MediaCard(
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("本次 ${items.size} 项", style = styles.titleSmall)
-                Spacer(Modifier.weight(1f))
-                MochiButton(
-                    onClick = if (selected.size == items.size) onClearSelection else onSelectAll,
-                    enabled = !locked,
-                    style = MochiButtonStyle.Text,
-                    minHeight = 32.dp,
-                ) {
-                    Text(if (selected.size == items.size) "取消全选" else "全选")
-                }
-            }
+            // 只报一下这次传了多少项，挑拣的事在 Switch 上已经做完了
+            Text("本次 ${items.size} 项", style = styles.titleSmall)
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val spacing = 10.dp
                 val columns = 2
@@ -366,35 +338,16 @@ private fun MediaCard(
                     verticalArrangement = Arrangement.spacedBy(spacing),
                 ) {
                     items.forEach { item ->
-                        MediaTile(
-                            item = item,
-                            selected = item.fileName in selected,
-                            locked = locked,
-                            width = tileWidth,
-                            onToggle = { onToggle(item.fileName) },
-                        )
+                        MediaTile(item = item, width = tileWidth)
                     }
                 }
-            }
-            if (selected.isEmpty()) {
-                Text(
-                    "点一下选中要下载的项目",
-                    style = styles.footnote,
-                    color = scheme.onSurfaceVariant,
-                )
             }
         }
     }
 }
 
 @Composable
-private fun MediaTile(
-    item: SwitchMediaItem,
-    selected: Boolean,
-    locked: Boolean,
-    width: Dp,
-    onToggle: () -> Unit,
-) {
+private fun MediaTile(item: SwitchMediaItem, width: Dp) {
     val scheme = MochiTheme.colorScheme
     val shape = RoundedCornerShape(14.dp)
     Box(
@@ -402,8 +355,7 @@ private fun MediaTile(
             .width(width)
             .aspectRatio(SCREENSHOT_ASPECT)
             .clip(shape)
-            .background(scheme.surfaceContainerHigh)
-            .clickable(enabled = !locked, onClick = onToggle),
+            .background(scheme.surfaceContainerHigh),
     ) {
         if (item.isVideo) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -450,30 +402,13 @@ private fun MediaTile(
                 .align(Alignment.BottomStart)
                 .padding(horizontal = 8.dp, vertical = 6.dp),
         )
-        Box(
-            Modifier
-                .align(Alignment.TopEnd)
-                .padding(6.dp)
-                .size(22.dp)
-                .clip(CircleShape)
-                .background(if (selected) scheme.primary else Color.Black.copy(alpha = 0.35f))
-                .border(1.5.dp, Color.White.copy(alpha = 0.9f), CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (selected) {
-                MochiIonicon("checkmark", size = 13.dp, tint = scheme.onPrimary, optical = false)
-            }
-        }
-        if (selected) {
-            Box(Modifier.fillMaxSize().border(3.dp, scheme.primary, shape))
-        }
     }
 }
 
 @Composable
 private fun DownloadCard(
     state: TransferUiState,
-    onDownload: () -> Unit,
+    onRetryDownload: () -> Unit,
     onCancelDownload: () -> Unit,
     onGoGallery: () -> Unit,
 ) {
@@ -488,86 +423,69 @@ private fun DownloadCard(
                 .padding(horizontal = 18.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            when {
-                download != null -> {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "正在下载 ${download.index + 1}/${download.total}",
-                            style = styles.titleSmall,
-                        )
-                        Spacer(Modifier.weight(1f))
-                        Text(
-                            "${(download.overall * 100).toInt()}%",
-                            style = styles.subhead,
-                            color = scheme.onSurfaceVariant,
-                        )
-                    }
-                    MochiProgressBar(progress = download.overall)
+            if (download != null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        download.fileName,
-                        style = styles.footnote,
-                        color = scheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    MochiButton(
-                        onClick = onCancelDownload,
-                        modifier = Modifier.fillMaxWidth(),
-                        style = MochiButtonStyle.Tonal,
-                    ) {
-                        Text("取消")
-                    }
-                }
-
-                result != null -> {
-                    Text(
-                        if (result.failed == 0) {
-                            "已保存 ${result.succeeded} 项到相册"
-                        } else {
-                            "成功 ${result.succeeded} 项 · 失败 ${result.failed} 项"
-                        },
+                        "正在下载 ${download.index + 1}/${download.total}",
                         style = styles.titleSmall,
                     )
-                    if (result.failures.isNotEmpty()) {
-                        Text(
-                            result.failures.first(),
-                            style = styles.footnote,
-                            color = scheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        MochiButton(
-                            onClick = onGoGallery,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text("去图库")
-                        }
-                        MochiButton(
-                            onClick = onDownload,
-                            modifier = Modifier.weight(1f),
-                            enabled = state.selected.isNotEmpty(),
-                            style = MochiButtonStyle.Tonal,
-                        ) {
-                            Text("再传一次")
-                        }
-                    }
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        "${(download.overall * 100).toInt()}%",
+                        style = styles.subhead,
+                        color = scheme.onSurfaceVariant,
+                    )
                 }
-
-                else -> {
+                MochiProgressBar(progress = download.overall)
+                Text(
+                    download.fileName,
+                    style = styles.footnote,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                MochiButton(
+                    onClick = onCancelDownload,
+                    modifier = Modifier.fillMaxWidth(),
+                    style = MochiButtonStyle.Tonal,
+                ) {
+                    Text("取消")
+                }
+            } else {
+                // 走到这里只有两种结局：传完了，或者用户自己点了取消
+                Text(
+                    when {
+                        result == null -> "已停止下载"
+                        result.failed == 0 -> "已保存 ${result.succeeded} 项到相册"
+                        else -> "成功 ${result.succeeded} 项 · 失败 ${result.failed} 项"
+                    },
+                    style = styles.titleSmall,
+                )
+                val failure = result?.failures?.firstOrNull()
+                if (failure != null) {
+                    Text(
+                        failure,
+                        style = styles.footnote,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     MochiButton(
-                        onClick = onDownload,
-                        modifier = Modifier.fillMaxWidth(),
-                        enabled = state.selected.isNotEmpty(),
+                        onClick = onGoGallery,
+                        modifier = Modifier.weight(1f),
                     ) {
-                        Text(
-                            if (state.selected.isEmpty()) {
-                                "先选几项"
-                            } else {
-                                "下载选中 ${state.selected.size} 项"
-                            },
-                        )
+                        Text("去图库")
+                    }
+                    // 传失败或者中途取消时补一次，不用重新扫码
+                    MochiButton(
+                        onClick = onRetryDownload,
+                        modifier = Modifier.weight(1f),
+                        enabled = (state.session?.count ?: 0) > 0,
+                        style = MochiButtonStyle.Tonal,
+                    ) {
+                        Text("再传一次")
                     }
                 }
             }
