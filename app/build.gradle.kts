@@ -53,6 +53,9 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
 
+    // 设置：DataStore（取代 SharedPreferences，以后设置页复用同一个文件）
+    implementation(libs.androidx.datastore.preferences)
+
     // 网络：Switch 的 HTTP 服务一次只吃一个请求，用单一 Dispatcher 串行化
     implementation(libs.okhttp)
 

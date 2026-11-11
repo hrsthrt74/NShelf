@@ -57,12 +57,19 @@ data class TransferUiState(
     val phase: LinkPhase = LinkPhase.Idle,
     val busy: Boolean = false,
     val session: SwitchSession? = null,
+    /**
+     * 这次失败的原因（一句话，可以带 ssid、系统报错这类只有这里才知道的细节）。
+     *
+     * 只给 UI 的失败弹窗读：页面只在 `phase == Failed` 时展示它。
+     * 呈现类的短文案 ——「正在连接热点」「正在下载 2/5」这些 —— 由页面自己写，别往这里塞：
+     * 塞进来也没人显示，同一个意思两边各存一份，迟早会不一致。
+     */
     val message: String? = null,
     /** 需要用户去系统 Wi-Fi 设置里手动连的网络名。 */
     val pendingSsid: String? = null,
     val download: DownloadProgress? = null,
     val result: DownloadResult? = null,
-    /** 用户手动点了「取消」：既没有进度也不是正常结束，用来把「再传一次」露出来。 */
+    /** 用户手动点了「取消」：既没有进度也不是正常结束，卡片标题据此显示「已停止下载」。 */
     val cancelled: Boolean = false,
     /** 系统里有 VPN 在跑时置位：它会把发往 192.168.0.1 的流量也带走。 */
     val vpnActive: Boolean = false,
@@ -118,7 +125,7 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                         // 让「重新连接 xxx」那张卡片出现，不用重新扫码
                         pendingSsid = state.lastSsid,
                         result = null,
-                        message = "和 Switch 的连接断开了，它可能已经退出「发送到智能设备」。重新扫码，或者点下面的按钮重连。",
+                        message = "与 Switch 的连接已断开。它可能已经退出「发送到智能设备」。",
                     )
                 }
             }
@@ -144,7 +151,9 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                     phase = LinkPhase.Idle,
                     session = null,
                     result = null,
-                    message = if (!silent && wifiEnabled) "当前没连 switch_ 热点，先扫码连接。" else null,
+                    // 回到 Idle 说明上一轮的失败已经过去了，顺手清掉诊断；
+                    // 「没连上热点」这句提示归页面写（它知道当前该摆什么口径）
+                    message = null,
                     wifiEnabled = wifiEnabled,
                     vpnActive = hotspot.vpnActive(),
                 )
@@ -157,8 +166,7 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                 state = state.copy(
                     busy = false,
                     phase = LinkPhase.Failed,
-                    message = "缺「本地网络」权限：系统会拦掉所有发往 192.168.0.1 的请求，" +
-                        "热点连着也读不到列表。到系统设置里给 NShelf 打开它。",
+                    message = NEEDS_LOCAL_NETWORK,
                 )
                 return@launch
             }
@@ -180,7 +188,7 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                     pendingSsid = credentials.ssid,
                     lastSsid = credentials.ssid,
                     wifiEnabled = false,
-                    message = "Wi-Fi 是关着的。打开 Wi-Fi 才能连上 ${credentials.ssid}。",
+                    message = "WLAN 是关着的，连不上 ${credentials.ssid}。",
                 )
                 return@launch
             }
@@ -192,7 +200,7 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                     phase = LinkPhase.Failed,
                     pendingSsid = credentials.ssid,
                     lastSsid = credentials.ssid,
-                    message = "「附近的设备」权限被关掉了，系统不允许 App 连 Wi-Fi。" +
+                    message = "「附近的设备」权限被关掉了，系统不允许 App 连 WLAN。" +
                         "到系统设置里给 NShelf 打开这个权限，再扫一次码。",
                 )
                 return@launch
@@ -205,15 +213,15 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                     phase = LinkPhase.Failed,
                     pendingSsid = credentials.ssid,
                     lastSsid = credentials.ssid,
-                    message = "缺「本地网络」权限：系统会拦掉所有发往 192.168.0.1 的请求，" +
-                        "表现就是热点连上了却一直读不到列表。到系统设置里给 NShelf 打开它再试。",
+                    message = NEEDS_LOCAL_NETWORK,
                 )
                 return@launch
             }
             state = state.copy(
                 busy = true,
                 phase = LinkPhase.Connecting,
-                message = "在系统弹窗里点「连接」",
+                // 开新一轮连接：把上一轮的失败诊断清掉，免得失败弹窗拿旧文案再来一次
+                message = null,
                 pendingSsid = null,
                 lastSsid = credentials.ssid,
                 vpnActive = hotspot.vpnActive(),
@@ -222,7 +230,7 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
             when (val outcome = hotspot.connect(credentials.ssid, credentials.password)) {
                 is HotspotResult.Connected -> {
                     applyNetwork(outcome.network)
-                    state = state.copy(phase = LinkPhase.Reading, message = "热点已连上，正在读取分享列表")
+                    state = state.copy(phase = LinkPhase.Reading)
                     loadSession(silent = false, hotspotReady = true)
                 }
 
@@ -244,7 +252,7 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                         phase = LinkPhase.Failed,
                         pendingSsid = credentials.ssid,
                         message = "系统扫不到 ${credentials.ssid}。确认 Switch 还停在「发送到智能设备」那一屏；" +
-                            "如果手机自己开着个人热点，先关掉它——多数机型热点和 Wi-Fi 不能同时工作。",
+                            "如果手机自己开着个人热点，先关掉它——多数机型热点和 WLAN 不能同时工作。",
                     )
                 }
 
@@ -256,9 +264,9 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                         busy = false,
                         phase = LinkPhase.Failed,
                         pendingSsid = credentials.ssid,
-                        message = "系统的 Wi-Fi 请求卡住了：既没弹确认框，也没有失败回调。" +
-                            "可以到系统 Wi-Fi 设置里手动连 ${credentials.ssid}；" +
-                            "如果设置里也连不上，把 Wi-Fi 关掉再打开一次——这一步能清掉系统里卡住的请求，不用重启手机。",
+                        message = "系统的 WLAN 请求卡住了：既没弹确认框，也没有失败回调。" +
+                            "可以到系统 WLAN 设置里手动连 ${credentials.ssid}；" +
+                            "如果设置里也连不上，把 WLAN 关掉再打开一次——这一步能清掉系统里卡住的请求，不用重启手机。",
                     )
                 }
 
@@ -269,7 +277,7 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                         phase = LinkPhase.Failed,
                         pendingSsid = credentials.ssid,
                         message = "系统里积压了太多网络请求，拒绝了这次连接。" +
-                            "把 Wi-Fi 关掉再打开一次就能清干净，然后重新扫码。",
+                            "把 WLAN 关掉再打开一次就能清干净，然后重新扫码。",
                     )
                 }
 
@@ -280,7 +288,7 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                         busy = false,
                         phase = LinkPhase.Failed,
                         pendingSsid = credentials.ssid,
-                        message = "这次连接没有成功（确认框被取消，或者关联失败）。可以重试，或者到系统 Wi-Fi 设置里手动连接 ${credentials.ssid}。",
+                        message = "这次连接没有成功（确认框被取消，或者关联失败）。可以重试，或者到系统 WLAN 设置里手动连接 ${credentials.ssid}。",
                     )
                 }
             }
@@ -375,7 +383,7 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
     /**
      * 把这次分享的内容全部下载下来。
      *
-     * 已经没有「选中」这一步了，所以直接照单全收；结果卡片里的「再传一次」也走这里。
+     * 已经没有「选中」这一步了，所以直接照单全收：读到分享列表就自动开传。
      */
     fun download() {
         val session = state.session ?: return
@@ -483,6 +491,16 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
     }
 
     private companion object {
+        /**
+         * 缺「本地网络」权限的说明。
+         *
+         * `probe()` 和 `connect()` 都会碰到这种情况，所以只写一份 —— 之前两处各写一遍，
+         * 措辞还不一样。Android 16+ 访问 192.168.x.x 必须有这个权限，
+         * 没有的话包会被系统静默丢掉，看起来就像 Switch 不回话。
+         */
+        const val NEEDS_LOCAL_NETWORK = "缺「本地网络」权限：系统会拦掉所有发往 192.168.0.1 的请求，" +
+            "热点连着也读不到列表。到系统设置里给 NShelf 打开它。"
+
         /**
          * 传输方式的尝试顺序。
          *
