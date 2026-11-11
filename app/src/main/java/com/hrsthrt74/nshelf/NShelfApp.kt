@@ -107,6 +107,7 @@ fun NShelfApp() {
                     RouteRoot -> MochiTabScaffold(
                         items = tabs,
                         state = tabState,
+                        collapseOnScroll = false,
                         // 用户点/滑到图库时重读一次
                         onSelect = { index -> if (index == 1) gallery.refresh() },
                     ) { page ->
