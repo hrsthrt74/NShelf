@@ -89,9 +89,9 @@ fun NShelfApp() {
                     MochiTabItem(
                         label = "图库",
                         selectedIcon = { tint ->
-                            MochiIonicon("images", style = MochiIconStyle.Filled, tint = tint)
+                            MochiIonicon("file-tray", style = MochiIconStyle.Filled, tint = tint)
                         },
-                        icon = { tint -> MochiIonicon("images", tint = tint) },
+                        icon = { tint -> MochiIonicon("file-tray", tint = tint) },
                     ),
                 )
             }
