@@ -82,8 +82,39 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
 
     private var downloadJob: Job? = null
 
+    /** 当前请求要走的网络（Switch 那条）。null 表示还没连上。 */
+    private var activeNetwork: Network? = null
+
     /** 记住上次扫码的账号密码，Switch 重启分享后可以一键重连而不用重扫。 */
     private var lastCredentials: WifiCredentials? = null
+
+    init {
+        // 连上之后网络又断了（Switch 退了分享、热点消失）。
+        // 这里必须立刻把进程绑定摘掉：bindProcessToNetwork 是进程级的，网络死了还不解绑，
+        // 之后进程里所有 socket 都会被钉在一条不存在的 netId 上 ——
+        // 现象就是怎么刷新都超时，只能杀进程或重启手机。
+        hotspot.onNetworkLost = {
+            viewModelScope.launch {
+                Log.w("NShelfTransfer", "和 Switch 的热点断开了，清掉网络绑定")
+                // 不管当时在干什么，进程绑定都必须先摘掉：
+                // 挂着一条死网络，之后所有请求都会静默超时。
+                applyNetwork(null)
+                // 还在「连接中 / 读取中」就掉线的话，交给 connect() 自己的失败分支，
+                // 这里只处理「已经能用了才开始掉」的情况。
+                if (state.phase == LinkPhase.Ready) {
+                    state = state.copy(
+                        busy = false,
+                        phase = LinkPhase.Failed,
+                        session = null,
+                        // 让「重新连接 xxx」那张卡片出现，不用重新扫码
+                        pendingSsid = state.lastSsid,
+                        result = null,
+                        message = "和 Switch 的连接断开了，它可能已经退出「发送到智能设备」。重新扫码，或者点下面的按钮重连。",
+                    )
+                }
+            }
+        }
+    }
 
     /**
      * 探一下 `192.168.0.1` 通不通。
@@ -112,6 +143,16 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
             }
 
             state = state.copy(busy = true, vpnActive = hotspot.vpnActive(), wifiEnabled = true)
+            // 权限缺了就别试了：四种方式都会白等 20 秒，最后给个看不懂的超时
+            if (!hotspot.hasLocalNetworkPermission()) {
+                state = state.copy(
+                    busy = false,
+                    phase = LinkPhase.Failed,
+                    message = "缺「本地网络」权限：系统会拦掉所有发往 192.168.0.1 的请求，" +
+                        "热点连着也读不到列表。到系统设置里给 NShelf 打开它。",
+                )
+                return@launch
+            }
             applyNetwork(hotspot.wifiNetwork())
             loadSession(silent = silent)
         }
@@ -134,6 +175,32 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                 )
                 return@launch
             }
+            if (!hotspot.hasWifiPermission()) {
+                // 没有「附近的设备」权限时，系统不会给你连 Wi-Fi，而且多半只安静地回一个
+                // onUnavailable —— 看起来就像「扫不到热点」，很容易误判成 Switch 那边的问题。
+                state = state.copy(
+                    busy = false,
+                    phase = LinkPhase.Failed,
+                    pendingSsid = credentials.ssid,
+                    lastSsid = credentials.ssid,
+                    message = "「附近的设备」权限被关掉了，系统不允许 App 连 Wi-Fi。" +
+                        "到系统设置里给 NShelf 打开这个权限，再扫一次码。",
+                )
+                return@launch
+            }
+            if (!hotspot.hasLocalNetworkPermission()) {
+                // Android 16+ 访问 192.168.x.x 必须有这个权限，没有的话包会被系统静默丢掉，
+                // 连上热点也会一直超时 —— 这种失败最容易背锅给 Switch。
+                state = state.copy(
+                    busy = false,
+                    phase = LinkPhase.Failed,
+                    pendingSsid = credentials.ssid,
+                    lastSsid = credentials.ssid,
+                    message = "缺「本地网络」权限：系统会拦掉所有发往 192.168.0.1 的请求，" +
+                        "表现就是热点连上了却一直读不到列表。到系统设置里给 NShelf 打开它再试。",
+                )
+                return@launch
+            }
             state = state.copy(
                 busy = true,
                 phase = LinkPhase.Connecting,
@@ -147,7 +214,7 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                 is HotspotResult.Connected -> {
                     applyNetwork(outcome.network)
                     state = state.copy(phase = LinkPhase.Reading, message = "热点已连上，正在读取分享列表")
-                    loadSession(silent = false, attempts = 3, hotspotReady = true)
+                    loadSession(silent = false, hotspotReady = true)
                 }
 
                 is HotspotResult.Denied -> {
@@ -172,14 +239,28 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                     )
                 }
 
-                HotspotResult.Timeout -> {
+                HotspotResult.Stuck -> {
+                    // 系统那条请求卡住了：弹窗没出现，或者点了「连接」也没反应。
+                    // App 这边已经清干净了，但系统那边还挂着 —— 只能靠用户手动连 / 开关一次 Wi-Fi 清掉。
                     applyNetwork(hotspot.wifiNetwork())
-
                     state = state.copy(
                         busy = false,
                         phase = LinkPhase.Failed,
                         pendingSsid = credentials.ssid,
-                        message = "等系统确认框超时了。也可以到系统设置里手动连接 ${credentials.ssid}。",
+                        message = "系统的 Wi-Fi 请求卡住了：既没弹确认框，也没有失败回调。" +
+                            "可以到系统 Wi-Fi 设置里手动连 ${credentials.ssid}；" +
+                            "如果设置里也连不上，把 Wi-Fi 关掉再打开一次——这一步能清掉系统里卡住的请求，不用重启手机。",
+                    )
+                }
+
+                HotspotResult.TooManyRequests -> {
+                    applyNetwork(hotspot.wifiNetwork())
+                    state = state.copy(
+                        busy = false,
+                        phase = LinkPhase.Failed,
+                        pendingSsid = credentials.ssid,
+                        message = "系统里积压了太多网络请求，拒绝了这次连接。" +
+                            "把 Wi-Fi 关掉再打开一次就能清干净，然后重新扫码。",
                     )
                 }
 
@@ -198,12 +279,6 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
     }
 
     /**
-     * 拉一次 `data.json`。
-     *
-     * 刚连上热点时链路刚起来，DHCP / ARP 可能还没通，第一次打 192.168.0.1 常常失败，
-     * 所以 [attempts] > 1 时会在失败后等一会儿重试。
-     */
-    /**
      * 用上次扫码的账号密码重连一次。
      *
      * 用在「Switch 那边重启了分享会话」之后：热点会换一张新网络，旧的那张已经作废，
@@ -213,31 +288,42 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
         lastCredentials?.let(::connect)
     }
 
-    private suspend fun loadSession(silent: Boolean, attempts: Int = 1, hotspotReady: Boolean = false) {
+    /**
+     * 依次试几种「把请求送进 Switch 那条网络」的方式，哪种能通就用哪种。
+     *
+     * 这不是过度设计。实测同一台手机上：把进程 `bindProcessToNetwork` 钉过去之后，
+     * TCP 包会彻底发不出去（ping 得通、HTTP 永远 5 秒超时）；换个绑定方式就正常。
+     * 挑中的方式会留在 [Http.transport]，后面的缩略图和下载都跟着用它。
+     */
+    private suspend fun loadSession(silent: Boolean, hotspotReady: Boolean = false) {
         var lastError: Throwable? = null
-        for (attempt in 1..attempts) {
-            try {
-                val session = SwitchApi.fetchSession()
-                val names = session.items.map { it.fileName }.toSet()
-                // 同一批分享再探一次时保留下载结果，否则「已保存 N 项 / 去图库」会被刷没
-                val sameShare = names == state.session?.items?.map { it.fileName }?.toSet()
-                state = state.copy(
-                    busy = false,
-                    phase = LinkPhase.Ready,
-                    session = session,
-                    message = null,
-                    pendingSsid = null,
-                    result = if (sameShare) state.result else null,
-                    // 默认全选：多数情况下用户就是想把这一次分享的都拿走
-                    selected = if (sameShare) state.selected else names,
-                )
-                return
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Throwable) {
-                lastError = error
-                Log.w("NShelfTransfer", "第 $attempt/$attempts 次拉取 data.json 失败：${error.message}")
-                if (attempt < attempts) delay(900L * attempt)
+        for ((transport, attempts) in TRANSPORT_PLAN) {
+            applyTransport(transport)
+            for (attempt in 1..attempts) {
+                try {
+                    val session = SwitchApi.fetchSession()
+                    val names = session.items.map { it.fileName }.toSet()
+                    // 同一批分享再探一次时保留下载结果，否则「已保存 N 项 / 去图库」会被刷没
+                    val sameShare = names == state.session?.items?.map { it.fileName }?.toSet()
+                    Log.i("NShelfTransfer", "$transport 读到 data.json 了（第 $attempt 次尝试）")
+                    state = state.copy(
+                        busy = false,
+                        phase = LinkPhase.Ready,
+                        session = session,
+                        message = null,
+                        pendingSsid = null,
+                        result = if (sameShare) state.result else null,
+                        // 默认全选：多数情况下用户就是想把这一次分享的都拿走
+                        selected = if (sameShare) state.selected else names,
+                    )
+                    return
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Throwable) {
+                    lastError = error
+                    Log.w("NShelfTransfer", "$transport 第 $attempt/$attempts 次失败：${error.message}")
+                    if (attempt < attempts) delay(600L)
+                }
             }
         }
 
@@ -347,16 +433,45 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
         applyNetwork(null)
     }
 
-    /** 请求路由和进程默认网络一起切到某个 Wi-Fi；传 null 回到系统默认。 */
+    /**
+     * 网络换了：记住它，并按当前传输方式重新绑一次。
+     *
+     * 传 null 表示回到系统默认路由。
+     */
     private fun applyNetwork(network: Network?) {
-        Http.bind(network?.socketFactory)
-        hotspot.bindProcessTo(network)
+        activeNetwork = network
+        applyTransport(Http.transport)
+    }
+
+    /**
+     * 换一种把请求送上 Switch 那条网络的方式，并重新绑定。
+     *
+     * 只有 [Http.Transport.ProcessBound] 需要动进程默认网络，其余方式一律不碰 ——
+     * 进程级绑定在部分 ROM 上会让 TCP 包发不出去。
+     */
+    private fun applyTransport(transport: Http.Transport) {
+        Http.bind(activeNetwork, transport)
+        hotspot.bindProcessTo(if (transport == Http.Transport.ProcessBound) activeNetwork else null)
     }
 
     override fun onCleared() {
         hotspot.release()
         applyNetwork(null)
         super.onCleared()
+    }
+
+    private companion object {
+        /**
+         * 传输方式的尝试顺序。
+         *
+         * [Http.Transport.SocketFactory] 给两次机会：刚连上热点时 ARP 可能还没通，
+         * 第一次失败很常见。剩下两种各给一次，够用且不至于让用户等太久。
+         */
+        val TRANSPORT_PLAN = listOf(
+            Http.Transport.SocketFactory to 2,
+            Http.Transport.ProcessBound to 1,
+            Http.Transport.UrlConnection to 1,
+        )
     }
 }
 

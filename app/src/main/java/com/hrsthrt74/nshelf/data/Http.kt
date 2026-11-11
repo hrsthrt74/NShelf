@@ -1,11 +1,9 @@
 package com.hrsthrt74.nshelf.data
 
-import com.hrsthrt74.nshelf.data.Http.bind
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import java.net.Proxy
 import java.util.concurrent.TimeUnit
-import javax.net.SocketFactory
 
 /**
  * 全局 HTTP 客户端。
@@ -13,10 +11,35 @@ import javax.net.SocketFactory
  * Switch 开的那个 HTTP 服务**一次只处理一个请求**，所以这里把 Dispatcher 压到 1：
  * 下载、缩略图、data.json 共用同一个客户端，天然排队，不会把主机打爆。
  *
- * 另外 `WifiNetworkSpecifier` 拿到的是「只属于这个 App」的网络，不把 socket 绑上去请求根本不会走它，
- * 所以连上热点后要用 [bind] 换一份绑定好 socketFactory 的客户端。
+ * `WifiNetworkSpecifier` 拿到的是「只属于这个 App」的网络，请求必须显式绑上去才会走它。
+ * 但**怎么绑**各家 ROM 差别很大：实测 HyperOS 上把整个进程 `bindProcessToNetwork` 之后，
+ * 自己发出去的 TCP 包会被 netd 丢掉（ping 得通、HTTP 永远连不上），只有 socket 级绑定正常。
+ * 所以这里保留多种传输方式，由上层失败重试去挑，挑中哪个就用哪个。
  */
 object Http {
+
+    /**
+     * 把请求送上 Switch 那条网络的方式。
+     *
+     * - [SocketFactory]：OkHttp 用 `Network.socketFactory` 建 socket（socket 级绑定，不碰进程）
+     * - [ProcessBound]：`bindProcessToNetwork` 把整个进程钉上去，OkHttp 用普通 socket
+     * - [UrlConnection]：`Network.openConnection()`，走系统推荐的另一条代码路径
+     */
+    enum class Transport {
+        SocketFactory,
+        ProcessBound,
+        UrlConnection,
+    }
+
+    /** 当前正在用的传输方式。下载、缩略图都跟着它走。 */
+    @Volatile
+    var transport: Transport = Transport.SocketFactory
+        private set
+
+    /** 当前要走的网络。[Transport.UrlConnection] 需要它，其余两种靠它重建客户端。 */
+    @Volatile
+    var network: android.net.Network? = null
+        private set
 
     private val dispatcher = Dispatcher().apply {
         maxRequests = 1
@@ -39,8 +62,19 @@ object Http {
     var client: OkHttpClient = base
         private set
 
-    /** 绑定到某个网络（传 null 就回到默认路由）。 */
-    fun bind(socketFactory: SocketFactory?) {
-        client = if (socketFactory == null) base else base.newBuilder().socketFactory(socketFactory).build()
+    /**
+     * 切到某种传输方式（[network] 传 null 就回到默认路由）。
+     *
+     * 注意只有 [Transport.ProcessBound] 需要动进程默认网络，其余两种一律不碰 ——
+     * 进程级绑定在部分 ROM 上会让 TCP 包发不出去。
+     */
+    fun bind(network: android.net.Network?, mode: Transport = Transport.SocketFactory) {
+        this.network = network
+        transport = mode
+        client = when {
+            network == null -> base
+            mode == Transport.SocketFactory -> base.newBuilder().socketFactory(network.socketFactory).build()
+            else -> base
+        }
     }
 }

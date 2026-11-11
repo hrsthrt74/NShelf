@@ -7,6 +7,12 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- 只是为了读「Wi-Fi 开关有没有打开」，normal 权限，装完自动授予 -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <!--
+      WifiNetworkSpecifier 本身不需要，这里是保险：
+      少数 ROM 的 Wi-Fi 栈会在弹确认框前后检查它，缺了会表现成「请求发出去但没反应」。
+      normal 权限，装完自动授予，不弹框。
+    -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
 
     <!--
       requestNetwork() 主动发起一次连接会改变系统网络状态，ConnectivityService 会检查
@@ -21,8 +27,17 @@
     <!-- WifiNetworkSpecifier 连接 switch_xxxx 热点 -->
     <uses-permission
         android:name="android.permission.NEARBY_WIFI_DEVICES"
-        android:usesPermissionFlags="neverForLocation"
-        tools:targetApi="33" />
+        android:usesPermissionFlags="neverForLocation" />
+
+    <!--
+      Android 17（API 37）起新增的运行时权限：访问 192.168.x.x 这类局域网地址必须要有它。
+      少了它系统会**把包直接丢掉**，socket 层一点报错都没有，表现就是「热点连上了，
+      但 192.168.0.1 永远 5 秒超时」—— 这个坑排查了很久，别删。
+
+      注意：Android 16 及以下没有这个权限（系统里连定义都没有），所以代码里所有相关判断
+      都按 Build.VERSION.SDK_INT >= 37 分流，声明本身在老系统上会被忽略，是安全的。
+    -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
 
     <uses-feature
         android:name="android.hardware.camera"
