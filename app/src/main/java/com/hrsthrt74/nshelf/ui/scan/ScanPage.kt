@@ -1,7 +1,9 @@
 package com.hrsthrt74.nshelf.ui.scan
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -36,10 +38,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.mlkit.vision.barcode.BarcodeScanner
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
@@ -47,22 +53,58 @@ import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import com.hrsthrt74.nshelf.data.WifiCredentials
 import com.hrsthrt74.nshelf.data.WifiQrParser
-import com.hrsthrt74.nshelf.data.openWifiSettings
+import com.hrsthrt74.nshelf.data.hasLocalNetworkAccess
+import com.hrsthrt74.nshelf.data.requiresLocalNetworkPermission
 import kotlinx.coroutines.suspendCancellableCoroutine
+import ui.feice.mochi.basic.MochiBarButton
+import ui.feice.mochi.basic.MochiBarIconButton
 import ui.feice.mochi.basic.MochiButton
-import ui.feice.mochi.basic.MochiButtonStyle
-import ui.feice.mochi.basic.MochiEmptyState
+import ui.feice.mochi.basic.MochiSheet
+import ui.feice.mochi.basic.MochiSheetContent
+import ui.feice.mochi.basic.MochiSheetHeader
+import ui.feice.mochi.basic.MochiSheetState
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.icons.MochiIonicon
-import ui.feice.mochi.navigation.MochiBackButton
-import ui.feice.mochi.navigation.MochiCompactTitleScaffold
 import ui.feice.mochi.theme.MochiTheme
 import java.util.concurrent.Executors
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
+/**
+ * 扫码面板。
+ *
+ * 做成半屏 sheet 而不是推一个页面：扫码是一次短动作，扫完就关，
+ * 不该在返回栈里留一层，也不用管转场。
+ */
 @Composable
-fun ScanPage(onScanned: (WifiCredentials) -> Unit) {
+fun ScanSheet(
+    sheet: MochiSheetState,
+    onScanned: (WifiCredentials) -> Unit,
+    onOpenWifiSettings: () -> Unit,
+) {
+    MochiSheet(sheet) {
+        MochiSheetHeader(
+            title = "扫码连接",
+            navigationIcon = {
+                MochiBarIconButton(onClick = { sheet.hide() }) {
+                    MochiIonicon("close", contentDescription = "关闭")
+                }
+            },
+            actions = {
+                MochiBarButton("手动连接", onClick = { onOpenWifiSettings() } )
+            },
+        )
+        MochiSheetContent {
+            ScannerBody(onScanned = onScanned, onOpenWifiSettings = onOpenWifiSettings)
+        }
+    }
+}
+
+@Composable
+private fun ScannerBody(
+    onScanned: (WifiCredentials) -> Unit,
+    onOpenWifiSettings: () -> Unit,
+) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scheme = MochiTheme.colorScheme
@@ -71,6 +113,9 @@ fun ScanPage(onScanned: (WifiCredentials) -> Unit) {
     var hasNearbyWifi by remember {
         mutableStateOf(context.hasPermission(Manifest.permission.NEARBY_WIFI_DEVICES))
     }
+    // Android 17 起访问 192.168.x.x 这种局域网地址要单独授权，没有它连 SYN 都发不出去。
+    // 更老的系统里这个权限不存在，hasLocalNetworkAccess 会直接返回 true。
+    var hasLocalNetwork by remember { mutableStateOf(hasLocalNetworkAccess(context)) }
     var hint by remember { mutableStateOf<String?>(null) }
     var handled by remember { mutableStateOf(false) }
 
@@ -79,14 +124,26 @@ fun ScanPage(onScanned: (WifiCredentials) -> Unit) {
     ) { granted ->
         hasCamera = granted[Manifest.permission.CAMERA] == true
         hasNearbyWifi = granted[Manifest.permission.NEARBY_WIFI_DEVICES] == true
-        if (!hasCamera) hint = "没有相机权限，扫不了码"
+        hasLocalNetwork = hasLocalNetworkAccess(context)
+    }
+
+    // 「授予权限」把人送去系统设置后，remember 的初始值不会自己变；
+    // 回来时重新读一次，否则明明开了权限还停在「授予权限」那一步。
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        hasCamera = context.hasPermission(Manifest.permission.CAMERA)
+        hasNearbyWifi = context.hasPermission(Manifest.permission.NEARBY_WIFI_DEVICES)
+        hasLocalNetwork = hasLocalNetworkAccess(context)
     }
 
     LaunchedEffect(Unit) {
-        if (!hasCamera) {
-            permissionLauncher.launch(
-                arrayOf(Manifest.permission.CAMERA, Manifest.permission.NEARBY_WIFI_DEVICES),
-            )
+        if (!hasCamera || !hasLocalNetwork) {
+            // 只在系统真有这个权限时才申请，否则 16 上会白弹一个空请求
+            val wanted = buildList {
+                add(Manifest.permission.CAMERA)
+                add(Manifest.permission.NEARBY_WIFI_DEVICES)
+                if (requiresLocalNetworkPermission()) add(Manifest.permission.ACCESS_LOCAL_NETWORK)
+            }
+            permissionLauncher.launch(wanted.toTypedArray())
         }
     }
 
@@ -101,15 +158,12 @@ fun ScanPage(onScanned: (WifiCredentials) -> Unit) {
         onDispose { scanner.close() }
     }
 
-    MochiCompactTitleScaffold(
-        title = "扫码连接",
-        subtitle = "对准 Switch 屏幕上的第一张二维码",
-        navigationIcon = { MochiBackButton() },
-    ) {
+    // 相机区域
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Box(
             Modifier
-                .fillMaxWidth()
-                .aspectRatio(4f / 3f)
+                .fillMaxWidth(0.8f)
+                .aspectRatio(1f)
                 .clip(RoundedCornerShape(20.dp))
                 .background(scheme.surfaceContainerHigh),
             contentAlignment = Alignment.Center,
@@ -144,61 +198,43 @@ fun ScanPage(onScanned: (WifiCredentials) -> Unit) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.padding(24.dp),
+                    modifier = Modifier.padding(16.dp),
                 ) {
-                    MochiIonicon("qr-code", size = 40.dp, tint = scheme.onSurfaceVariant)
-                    Text("需要相机权限才能扫码", style = MochiTheme.textStyles.titleSmall)
+                    MochiIonicon("qr-code", size = 36.dp, tint = scheme.onSurfaceVariant)
                     MochiButton(
                         onClick = {
-                            permissionLauncher.launch(arrayOf(Manifest.permission.CAMERA))
+                            // 点了「不再询问」之后系统不会再弹框，launch 会直接返回 denied，
+                            // 表现就是「点了没反应」——这种情况直接把人送到设置页
+                            if (context.canRequestPermission(Manifest.permission.CAMERA)) {
+                                permissionLauncher.launch(arrayOf(Manifest.permission.CAMERA))
+                            } else {
+                                context.openAppSettings()
+                            }
                         },
                     ) {
                         Text("授予权限")
                     }
-                    MochiButton(
-                        onClick = { context.openAppSettings() },
-                        style = MochiButtonStyle.Text,
-                    ) {
-                        Text("去系统设置")
-                    }
                 }
             }
         }
-
-        if (hint != null) {
-            MochiEmptyState(
-                title = "扫不到",
-                message = hint,
-            )
-        }
-
-        if (!hasNearbyWifi) {
-            // 这条权限是公开的运行时权限（Android 13+ 的「附近的设备」），不是系统私有权限
-            MochiEmptyState(
-                title = "缺「附近的设备」权限",
-                message = "没有它 App 无法自己连上 switch_ 热点，只能扫完码后跳系统 Wi-Fi 设置手动连。",
-                action = {
-                    MochiButton(onClick = { context.openAppSettings() }) {
-                        Text("去系统设置授予")
-                    }
-                },
-            )
-        }
-
-        Text(
-            "扫不上也可以直接去系统 Wi-Fi 里连 switch_ 开头的热点。",
-            style = MochiTheme.textStyles.footnote,
-            color = scheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 4.dp),
-        )
-        MochiButton(
-            onClick = { openWifiSettings(context) },
-            modifier = Modifier.fillMaxWidth(),
-            style = MochiButtonStyle.Tonal,
-        ) {
-            Text("打开系统 Wi-Fi 设置")
-        }
     }
+
+    // 下方的文字提示
+    // 半屏高度固定，提示只占一行：扫码错误 > 缺本地网络 > 缺附近设备 > 正常引导
+    val caption = hint ?: if (!hasLocalNetwork) {
+        "请授予「本地网络」权限"
+    } else if (!hasNearbyWifi) {
+        "请授予「附近的设备」权限"
+    } else {
+        "扫描第一张二维码"
+    }
+    Text(
+        caption,
+        style = MochiTheme.textStyles.footnote.copy(textAlign = TextAlign.Center),
+        color = if (hint != null) scheme.error else scheme.onSurfaceVariant,
+        modifier = Modifier.fillMaxWidth(),
+    )
+
 }
 
 @Composable
@@ -299,6 +335,24 @@ private suspend fun Context.cameraProvider(): ProcessCameraProvider =
 
 private fun Context.hasPermission(permission: String): Boolean =
     ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+
+/**
+ * 系统还会不会再弹这个权限的框。
+ *
+ * 用户在弹框里选了「不再询问」之后会返回 false —— 此时再调 [ActivityResultContracts]
+ * 的 launch 不会弹任何东西，只会立刻回调 denied，看上去就是「点了没反应」。
+ * 这种情况必须改走设置页。
+ */
+private fun Context.canRequestPermission(permission: String): Boolean {
+    val activity = findActivity() ?: return true
+    return ActivityCompat.shouldShowRequestPermissionRationale(activity, permission)
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 private fun Context.openAppSettings() {
     val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
