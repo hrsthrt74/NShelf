@@ -6,21 +6,29 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.hrsthrt74.nshelf.data.AppSettings
+import com.hrsthrt74.nshelf.data.SettingsRepository
 import com.hrsthrt74.nshelf.data.openWifiSettings
 import com.hrsthrt74.nshelf.ui.gallery.GalleryPage
 import com.hrsthrt74.nshelf.ui.gallery.GalleryViewModel
 import com.hrsthrt74.nshelf.ui.gallery.PreviewPage
 import com.hrsthrt74.nshelf.ui.scan.ScanSheet
+import com.hrsthrt74.nshelf.ui.settings.SettingsSheet
 import com.hrsthrt74.nshelf.ui.transfer.TransferPage
 import com.hrsthrt74.nshelf.ui.transfer.TransferViewModel
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.MochiSheetDetent
 import ui.feice.mochi.basic.MochiTabItem
 import ui.feice.mochi.basic.MochiToastHost
@@ -35,6 +43,7 @@ import ui.feice.mochi.navigation.MochiTabScaffold
 import ui.feice.mochi.navigation.rememberMochiNavigator
 import ui.feice.mochi.navigation.rememberMochiTabScaffoldState
 import ui.feice.mochi.theme.ColorSchemeMode
+import ui.feice.mochi.theme.MochiHdr
 import ui.feice.mochi.theme.MochiTheme
 import ui.feice.mochi.theme.ThemeController
 
@@ -43,7 +52,23 @@ private const val RoutePreview = "preview"
 
 @Composable
 fun NShelfApp() {
+    val context = LocalContext.current
+    // 设置：DataStore 进程单例，仓库 remember 一下；订阅后写设置会自动把新值推回来
+    val settingsRepo = remember(context) { SettingsRepository(context) }
+    val settings by settingsRepo.settings.collectAsStateWithLifecycle(initialValue = AppSettings())
+    val scope = rememberCoroutineScope()
+
+    // 主题控制器是可变状态，把设置里的配色同步进去就行，改了界面自己重组
     val controller = remember { ThemeController(ColorSchemeMode.MonetSystem) }
+    LaunchedEffect(settings.colorSchemeMode, settings.keyColor, settings.paletteStyle) {
+        controller.colorSchemeMode = settings.colorSchemeMode
+        controller.paletteStyle = settings.paletteStyle
+        // 还没挑过种子色就留着控制器的默认值（mochi 的青绿）
+        settings.keyColor?.let { controller.keyColor = Color(it) }
+    }
+    // HDR 是库里的全局开关，得在主题之外翻
+    LaunchedEffect(settings.hdrHighlight) { MochiHdr.enabled = settings.hdrHighlight }
+
     MochiTheme(controller = controller) {
         ProvideMochiOverscroll {
             val nav = rememberMochiNavigator(RouteRoot)
@@ -54,9 +79,13 @@ fun NShelfApp() {
 //                detents = listOf(MochiSheetDetent.Medium, MochiSheetDetent.Large),
                 initial = MochiSheetDetent.Medium,
             )
+            // 设置用全屏 sheet：只有 Large 一档，拉起来就是整页，不用再往上滑一次
+            val settingsSheet = rememberMochiSheetState(
+                detents = listOf(MochiSheetDetent.Large),
+                initial = MochiSheetDetent.Large,
+            )
             val transfer: TransferViewModel = viewModel()
             val gallery: GalleryViewModel = viewModel()
-            val context = LocalContext.current
             var previewIndex by rememberSaveable { mutableIntStateOf(0) }
 
             // 回到前台（包括从系统 Wi-Fi 设置回来）自动再看一眼 Switch 还在不在
@@ -101,7 +130,8 @@ fun NShelfApp() {
                 Modifier
                     .fillMaxSize()
                     // 面板拉起来时，后面的页面按 iOS 的卡片堆叠缩小退后
-                    .mochiSheetBackdrop(scanSheet),
+                    .mochiSheetBackdrop(scanSheet)
+                    .mochiSheetBackdrop(settingsSheet),
             ) { route ->
                 when (route) {
                     RouteRoot -> MochiTabScaffold(
@@ -115,6 +145,7 @@ fun NShelfApp() {
                             0 -> TransferPage(
                                 state = transfer.state,
                                 onScan = { scanSheet.show() },
+                                onOpenSettings = { settingsSheet.show() },
                                 onRefresh = { transfer.probe(silent = false) },
                                 onOpenWifiSettings = { openWifiSettings(context) },
                                 onReconnect = transfer::reconnect,
@@ -150,6 +181,28 @@ fun NShelfApp() {
                     transfer.connect(credentials)
                 },
                 onOpenWifiSettings = { openWifiSettings(context) },
+            )
+
+            SettingsSheet(
+                sheet = settingsSheet,
+                settings = settings,
+                onColorSchemeMode = { mode -> scope.launch { settingsRepo.setColorSchemeMode(mode) } },
+                onKeyColor = { color ->
+                    scope.launch {
+                        settingsRepo.setKeyColor(color.toArgb())
+                        // 挑了自己的种子色就不再跟壁纸取色：保持当前明暗，换成静态配色
+                        val staticMode = when (settings.colorSchemeMode) {
+                            ColorSchemeMode.MonetSystem -> ColorSchemeMode.System
+                            ColorSchemeMode.MonetLight -> ColorSchemeMode.Light
+                            ColorSchemeMode.MonetDark -> ColorSchemeMode.Dark
+                            else -> null
+                        }
+                        if (staticMode != null) settingsRepo.setColorSchemeMode(staticMode)
+                    }
+                },
+                onPaletteStyle = { style -> scope.launch { settingsRepo.setPaletteStyle(style) } },
+                onHdrHighlight = { enabled -> scope.launch { settingsRepo.setHdrHighlight(enabled) } },
+                onVpnHintDismissed = { dismissed -> scope.launch { settingsRepo.setVpnHintDismissed(dismissed) } },
             )
 
             // 提示宿主挂在导航之外，切页时不会重建

@@ -29,8 +29,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -45,6 +47,7 @@ import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.MochiActivityIndicator
 import ui.feice.mochi.basic.MochiBarIconButton
 import ui.feice.mochi.basic.MochiButton
+import ui.feice.mochi.basic.MochiButtonStyle
 import ui.feice.mochi.basic.MochiCheckbox
 import ui.feice.mochi.basic.MochiDialog
 import ui.feice.mochi.basic.MochiDialogAction
@@ -91,6 +94,7 @@ private enum class ScanBlocker { WifiOff, Vpn }
 fun TransferPage(
     state: TransferUiState,
     onScan: () -> Unit,
+    onOpenSettings: () -> Unit,
     onRefresh: () -> Unit,
     onOpenWifiSettings: () -> Unit,
     onReconnect: () -> Unit,
@@ -115,6 +119,8 @@ fun TransferPage(
         if (state.phase != LinkPhase.Failed) dismissed = null
     }
 
+    val haptic = LocalHapticFeedback.current
+
     MochiLargeTitleScaffold(
         title = "传输",
         actions = {
@@ -132,6 +138,7 @@ fun TransferPage(
         // 扫码是整页唯一的主操作，独立成卡外的 Filled 按钮
         MochiButton(
             onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.Confirm)
                 // Wi-Fi 关着 / VPN 开着时扫了也白扫，先在弹窗里把话说清楚，别浪费一次扫码
                 when {
                     !state.wifiEnabled -> blocker = ScanBlocker.WifiOff
@@ -143,9 +150,21 @@ fun TransferPage(
             // 下载中 ViewModel 会直接拒掉这次连接，置灰比让按钮凭空消失更诚实
             enabled = !state.downloading,
         ) {
-            // 图标色的默认值跟 LocalContentColor 走，在 Filled 按钮里就是 onPrimary
             MochiIonicon("qr-code", size = 20.dp)
             Text(if (saved) "继续传输" else "扫码连接")
+        }
+
+        // 设置入口
+        MochiButton(
+            onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                onOpenSettings()
+            },
+            style = MochiButtonStyle.Outlined,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            MochiIonicon("settings", size = 20.dp)
+            Text("设置")
         }
 
         val session = state.session
@@ -396,7 +415,12 @@ private fun VpnDialog(
                 .fillMaxWidth()
                 .padding(top = 8.dp)
                 // 点行即勾选：勾选圈自己不带点击，省得点两下
-                .toggleable(dontShow, role = Role.Checkbox, interactionSource = null, indication = null) {
+                .toggleable(
+                    dontShow,
+                    role = Role.Checkbox,
+                    interactionSource = null,
+                    indication = null
+                ) {
                     haptics.confirm()
                     dontShow = it
                 },

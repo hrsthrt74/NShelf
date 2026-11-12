@@ -2,14 +2,19 @@ package com.hrsthrt74.nshelf.data
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import ui.feice.mochi.theme.ColorSchemeMode
+import ui.feice.mochi.theme.PaletteStyle
 import java.io.IOException
 
 /**
@@ -21,6 +26,14 @@ import java.io.IOException
 data class AppSettings(
     /** VPN 提示里勾过「不再提示」，以后不再拦扫码。 */
     val vpnHintDismissed: Boolean = false,
+    /** 配色模式：明暗（跟随系统 / 浅 / 深）× 是否从壁纸取色，合起来就是 mochi 的 ColorSchemeMode。 */
+    val colorSchemeMode: ColorSchemeMode = ColorSchemeMode.MonetSystem,
+    /** 种子色的 ARGB。null = 用户还没挑过，用库的默认种子色。 */
+    val keyColor: Int? = null,
+    /** 从种子色生成整套配色时用的算法（Tonal / Expressive / Vibrant 等）。 */
+    val paletteStyle: PaletteStyle = PaletteStyle.TonalSpot,
+    /** HDR 高光：按压高光等用超过 SDR 白的亮度画。默认关，更耗电。 */
+    val hdrHighlight: Boolean = false,
 )
 
 /**
@@ -32,35 +45,63 @@ private val Context.settingsDataStore: DataStore<Preferences> by preferencesData
 /**
  * 设置仓库。
  *
- * 现在只有「VPN 提示不再显示」一个开关，但没走 SharedPreferences：
- * 后面要写设置页时，往 [AppSettings] 加字段、在 [settings] 里加一行映射就行，
- * 已经订阅了这个流的页面一行都不用改。
+ * 页面用 `collectAsStateWithLifecycle` 订阅 [settings]：写完之后 DataStore 自己把新值推过来，
+ * 所以 UI 不用另存一份状态，也不会两边不同步。枚举存的是 `name`，改枚举项等于丢用户已存的设置。
  */
 class SettingsRepository(private val context: Context) {
 
-    /**
-     * 设置的流。页面用 `collectAsStateWithLifecycle` 订阅：
-     * 写完之后 DataStore 会自己把新值推过来，所以 UI 不用另存一份状态，也不会两边不同步。
-     */
+    /** 设置的流。读不出来（文件损坏等）时按默认设置继续跑，别让页面崩在这儿。 */
     val settings: Flow<AppSettings> = context.settingsDataStore.data
-        // 文件损坏 / 读不出来时按默认设置继续跑，别让页面崩在这儿
         .catch { error -> if (error is IOException) emit(emptyPreferences()) else throw error }
         .map { prefs ->
-            AppSettings(vpnHintDismissed = prefs[Keys.VpnHintDismissed] ?: false)
+            AppSettings(
+                vpnHintDismissed = prefs[Keys.VpnHintDismissed] ?: false,
+                colorSchemeMode = prefs[Keys.ColorSchemeMode].toEnum(ColorSchemeMode.MonetSystem),
+                keyColor = prefs[Keys.KeyColor],
+                paletteStyle = prefs[Keys.PaletteStyle].toEnum(PaletteStyle.TonalSpot),
+                // 默认关：HDR 会让屏幕提背光，耗电，用户自己开
+                hdrHighlight = prefs[Keys.HdrHighlight] ?: false,
+            )
         }
 
-    /**
-     * 记住「VPN 提示别再弹了」。
-     *
-     * TODO(设置-调试页)：那边写好后要加一个「清除不再提醒」的入口，直接调
-     *  `setVpnHintDismissed(false)` 就行，不需要另外加接口。现在还没有设置页，先把位置记在这儿。
-     */
-    suspend fun setVpnHintDismissed(dismissed: Boolean) {
-        context.settingsDataStore.edit { prefs -> prefs[Keys.VpnHintDismissed] = dismissed }
+    /** 记住「VPN 提示别再弹了」。设置页里的开关也用这个接口，不用另加。 */
+    suspend fun setVpnHintDismissed(dismissed: Boolean) = write { prefs ->
+        prefs[Keys.VpnHintDismissed] = dismissed
+    }
+
+    suspend fun setColorSchemeMode(mode: ColorSchemeMode) = write { prefs ->
+        prefs[Keys.ColorSchemeMode] = mode.name
+    }
+
+    /** 存挑中的种子色；传 null 表示回到「还没挑过」，用库的默认种子色。 */
+    suspend fun setKeyColor(argb: Int?) = write { prefs ->
+        if (argb == null) prefs.remove(Keys.KeyColor) else prefs[Keys.KeyColor] = argb
+    }
+
+    suspend fun setPaletteStyle(style: PaletteStyle) = write { prefs ->
+        prefs[Keys.PaletteStyle] = style.name
+    }
+
+    suspend fun setHdrHighlight(enabled: Boolean) = write { prefs ->
+        prefs[Keys.HdrHighlight] = enabled
+    }
+
+    /** 所有写操作都是「读当前值 → 改一个键 → 写回」，统一走这里，省得每处都写 edit {}。 */
+    private suspend fun write(block: (MutablePreferences) -> Unit) {
+        context.settingsDataStore.edit { prefs -> block(prefs) }
     }
 
     /** 存进 DataStore 的键名。改名等于丢用户已存的设置，别随便动。 */
     private object Keys {
         val VpnHintDismissed = booleanPreferencesKey("vpn_hint_dismissed")
+        val ColorSchemeMode = stringPreferencesKey("color_scheme_mode")
+        val KeyColor = intPreferencesKey("key_color")
+        val PaletteStyle = stringPreferencesKey("palette_style")
+        // serif_display / predictive_back 两个键已经不用了：留着旧值不读，用户再改一次就自然覆盖
+        val HdrHighlight = booleanPreferencesKey("hdr_highlight")
     }
 }
+
+/** 存的枚举名转回枚举；名字对不上（降级、改过名）就退回默认值。 */
+private inline fun <reified T : Enum<T>> String?.toEnum(fallback: T): T =
+    enumValues<T>().firstOrNull { it.name == this } ?: fallback
