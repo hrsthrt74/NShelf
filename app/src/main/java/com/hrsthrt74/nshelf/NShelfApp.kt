@@ -186,6 +186,11 @@ fun NShelfApp() {
                             else -> GalleryPage(
                                 items = gallery.items,
                                 loading = gallery.loading,
+                                columns = gallery.columns,
+                                onStepColumns = gallery::stepColumns,
+                                onSetColumns = gallery::setColumnCount,
+                                // 双指切完一档弹个提示，确认手势生效了
+                                onColumnsCommitted = { count -> toast.show("$count 列") },
                                 onOpen = { index ->
                                     previewIndex = index
                                     nav.push(RoutePreview)

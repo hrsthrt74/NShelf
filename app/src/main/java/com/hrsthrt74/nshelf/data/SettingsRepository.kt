@@ -34,7 +34,15 @@ data class AppSettings(
     val paletteStyle: PaletteStyle = PaletteStyle.TonalSpot,
     /** HDR 高光：按压高光等用超过 SDR 白的亮度画。默认关，更耗电。 */
     val hdrHighlight: Boolean = false,
+    /** 图库网格列数：双指缩放切换，1（大图）~ 3（密集），默认 2。 */
+    val galleryColumns: Int = DEFAULT_GALLERY_COLUMNS,
 )
+
+/** 图库网格列数的可选档位。 */
+val GALLERY_COLUMN_RANGE = 1..3
+
+/** 没存过（或存的值不合法）时用这一档。 */
+const val DEFAULT_GALLERY_COLUMNS = 2
 
 /**
  * DataStore 一个进程只能有一个实例，所以挂在 Context 上：第一次读到的时候创建，之后复用。
@@ -61,6 +69,9 @@ class SettingsRepository(private val context: Context) {
                 paletteStyle = prefs[Keys.PaletteStyle].toEnum(PaletteStyle.TonalSpot),
                 // 默认关：HDR 会让屏幕提背光，耗电，用户自己开
                 hdrHighlight = prefs[Keys.HdrHighlight] ?: false,
+                // 夹一下范围：万一以后改了档位，旧值也不会把网格撑成 0 列或 7 列
+                galleryColumns = (prefs[Keys.GalleryColumns] ?: DEFAULT_GALLERY_COLUMNS)
+                    .coerceIn(GALLERY_COLUMN_RANGE),
             )
         }
 
@@ -86,6 +97,11 @@ class SettingsRepository(private val context: Context) {
         prefs[Keys.HdrHighlight] = enabled
     }
 
+    /** 记住图库用了几列：双指缩放开一档就写一次，下次冷启动还是这一档。 */
+    suspend fun setGalleryColumns(columns: Int) = write { prefs ->
+        prefs[Keys.GalleryColumns] = columns.coerceIn(GALLERY_COLUMN_RANGE)
+    }
+
     /** 所有写操作都是「读当前值 → 改一个键 → 写回」，统一走这里，省得每处都写 edit {}。 */
     private suspend fun write(block: (MutablePreferences) -> Unit) {
         context.settingsDataStore.edit { prefs -> block(prefs) }
@@ -99,6 +115,7 @@ class SettingsRepository(private val context: Context) {
         val PaletteStyle = stringPreferencesKey("palette_style")
         // serif_display / predictive_back 两个键已经不用了：留着旧值不读，用户再改一次就自然覆盖
         val HdrHighlight = booleanPreferencesKey("hdr_highlight")
+        val GalleryColumns = intPreferencesKey("gallery_columns")
     }
 }
 

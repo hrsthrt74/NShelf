@@ -1,29 +1,30 @@
 package com.hrsthrt74.nshelf.ui.gallery
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,61 +32,193 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.hrsthrt74.nshelf.data.GALLERY_COLUMN_RANGE
 import com.hrsthrt74.nshelf.data.GalleryItem
 import com.hrsthrt74.nshelf.data.decodeUri
+import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import ui.feice.mochi.basic.MochiButtonDefaults
+import ui.feice.mochi.basic.MochiDropdown
+import ui.feice.mochi.basic.MochiDropdownDefaults
 import ui.feice.mochi.basic.MochiEmptyState
+import ui.feice.mochi.basic.MochiItem
+import ui.feice.mochi.basic.MochiOpenMode
 import ui.feice.mochi.icons.MochiIonicon
 import ui.feice.mochi.navigation.MochiScrollEdgeDefaults
 import ui.feice.mochi.navigation.MochiTabReselectHandler
 import ui.feice.mochi.navigation.MochiTabScaffoldDefaults
 import ui.feice.mochi.navigation.MochiTitleBar
 import ui.feice.mochi.navigation.MochiTitleBarDefaults
+import ui.feice.mochi.shape.MochiRoundedRectangle
 import ui.feice.mochi.theme.MochiTheme
+import kotlin.math.abs
+import kotlin.math.ln
+import kotlin.math.min
 
 @Composable
 fun GalleryPage(
     items: List<GalleryItem>,
     loading: Boolean,
+    columns: Int,
+    onStepColumns: (Int) -> Unit,
+    /** 直接设成某一档列数（顶栏菜单选的绝对值，可能一次跨两档） */
+    onSetColumns: (Int) -> Unit,
+    /** 列数真的变了（形变走完并提交）时，把新的列数报给外面——用来弹 toast 提示 */
+    onColumnsCommitted: (Int) -> Unit,
     onOpen: (Int) -> Unit,
 ) {
     val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val gridState = rememberLazyGridState()
-    val edgeProgress = MochiScrollEdgeDefaults.progress(gridState)
+    val scrollState = rememberScrollState()
+    val edgeProgress = MochiScrollEdgeDefaults.progress(scrollState)
+    val scope = rememberCoroutineScope()
 
-    MochiTabReselectHandler { gridState.animateScrollToItem(0) }
+    MochiTabReselectHandler { scrollState.animateScrollTo(0) }
 
-    Box(Modifier.fillMaxSize()) {
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(2),
-            state = gridState,
-            contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = topInset + MochiTitleBarDefaults.Height + 8.dp,
-                bottom = MochiTabScaffoldDefaults.contentBottomPadding(),
-            ),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            if (items.isEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    MochiEmptyState(
-                        title = if (loading) "正在读取相册" else "还没有保存的内容",
-                        message = if (loading) null else "去「传输」页从 Switch 拉一组回来",
-                        icon = { MochiIonicon("images", size = 32.dp) },
-                        modifier = Modifier.padding(top = 72.dp),
-                    )
-                }
+    // ---------- 列数形变状态 ----------
+    // progress：0 = 完全是 columns 列的布局，1 = 完全是目标列数的布局。
+    // 手指在动的时候直接 snapTo 跟着走，松手再补完或弹回。
+    val morph = remember { Animatable(0f) }
+    // -1 = 正在往「少一列」变（手指张开），+1 = 往「多一列」变（手指捏合），0 = 没方向
+    var direction by remember { mutableIntStateOf(0) }
+    // 菜单选的列数是绝对值，可能一次跨两档（1↔3），direction 那个 ±1 表达不了，
+    // 所以菜单动画期间单独记一个目标；0 = 没有菜单动画在跑
+    var explicitTarget by remember { mutableIntStateOf(0) }
+    // 本次形变的目标列数；都没有的时候就是自己
+    val toColumns = if (explicitTarget != 0) {
+        explicitTarget
+    } else {
+        (columns + direction).coerceIn(GALLERY_COLUMN_RANGE)
+    }
+
+    // 菜单动画的协程：手指一介入就让位给双指，所以留个引用好取消
+    var morphJob by remember { mutableStateOf<Job?>(null) }
+
+    // 手势进度：正数 = 张开（想看更大 → 少一列），负数 = 捏合（多一列），绝对值就是形变进度。
+    // 中途不提交，进度允许超过 1（那部分画成轻微过冲），松手时才吸附 + 提交，
+    // 所以一次手势最多也就切一档
+    val handlePinch: (Float) -> Unit = { signed ->
+        // 菜单触发的形变还在跑？手指优先：直接打断它（协程取消后不会提交列数），
+        // 否则两套目标叠在一起，画面会乱跳
+        if (morphJob?.isActive == true) morphJob?.cancel()
+        explicitTarget = 0
+        val dir = if (signed > 0f) -1 else 1
+        val target = (columns + dir).coerceIn(GALLERY_COLUMN_RANGE)
+        direction = dir
+        if (target == columns) {
+            // 到头了：已经 1 列还想更大 / 3 列还想更小，没有下一档可以插值，干脆不形变
+            if (morph.value != 0f) scope.launch { morph.snapTo(0f) }
+        } else {
+            scope.launch { morph.snapTo(abs(signed)) }
+        }
+    }
+
+    // 松手：过了一半就补完这一档，没过就弹回去。
+    // 用弹簧而不是 tween：tween 走匀速加一点缓动，看着很"机械"；
+    // 弹簧自带先快后慢 + 轻微过冲，收尾有回弹，跟系统里的手势动画一个味道
+    val handlePinchEnd: () -> Unit = {
+        val dir = direction
+        val target = (columns + dir).coerceIn(GALLERY_COLUMN_RANGE)
+        val canCommit = dir != 0 && target != columns
+        scope.launch {
+            if (canCommit && morph.value >= COMMIT_THRESHOLD) {
+                morph.animateTo(1f, SETTLE_SPRING)
+                // 动画走到底再提交：布局已经落在目标列数上，切换本身不会跳
+                onStepColumns(dir)
+                onColumnsCommitted(target)
+                direction = 0
+                morph.snapTo(0f)
             } else {
-                itemsIndexed(items, key = { _, item -> item.uri.toString() }) { index, item ->
-                    GalleryCell(item = item, onClick = { onOpen(index) })
-                }
+                morph.animateTo(0f, SETTLE_SPRING)
+                direction = 0
+            }
+        }
+    }
+
+    val pinchModifier = pinchMorphModifier(onPinch = handlePinch, onEnd = handlePinchEnd)
+
+    // ---------- 顶栏「⋯」菜单 ----------
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    // 菜单里直接选档位：和双指走同一套形变，只是进度由动画推着走，
+    // 而且可以从 1 列一路演到 3 列（跨两档），所以不经过 direction
+    val selectColumns: (Int) -> Unit = { raw ->
+        val target = raw.coerceIn(GALLERY_COLUMN_RANGE)
+        if (target != columns) {
+            morphJob?.cancel()
+            morphJob = scope.launch {
+                explicitTarget = target
+                direction = 0
+                morph.snapTo(0f)
+                morph.animateTo(1f, SETTLE_SPRING)
+                // 走到目标布局才提交，切换那一下看不出来
+                onSetColumns(target)
+                onColumnsCommitted(target)
+                explicitTarget = 0
+                morph.snapTo(0f)
+            }
+        }
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .then(pinchModifier),
+    ) {
+        if (items.isEmpty()) {
+            // 空状态不走网格：没内容就没有框可以形变
+            MochiEmptyState(
+                title = if (loading) "正在读取相册" else "还没有保存的内容",
+                message = if (loading) null else "去「传输」页从 Switch 拉一组回来",
+                icon = { MochiIonicon("images", size = 32.dp) },
+                modifier = Modifier.padding(
+                    top = topInset + MochiTitleBarDefaults.Height + 72.dp,
+                    start = 24.dp,
+                    end = 24.dp,
+                ),
+            )
+        } else {
+            MorphingGrid(
+                itemCount = items.size,
+                fromColumns = columns,
+                toColumns = toColumns,
+                // 用 lambda 传进度：进度是在测量阶段读的，手指动的时候只重排不重组
+                progress = { morph.value },
+                scrollState = scrollState,
+                contentPadding = PaddingValues(
+                    start = GRID_SIDE_PADDING,
+                    end = GRID_SIDE_PADDING,
+                    top = topInset + MochiTitleBarDefaults.Height + 8.dp,
+                    bottom = MochiTabScaffoldDefaults.contentBottomPadding(),
+                ),
+                // 间距按列数给：两套布局各算各的，形变中间按进度插值
+                spacing = ::gallerySpacing,
+                aspectRatio = SCREENSHOT_ASPECT,
+                modifier = Modifier.fillMaxSize(),
+            ) { index ->
+                GalleryCell(
+                    item = items[index],
+                    // 形变过程中按「较小的列数」解码：格子正在放大，先按大的给，才不会糊
+                    targetPx = thumbnailTargetPx(min(columns, toColumns)),
+                    // 圆角跟着形变走：和格子缩放用同一个进度，密集档位时看着更利落
+                    cornerRadius = {
+                        lerpDp(
+                            galleryCorner(columns),
+                            galleryCorner(toColumns),
+                            easedMorphProgress(morph.value),
+                        )
+                    },
+                    onClick = { onOpen(index) },
+                )
             }
         }
 
@@ -93,30 +226,127 @@ fun GalleryPage(
             title = "图库",
             subtitle = if (items.isEmpty()) null else "共 ${items.size} 项",
             backgroundProgress = edgeProgress,
+            actions = {
+                // 栏按钮的容器色 / 前景色，和 MochiBarIconDropdown 内部用的是同一份
+                val barColors = MochiButtonDefaults.barColors()
+                // 不用 MochiBarIconDropdown 是因为它没暴露 behavior，默认是 Cover（整个按钮变成面板）。
+                // 这里用底层的 MochiDropdown 自己拼，只为把 openMode 换成 Detach
+                MochiDropdown(
+                    expanded = menuExpanded,
+                    onExpandedChange = { menuExpanded = it },
+                    items = COLUMN_MENU_ITEMS,
+                    // 选中项打勾：Material 布局里勾在右边，不用额外画图标
+                    selectedIndex = columns - 1,
+                    onItemClick = { index -> selectColumns(index + 1) },
+                    colors = MochiDropdownDefaults.iconDropdownColors(
+                        buttonColor = barColors.container,
+                        buttonContentColor = barColors.content,
+                    ),
+                    // 关键：Detach = 面板在按钮外面长出来，按钮留在原位不被盖住（中间连一段融球颈）
+                    behavior = MochiDropdownDefaults.iconBehavior(openMode = MochiOpenMode.Detach),
+                    menuWidth = MochiDropdownDefaults.IconMenuWidth,
+                    buttonPadding = PaddingValues(0.dp),
+                    buttonMinWidth = MochiButtonDefaults.BarItemSize,
+                    buttonMinHeight = MochiButtonDefaults.BarItemSize,
+                ) {
+                    MochiIonicon(
+                        "ellipsis-vertical",
+                        size = 22.dp,
+                        contentDescription = "更多",
+                    )
+                }
+            },
         )
     }
 }
 
+/**
+ * 双指缩放 → 连续的形变进度。
+ *
+ * - 在 [PointerEventPass.Initial] 阶段处理，比滚动容器更早拿到事件；一旦 consume，
+ *   滚动容器在 Main 阶段就不会再当作拖动处理。
+ * - 单指完全不碰，点击和上下滚动保持原样。
+ * - 吐出去的是「带符号的进度」：绝对值 0→1 就是形变进度，正负表示方向。
+ *   用对数算：手指张开到 [PINCH_STEP] 倍正好走完一整档，张一半就走一半。
+ * - 允许超过 1（最多 [MAX_PINCH]）：越过后网格会画成轻微的橡皮筋过冲，
+ *   提交留给松手时做，所以一次手势只切一档，但手一直动画面就一直有反应。
+ * - 一次手势里只要出现过两指，就一直吃到手指全部松开，避免松掉一根手指后
+ *   剩下那根被网格当成拖动，画面乱跳。
+ */
 @Composable
-private fun GalleryCell(item: GalleryItem, onClick: () -> Unit) {
+private fun pinchMorphModifier(onPinch: (Float) -> Unit, onEnd: () -> Unit): Modifier {
+    // pointerInput(Unit) 的协程体只启动一次，捕获的 lambda 不会跟着重组更新，
+    // 所以包一层 rememberUpdatedState，保证拿到的永远是最新回调（也就读得到最新列数）
+    val latestPinch by rememberUpdatedState(onPinch)
+    val latestEnd by rememberUpdatedState(onEnd)
+
+    return remember {
+        Modifier.pointerInput(Unit) {
+            awaitEachGesture {
+                // 第一根手指按下；不抢消费权，只是等手势开始
+                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+
+                var zooming = false
+                var accumulated = 1f
+
+                do {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    if (!zooming && event.changes.count { it.pressed } >= 2) {
+                        zooming = true
+                        accumulated = 1f
+                    }
+                    if (zooming) {
+                        val zoom = event.calculateZoom()
+                        if (zoom != 1f) {
+                            accumulated *= zoom
+                            // 不封顶在 1：多出来的部分交给网格画成过冲，手指一直在动画面就一直在动
+                            val signed = (ln(accumulated) / LN_PINCH_STEP).coerceIn(-MAX_PINCH, MAX_PINCH)
+                            latestPinch(signed)
+                        }
+                        // 吃掉事件：既不让列表跟着滚，也不让松手时误触发缩略图点击
+                        event.changes.forEach { it.consume() }
+                    }
+                } while (event.changes.any { it.pressed })
+
+                if (zooming) latestEnd()
+            }
+        }
+    }
+}
+
+@Composable
+private fun GalleryCell(
+    item: GalleryItem,
+    targetPx: Int,
+    /** 圆角：用 lambda 传，在绘制层读进度只重绘、不重组（跟着形变一帧一帧变） */
+    cornerRadius: () -> Dp,
+    onClick: () -> Unit,
+) {
     val context = LocalContext.current
     val scheme = MochiTheme.colorScheme
     var thumbnail by remember(item.uri) { mutableStateOf<ImageBitmap?>(null) }
 
-    LaunchedEffect(item.uri) {
-        if (thumbnail != null) return@LaunchedEffect
+    // targetPx 变了（切到 1 列或切回来）就按新尺寸重解一遍；旧图先留着，不闪白
+    LaunchedEffect(item.uri, targetPx) {
         thumbnail = withContext(Dispatchers.IO) {
             runCatching {
-                decodeUri(context.contentResolver, item.uri, THUMBNAIL_TARGET_PX)?.asImageBitmap()
+                decodeUri(context.contentResolver, item.uri, targetPx)?.asImageBitmap()
             }.getOrNull()
-        }
+        } ?: thumbnail
     }
 
+    // 尺寸由网格在测量阶段给定（形变中是连续变化的），这里只负责铺满和裁圆角
     Box(
         Modifier
-            .fillMaxWidth()
-            .aspectRatio(SCREENSHOT_ASPECT)
-            .clip(RoundedCornerShape(10.dp))
+            .fillMaxSize()
+            // 圆角是连续量，Modifier.clip 要组合阶段就给死值，跟不上手；
+            // 放到 graphicsLayer 的 block 里读，只更新这一层，重组和测量都不用重跑。
+            // 形状用 MochiRoundedRectangle（G2 连续曲率，iOS 那种平滑圆角），
+            // RoundedCornerShape 是正圆弧，拐角和直边相接处曲率突然断掉，小半径时看着发"硬"
+            .graphicsLayer {
+                shape = MochiRoundedRectangle(cornerRadius())
+                clip = true
+            }
             .background(scheme.surfaceContainerHigh)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -153,4 +383,62 @@ private fun GalleryCell(item: GalleryItem, onClick: () -> Unit) {
 
 /** Switch 的截图和录像都是 16:9。 */
 private const val SCREENSHOT_ASPECT = 16f / 9f
-private const val THUMBNAIL_TARGET_PX = 480
+
+private val GRID_SIDE_PADDING = 16.dp
+
+/**
+ * 每档列数的格子间距：列越少格子越大，留白也跟着放宽；
+ * 3 列最密，间距收一半，一眼能看出「更紧凑」但又不至于挤成一片。
+ */
+private fun gallerySpacing(columns: Int): Dp = when (columns) {
+    1 -> 12.dp
+    3 -> 4.dp
+    else -> 8.dp
+}
+
+/**
+ * 每档列数的圆角：和间距一起收。3 列时圆角小一号，格子小的时候大圆角会显得发胖。
+ */
+private fun galleryCorner(columns: Int): Dp = when (columns) {
+    1 -> 14.dp
+    3 -> 6.dp
+    else -> 10.dp
+}
+
+/** Dp 线性插值：圆角要跟着形变进度连续变，两端是两档列数各自的圆角。 */
+private fun lerpDp(start: Dp, stop: Dp, fraction: Float): Dp =
+    Dp(start.value + (stop.value - start.value) * fraction)
+
+/**
+ * 顶栏「⋯」菜单的选项，第 n 项就是 n 列（索引 +1 = 列数）。
+ * 往下加别的操作时接在后面，注意 selectedIndex 是按「索引 = 列数 − 1」算的
+ */
+private val COLUMN_MENU_ITEMS = persistentListOf(
+    MochiItem("1 列"),
+    MochiItem("2 列"),
+    MochiItem("3 列"),
+)
+
+/** 手指张开到这么多倍，正好走完一整档列数切换。 */
+private const val PINCH_STEP = 1.5f
+private val LN_PINCH_STEP = ln(PINCH_STEP)
+
+/** 手势进度最多报到 1.6：再往上也没有画面可看（网格那边会顶住），免得数值乱飞。 */
+private const val MAX_PINCH = 1.6f
+
+/** 松手时走了一半以上就把这一档补完，否则弹回。 */
+private const val COMMIT_THRESHOLD = 0.5f
+
+/**
+ * 松手后补完 / 弹回的动画：弹簧。
+ *
+ * 阻尼略小于 1，收尾会轻轻过冲一点再回来（形变那边的进度上限放到 1.15，让这点过冲看得见）。
+ * 刚度按 mochi 里那套 iOS 风格来（约 0.3 秒落位），单 tween 出来的直线感就没了。
+ */
+private val SETTLE_SPRING = spring<Float>(dampingRatio = 0.78f, stiffness = 420f)
+
+/** 缩略图解码上限：列数越少格子越大，得跟着给更大的尺寸，否则 1 列时会糊。 */
+private fun thumbnailTargetPx(columns: Int): Int = when (columns) {
+    1 -> 1080
+    else -> 720
+}
