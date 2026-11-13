@@ -30,6 +30,7 @@ import com.hrsthrt74.nshelf.ui.settings.SettingsSheet
 import com.hrsthrt74.nshelf.ui.transfer.TransferPage
 import com.hrsthrt74.nshelf.ui.transfer.TransferViewModel
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.MochiSheetDetent
 import ui.feice.mochi.basic.MochiTabItem
@@ -155,7 +156,25 @@ fun NShelfApp() {
                                 onScan = { scanSheet.show() },
                                 onOpenSettings = { settingsSheet.show() },
                                 onRefresh = { transfer.probe(silent = false) },
-                                onOpenWifiSettings = { openWifiSettings(context) },
+                                // WLAN 关着时点「扫码连接」会走到这里：不再弹窗问，直接把人送到系统网络面板，
+                                // 顺手用提示条说一句为什么。提示条画在应用窗口里，而系统面板会盖在它上面，
+                                // 所以先让提示显形，再延迟一点点跳转，不然提示刚出来就被面板压住了
+                                onOpenWifiSettings = {
+                                    toast.show(
+                                        title = "需要使用 WLAN",
+                                        subtitle = "以连接到 Nintendo Switch",
+                                        icon = { tint -> MochiIonicon("wifi", tint = tint) },
+                                        // 比默认的 2.2s 长不少：面板一弹出来就把它挡住了，
+                                        // 留得久一点，从设置回来时还能瞥见一眼
+                                        durationMillis = 6000,
+                                    )
+                                    scope.launch {
+                                        // 进场弹簧约 0.4s 落位，多等一会儿让它彻底站稳再跳，
+                                        // 不然用户只看到半个胶囊就被面板盖住
+                                        delay(900)
+                                        openWifiSettings(context)
+                                    }
+                                },
                                 onReconnect = transfer::reconnect,
                                 onCancelDownload = transfer::cancelDownload,
                                 onGoGallery = {

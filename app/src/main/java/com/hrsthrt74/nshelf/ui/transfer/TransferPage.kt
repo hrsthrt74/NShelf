@@ -75,20 +75,16 @@ private const val SCREENSHOT_ASPECT = 16f / 9f
  */
 private const val CONNECTION_FAILED_TITLE = "连接失败"
 
-/**
- * 点「扫码连接」时挡在前面的环境问题。
- *
- * 这两种情况下扫了也连不上（Wi-Fi 没开根本发不出请求，VPN 会把 192.168.0.1 一起带走），
- * 所以不直接开扫码，先在弹窗里说一句 —— 而不是像以前那样在页面上常驻两张警示卡。
- */
-private enum class ScanBlocker { WifiOff, Vpn }
+// WLAN 没开时不再弹窗解释：直接打开系统网络面板，理由用一条提示说给用户听
+// （提示由调用方发，面板盖在应用窗口上面，页面里再画什么用户都看不见）。
+// 于是只剩 VPN 这一种「先问一句」的情况，用一个布尔就够，不必再拉一个枚举。
 
 /**
  * 传输页。
  *
- * 页面结构：一行状态卡 + 一个「扫码连接」按钮 + 本次内容卡。所有「为什么连不上 / 要去哪儿改」
- * 都走弹窗，靠点击扫码、连接失败这两个时机触发 —— 常驻的说明看第二遍就是废话，
- * 而它们以前会把真正要点的「扫码连接」挤到屏幕外。
+ * 页面结构：一行状态卡 + 一个「扫码连接」按钮 + 本次内容卡。常驻的说明看第二遍就是废话，
+ * 而且它们以前会把真正要点的「扫码连接」挤到屏幕外 —— 所以现在只在真挡路的时刻说话：
+ * WLAN 关着就直接跳系统网络面板并给一条提示，VPN 开着才弹窗，连接失败才弹失败说明。
  */
 @Composable
 fun TransferPage(
@@ -101,8 +97,8 @@ fun TransferPage(
     onCancelDownload: () -> Unit,
     onGoGallery: () -> Unit,
 ) {
-    // 当前挡在扫码前面的环境问题，null 表示没有弹窗
-    var blocker by rememberSaveable { mutableStateOf<ScanBlocker?>(null) }
+    // VPN 提示是否弹着。每次扫码重新判断，所以也能被 rememberSaveable 存住
+    var showVpnHint by rememberSaveable { mutableStateOf(false) }
 
     // 用户设置（目前只有 VPN 提示的「不再提示」）。DataStore 是进程单例，仓库 remember 一下就够了；
     // 写完之后流会自己推新值回来，所以这里不再另存一份布尔状态
@@ -139,10 +135,12 @@ fun TransferPage(
         MochiButton(
             onClick = {
                 haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                // Wi-Fi 关着 / VPN 开着时扫了也白扫，先在弹窗里把话说清楚，别浪费一次扫码
+                // WLAN 关着 / VPN 开着时扫了也白扫。
+                // WLAN 这种硬阻塞不废话：直接把用户送到系统网络面板，再顺手说一句为什么；
+                // VPN 只是「可能有问题」，值得先问一句，所以仍然走弹窗
                 when {
-                    !state.wifiEnabled -> blocker = ScanBlocker.WifiOff
-                    state.vpnActive && !settings.vpnHintDismissed -> blocker = ScanBlocker.Vpn
+                    !state.wifiEnabled -> onOpenWifiSettings()
+                    state.vpnActive && !settings.vpnHintDismissed -> showVpnHint = true
                     else -> onScan()
                 }
             },
@@ -178,18 +176,14 @@ fun TransferPage(
         }
 
         // 弹窗是独立窗口的浮层，不占页面布局，所以直接跟在内容后面即可
-        ScanBlockerDialogs(
-            blocker = blocker,
-            onDismiss = { blocker = null },
-            onOpenWifiSettings = {
-                blocker = null
-                onOpenWifiSettings()
-            },
+        VpnDialog(
+            visible = showVpnHint,
+            onDismiss = { showVpnHint = false },
             onContinueScan = {
-                blocker = null
+                showVpnHint = false
                 onScan()
             },
-            onDontShowVpnAgain = {
+            onDontShowAgain = {
                 // 勾了「不再提示」：写进设置。写完后 settings 流推新值，按钮那边下次就放行了
                 scope.launch { settingsRepo.setVpnHintDismissed(true) }
             },
@@ -322,46 +316,6 @@ private fun SessionCard(
             )
         }
     }
-}
-
-/**
- * 点扫码之前的环境检查弹窗。
- *
- * 只在真的挡路时出现一次，关掉就回到页面，不像以前那样一直压在扫码入口上面。
- */
-@Composable
-private fun ScanBlockerDialogs(
-    blocker: ScanBlocker?,
-    onDismiss: () -> Unit,
-    onOpenWifiSettings: () -> Unit,
-    onContinueScan: () -> Unit,
-    onDontShowVpnAgain: () -> Unit,
-) {
-    MochiDialog(
-        visible = blocker == ScanBlocker.WifiOff,
-        onDismissRequest = onDismiss,
-        title = "请打开 WLAN",
-        message = "需要使用 WLAN 以连接到 Nintendo Switch。",
-        actions = persistentListOf(
-            MochiDialogAction(
-                label = "打开设置",
-                role = MochiDialogActionRole.Primary,
-                onClick = onOpenWifiSettings,
-            ),
-            MochiDialogAction(
-                label = "取消",
-                role = MochiDialogActionRole.Cancel,
-                onClick = onDismiss,
-            ),
-        ),
-    )
-
-    VpnDialog(
-        visible = blocker == ScanBlocker.Vpn,
-        onDismiss = onDismiss,
-        onContinueScan = onContinueScan,
-        onDontShowAgain = onDontShowVpnAgain,
-    )
 }
 
 /**
