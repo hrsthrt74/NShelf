@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!-- 访问 Switch 在本机热点上开的 HTTP 服务 -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -54,18 +53,209 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.NShelf"
         android:enableOnBackInvokedCallback="true">
+        <!--
+          MainActivity 自己不再声明 MAIN/LAUNCHER。
+          桌面入口全部交给下面的 activity-alias，每个 alias 绑一套图标；
+          这里如果还留着 launcher filter，桌面会同时冒出「本尊」和「alias」两个图标。
+        -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:label="@string/app_name"
             android:theme="@style/Theme.NShelf"
-            android:windowSoftInputMode="adjustResize">
+            android:windowSoftInputMode="adjustResize" />
+
+        <!--
+          ============================ 可更换图标 ============================
+
+          桌面图标没法运行时画（除非是 shortcut / 通知小图标），系统只认写在
+          manifest 里的静态资源。所以「可更换」的唯一正规姿势就是：把每一套图标
+          都声明成一个 activity-alias，切换时用 PackageManager.setComponentEnabledSetting
+          只保留目标那个 enabled，其余全部 disabled。
+
+          三条铁律，改这里之前务必看一遍：
+          1. android:name 是世界的锚点。改名 = 用户装在桌面上那个图标直接消失，
+             切换代码里的 ComponentName 也会全部对不上。定下来就别动。
+          2. 同一时刻**只能有且必须有一个** alias 是 enabled。全部关掉，应用会从桌面消失。
+          3. enabled="true" 只能有一个，就是当前默认的 Default（红底白图）。
+
+          对应的 Kotlin 侧是 data/AppIcon.kt + data/IconManager.kt，
+          改这里记得同步图标列表，否则设置页会缺项或者点不动。
+        -->
+
+        <!-- 默认：红底 #E60012 + 白图 -->
+        <activity-alias
+            android:name=".icon.Default"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/app_name"
+            android:enabled="true"
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
-
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity>
+        </activity-alias>
+
+        <!-- 白底五色 -->
+        <activity-alias
+            android:name=".icon.WhiteBlue"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_w_blue"
+            android:label="@string/app_name"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".icon.WhiteOrange"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_w_orange"
+            android:label="@string/app_name"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".icon.WhiteGreen"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_w_green"
+            android:label="@string/app_name"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".icon.WhiteRed"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_w_red"
+            android:label="@string/app_name"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".icon.WhiteCyan"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_w_cyan"
+            android:label="@string/app_name"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- 黑底五色 -->
+        <activity-alias
+            android:name=".icon.BlackBlue"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_k_blue"
+            android:label="@string/app_name"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".icon.BlackOrange"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_k_orange"
+            android:label="@string/app_name"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".icon.BlackGreen"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_k_green"
+            android:label="@string/app_name"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".icon.BlackRed"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_k_red"
+            android:label="@string/app_name"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".icon.BlackCyan"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_k_cyan"
+            android:label="@string/app_name"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- 多彩（位图，渐变没法用 vector 表达） -->
+        <activity-alias
+            android:name=".icon.Colorful"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_colorful"
+            android:label="@string/app_name"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- 多彩·深色（黑底版） -->
+        <activity-alias
+            android:name=".icon.ColorfulDark"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_colorful_dark"
+            android:label="@string/app_name"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
     </application>
 
 </manifest>

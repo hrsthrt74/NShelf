@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -18,6 +19,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hrsthrt74.nshelf.data.AppSettings
+import com.hrsthrt74.nshelf.data.IconManager
 import com.hrsthrt74.nshelf.data.SettingsRepository
 import com.hrsthrt74.nshelf.data.openWifiSettings
 import com.hrsthrt74.nshelf.ui.gallery.GalleryPage
@@ -58,6 +60,10 @@ fun NShelfApp() {
     val settings by settingsRepo.settings.collectAsStateWithLifecycle(initialValue = AppSettings())
     val scope = rememberCoroutineScope()
 
+    // 当前用的桌面图标。真相在系统里（哪个 activity-alias 是 enabled），这里只是快照，
+    // 不进 DataStore——两处都存的话，系统重置 component 状态时会对不上，UI 显示的和桌面上的不一致。
+    var currentIcon by remember { mutableStateOf(IconManager.current(context)) }
+
     // 主题控制器是可变状态，把设置里的配色同步进去就行，改了界面自己重组
     val controller = remember { ThemeController(ColorSchemeMode.MonetSystem) }
     LaunchedEffect(settings.colorSchemeMode, settings.keyColor, settings.paletteStyle) {
@@ -92,6 +98,8 @@ fun NShelfApp() {
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
                 transfer.probe(silent = true)
                 gallery.refresh()
+                // 从系统设置回来时，组件的 enabled 状态可能被改过，重新对一次
+                currentIcon = IconManager.current(context)
             }
             LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
                 transfer.onLeftForeground()
@@ -186,6 +194,7 @@ fun NShelfApp() {
             SettingsSheet(
                 sheet = settingsSheet,
                 settings = settings,
+                currentIcon = currentIcon,
                 onColorSchemeMode = { mode -> scope.launch { settingsRepo.setColorSchemeMode(mode) } },
                 onKeyColor = { color ->
                     scope.launch {
@@ -203,6 +212,14 @@ fun NShelfApp() {
                 onPaletteStyle = { style -> scope.launch { settingsRepo.setPaletteStyle(style) } },
                 onHdrHighlight = { enabled -> scope.launch { settingsRepo.setHdrHighlight(enabled) } },
                 onVpnHintDismissed = { dismissed -> scope.launch { settingsRepo.setVpnHintDismissed(dismissed) } },
+                onAppIcon = { icon ->
+                    // setComponentEnabledSetting 是毫秒级的同步操作，不用开协程；
+                    // 放协程里反而会让用户点完之后界面卡一下才变
+                    IconManager.apply(context, icon)
+                    currentIcon = icon
+                    // 桌面刷新有延迟，先把预期说清楚，免得用户以为没生效
+                    toast.show("图标已更换，即将重启应用")
+                },
             )
 
             // 提示宿主挂在导航之外，切页时不会重建
