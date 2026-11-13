@@ -22,6 +22,7 @@ import com.hrsthrt74.nshelf.data.AppSettings
 import com.hrsthrt74.nshelf.data.IconManager
 import com.hrsthrt74.nshelf.data.SettingsRepository
 import com.hrsthrt74.nshelf.data.openWifiSettings
+import com.hrsthrt74.nshelf.ui.gallery.GALLERY_OPEN_SOURCE_KEY
 import com.hrsthrt74.nshelf.ui.gallery.GalleryPage
 import com.hrsthrt74.nshelf.ui.gallery.GalleryViewModel
 import com.hrsthrt74.nshelf.ui.gallery.PreviewPage
@@ -118,6 +119,9 @@ fun NShelfApp() {
             val transfer: TransferViewModel = viewModel()
             val gallery: GalleryViewModel = viewModel()
             var previewIndex by rememberSaveable { mutableIntStateOf(0) }
+            // 预览页此刻显示的那张图；它对应的格子临时戴上来源 key，
+            // 于是「在预览里滑到第 5 张再返回」会缩回第 5 格，而不是最初点开的那一格
+            var previewSourceUri by rememberSaveable { mutableStateOf<String?>(null) }
 
             // 这一趟是不是我们主动把用户送去系统 WLAN 面板的，以及回来之后该做什么。
             // null = 普通回前台（比如从别的 App 切回来）：只读状态，绝不自动连、自动弹东西。
@@ -272,9 +276,13 @@ fun NShelfApp() {
                                 onSetColumns = gallery::setColumnCount,
                                 // 双指切完一档弹个提示，确认手势生效了
                                 onColumnsCommitted = { count -> toast.show("$count 列") },
+                                activeSourceUri = previewSourceUri,
                                 onOpen = { index ->
                                     previewIndex = index
-                                    nav.push(RoutePreview)
+                                    // 被点的那一格立刻接管来源 key，再 push：整页（含顶栏）从这一格
+                                    // 的位置、圆角放大到整屏，返回时原路缩回去
+                                    previewSourceUri = gallery.items[index].uri.toString()
+                                    nav.push(RoutePreview, from = GALLERY_OPEN_SOURCE_KEY)
                                 },
                             )
                         }
@@ -283,6 +291,8 @@ fun NShelfApp() {
                     RoutePreview -> PreviewPage(
                         items = gallery.items,
                         startIndex = previewIndex,
+                        // 翻页就换「返回要缩回哪一格」
+                        onCurrentUriChange = { previewSourceUri = it },
                     )
                 }
             }

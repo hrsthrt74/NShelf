@@ -40,6 +40,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hrsthrt74.nshelf.data.GALLERY_COLUMN_RANGE
+import com.hrsthrt74.nshelf.data.GalleryImageCache
 import com.hrsthrt74.nshelf.data.GalleryItem
 import com.hrsthrt74.nshelf.data.decodeUri
 import kotlinx.collections.immutable.persistentListOf
@@ -59,6 +60,7 @@ import ui.feice.mochi.navigation.MochiTabReselectHandler
 import ui.feice.mochi.navigation.MochiTabScaffoldDefaults
 import ui.feice.mochi.navigation.MochiTitleBar
 import ui.feice.mochi.navigation.MochiTitleBarDefaults
+import ui.feice.mochi.navigation.mochiNavSource
 import ui.feice.mochi.shape.MochiRoundedRectangle
 import ui.feice.mochi.theme.MochiTheme
 import kotlin.math.abs
@@ -75,6 +77,8 @@ fun GalleryPage(
     onSetColumns: (Int) -> Unit,
     /** 列数真的变了（形变走完并提交）时，把新的列数报给外面——用来弹 toast 提示 */
     onColumnsCommitted: (Int) -> Unit,
+    /** 预览页当前显示的那张图的 uri（字符串）；那一格会临时戴上 [GALLERY_OPEN_SOURCE_KEY] */
+    activeSourceUri: String?,
     onOpen: (Int) -> Unit,
 ) {
     val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -207,6 +211,17 @@ fun GalleryPage(
             ) { index ->
                 GalleryCell(
                     item = items[index],
+                    // 预览打开时，当前那张戴 GALLERY_OPEN_SOURCE_KEY（返回时缩到它），
+                    // 其余各格用自己的 key。key 由 uri 而不是下标算出来：
+                    // 图库刷新会让下标整体位移，同一张图的 uri 不会变
+                    sourceKey = if (items[index].uri.toString() == activeSourceUri) {
+                        GALLERY_OPEN_SOURCE_KEY
+                    } else {
+                        gallerySourceKey(items[index])
+                    },
+                    // 转场起点 / 终点的圆角与底色要和格子此刻长的一模一样，
+                    // 所以圆角直接用当前列数那一档（手指捏合形变时不会去点开预览）
+                    sourceCorner = galleryCorner(columns),
                     // 形变过程中按「较小的列数」解码：格子正在放大，先按大的给，才不会糊
                     targetPx = thumbnailTargetPx(min(columns, toColumns)),
                     // 圆角跟着形变走：和格子缩放用同一个进度，密集档位时看着更利落
@@ -317,6 +332,10 @@ private fun pinchMorphModifier(onPinch: (Float) -> Unit, onEnd: () -> Unit): Mod
 @Composable
 private fun GalleryCell(
     item: GalleryItem,
+    /** 这一格在导航里登记成「打开预览的来源」用的 key，见 [gallerySourceKey] */
+    sourceKey: String,
+    /** 转场起点 / 终点的圆角，必须等于格子此刻看上去的圆角 */
+    sourceCorner: Dp,
     targetPx: Int,
     /** 圆角：用 lambda 传，在绘制层读进度只重绘、不重组（跟着形变一帧一帧变） */
     cornerRadius: () -> Dp,
@@ -328,16 +347,29 @@ private fun GalleryCell(
 
     // targetPx 变了（切到 1 列或切回来）就按新尺寸重解一遍；旧图先留着，不闪白
     LaunchedEffect(item.uri, targetPx) {
-        thumbnail = withContext(Dispatchers.IO) {
+        val decoded = withContext(Dispatchers.IO) {
             runCatching {
                 decodeUri(context.contentResolver, item.uri, targetPx)?.asImageBitmap()
             }.getOrNull()
-        } ?: thumbnail
+        }
+        if (decoded != null) {
+            thumbnail = decoded
+            // 顺手留一份给预览页当占位：点开时它先显示这张，大图解码完再换掉
+            GalleryImageCache.put(item.uri, decoded)
+        }
     }
 
     // 尺寸由网格在测量阶段给定（形变中是连续变化的），这里只负责铺满和裁圆角
     Box(
         Modifier
+            // 来源登记：从这一格「打开应用」式地长出预览页，返回时缩回这一格。
+            // 放在最外层，录下来的画面才是整个格子（含圆角裁切和底色）；
+            // 页面打开期间这一格自己不画——视觉上就是它变成了那一页
+            .mochiNavSource(
+                key = sourceKey,
+                cornerRadius = sourceCorner,
+                color = scheme.surfaceContainerHigh,
+            )
             .fillMaxSize()
             // 圆角是连续量，Modifier.clip 要组合阶段就给死值，跟不上手；
             // 放到 graphicsLayer 的 block 里读，只更新这一层，重组和测量都不用重跑。
@@ -383,6 +415,24 @@ private fun GalleryCell(
 
 /** Switch 的截图和录像都是 16:9。 */
 private const val SCREENSHOT_ASPECT = 16f / 9f
+
+/**
+ * 图库里某一格在导航里的「来源 key」。
+ *
+ * 预览页从这个 key 对应的格子长出来，返回时缩回同一格（mochi 的「打开应用」式转场）。
+ * 用 uri 而不是下标：图库会刷新（从 Switch 又拉了一批回来），下标会整体位移，
+ * 而同一张图的 uri 不会变——用下标的话，转场途中刷新一次就会缩到别人的格子里。
+ */
+fun gallerySourceKey(item: GalleryItem): String = "gallery:${item.uri}"
+
+/**
+ * 预览页打开期间，**当前显示的那张**对应的格子临时改戴这个 key。
+ *
+ * mochi 一页的来源 key 在 push 时就定死了，改不了；所以这里不让「哪一格」写死，
+ * 而是让 key 跟着「预览里现在看的是哪张」走：点开 A、预览里滑到 B 再返回，
+ * 缩回去的就是 B 那一格（和 iOS 相册一样），而不是最初点开的 A。
+ */
+const val GALLERY_OPEN_SOURCE_KEY = "gallery:open"
 
 private val GRID_SIDE_PADDING = 16.dp
 
