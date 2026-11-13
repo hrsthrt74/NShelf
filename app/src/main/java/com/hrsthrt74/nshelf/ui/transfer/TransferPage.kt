@@ -7,20 +7,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -31,24 +28,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.hrsthrt74.nshelf.data.AppSettings
-import com.hrsthrt74.nshelf.data.SettingsRepository
 import com.hrsthrt74.nshelf.data.SwitchMediaItem
 import com.hrsthrt74.nshelf.data.ThumbnailLoader
 import kotlinx.collections.immutable.persistentListOf
-import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.MochiActivityIndicator
 import ui.feice.mochi.basic.MochiBarIconButton
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.MochiButtonStyle
-import ui.feice.mochi.basic.MochiCheckbox
 import ui.feice.mochi.basic.MochiDialog
 import ui.feice.mochi.basic.MochiDialogAction
 import ui.feice.mochi.basic.MochiDialogActionRole
@@ -64,7 +54,6 @@ import ui.feice.mochi.list.MochiListStatusChip
 import ui.feice.mochi.list.mochiListDivider
 import ui.feice.mochi.navigation.MochiLargeTitleScaffold
 import ui.feice.mochi.theme.MochiTheme
-import ui.feice.mochi.utils.rememberMochiHaptics
 
 /** Switch 的截图和录像都是 16:9。 */
 private const val SCREENSHOT_ASPECT = 16f / 9f
@@ -75,16 +64,15 @@ private const val SCREENSHOT_ASPECT = 16f / 9f
  */
 private const val CONNECTION_FAILED_TITLE = "连接失败"
 
-// WLAN 没开时不再弹窗解释：直接打开系统网络面板，理由用一条提示说给用户听
-// （提示由调用方发，面板盖在应用窗口上面，页面里再画什么用户都看不见）。
-// 于是只剩 VPN 这一种「先问一句」的情况，用一个布尔就够，不必再拉一个枚举。
-
 /**
  * 传输页。
  *
  * 页面结构：一行状态卡 + 一个「扫码连接」按钮 + 本次内容卡。常驻的说明看第二遍就是废话，
- * 而且它们以前会把真正要点的「扫码连接」挤到屏幕外 —— 所以现在只在真挡路的时刻说话：
- * WLAN 关着就直接跳系统网络面板并给一条提示，VPN 开着才弹窗，连接失败才弹失败说明。
+ * 而且它们以前会把真正要点的「扫码连接」挤到屏幕外 —— 所以现在只在真挡路的时刻说话。
+ *
+ * 「WLAN 没开就先送系统面板」「VPN 在跑先问一句」这两道关不在这里：它们由调用方
+ * （应用层）统一处理，因为扫码还有一个「WLAN 刚打开就自动弹面板」的入口，
+ * 两处各写一遍容易只改一边（VPN 提醒就是这么漏掉的）。
  */
 @Composable
 fun TransferPage(
@@ -92,21 +80,10 @@ fun TransferPage(
     onScan: () -> Unit,
     onOpenSettings: () -> Unit,
     onRefresh: () -> Unit,
-    onOpenWifiSettings: () -> Unit,
     onReconnect: () -> Unit,
     onCancelDownload: () -> Unit,
     onGoGallery: () -> Unit,
 ) {
-    // VPN 提示是否弹着。每次扫码重新判断，所以也能被 rememberSaveable 存住
-    var showVpnHint by rememberSaveable { mutableStateOf(false) }
-
-    // 用户设置（目前只有 VPN 提示的「不再提示」）。DataStore 是进程单例，仓库 remember 一下就够了；
-    // 写完之后流会自己推新值回来，所以这里不再另存一份布尔状态
-    val context = LocalContext.current
-    val settingsRepo = remember(context) { SettingsRepository(context) }
-    val settings by settingsRepo.settings.collectAsStateWithLifecycle(initialValue = AppSettings())
-    val scope = rememberCoroutineScope()
-
     // 用户已经关掉的那条失败说明（内容就是 message 本身）。
     // phase 一旦离开 Failed —— 正在重试、或者已经连上 —— 就清空，
     // 这样下次用同样的原因再失败时，这条说明还会重新弹一次。
@@ -135,14 +112,8 @@ fun TransferPage(
         MochiButton(
             onClick = {
                 haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                // WLAN 关着 / VPN 开着时扫了也白扫。
-                // WLAN 这种硬阻塞不废话：直接把用户送到系统网络面板，再顺手说一句为什么；
-                // VPN 只是「可能有问题」，值得先问一句，所以仍然走弹窗
-                when {
-                    !state.wifiEnabled -> onOpenWifiSettings()
-                    state.vpnActive && !settings.vpnHintDismissed -> showVpnHint = true
-                    else -> onScan()
-                }
+                // WLAN 没开 / VPN 在跑这些前置判断都在调用方的 requestScan 里
+                onScan()
             },
             modifier = Modifier.fillMaxWidth(),
             // 下载中 ViewModel 会直接拒掉这次连接，置灰比让按钮凭空消失更诚实
@@ -176,18 +147,6 @@ fun TransferPage(
         }
 
         // 弹窗是独立窗口的浮层，不占页面布局，所以直接跟在内容后面即可
-        VpnDialog(
-            visible = showVpnHint,
-            onDismiss = { showVpnHint = false },
-            onContinueScan = {
-                showVpnHint = false
-                onScan()
-            },
-            onDontShowAgain = {
-                // 勾了「不再提示」：写进设置。写完后 settings 流推新值，按钮那边下次就放行了
-                scope.launch { settingsRepo.setVpnHintDismissed(true) }
-            },
-        )
         FailureDialog(
             state = state,
             dismissed = dismissed,
@@ -313,79 +272,6 @@ private fun SessionCard(
             (result?.succeeded ?: 0) > 0 -> MochiListButton(
                 text = "去图库",
                 onClick = onGoGallery,
-            )
-        }
-    }
-}
-
-/**
- * VPN 提示。不硬拦 —— 用户可能明知如此也想试一次，所以留「仍然扫码」；
- * 每次都问也烦，所以给一个「不再提示」。
- *
- * 勾选框整行都能点，圈只负责显示，和 mochi demo 的「这是一个演示应用」是同一个做法
- * （那边还要求按住才能关，这里不要）。
- */
-@Composable
-private fun VpnDialog(
-    visible: Boolean,
-    onDismiss: () -> Unit,
-    onContinueScan: () -> Unit,
-    onDontShowAgain: () -> Unit,
-) {
-    var dontShow by remember { mutableStateOf(false) }
-    val haptics = rememberMochiHaptics()
-
-    // 每次重新弹出来都从「没勾」开始，免得上一轮的勾选跟着回来
-    LaunchedEffect(visible) {
-        if (visible) dontShow = false
-    }
-
-    // 两条出路都要处理这个勾：勾了就一直记住，以后不再弹
-    fun close(action: () -> Unit) {
-        if (dontShow) onDontShowAgain()
-        action()
-    }
-
-    MochiDialog(
-        visible = visible,
-        onDismissRequest = { close(onDismiss) },
-        title = "VPN 正在运行",
-        message = "可能会影响连接与传输。",
-        actions = persistentListOf(
-            MochiDialogAction(
-                label = "仍然扫码",
-                role = MochiDialogActionRole.Primary,
-                onClick = { close(onContinueScan) },
-            ),
-            MochiDialogAction(
-                label = "取消",
-                role = MochiDialogActionRole.Cancel,
-                onClick = { close(onDismiss) },
-            ),
-        ),
-    ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp)
-                // 点行即勾选：勾选圈自己不带点击，省得点两下
-                .toggleable(
-                    dontShow,
-                    role = Role.Checkbox,
-                    interactionSource = null,
-                    indication = null
-                ) {
-                    haptics.confirm()
-                    dontShow = it
-                },
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            MochiCheckbox(dontShow, onCheckedChange = null)
-            Text(
-                "不再提示",
-                style = MochiTheme.textStyles.body,
-                color = MochiTheme.colorScheme.onSurface,
             )
         }
     }

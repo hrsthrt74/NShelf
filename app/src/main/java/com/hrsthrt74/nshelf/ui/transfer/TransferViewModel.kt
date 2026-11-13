@@ -187,13 +187,18 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
      * 连不连 Switch、什么时候连，必须由用户点「扫码连接」决定（见 [connect]）。
      * 以前回前台会直接 [probe]，于是打开 App 就在戳 192.168.0.1，
      * 没权限时还会立刻弹一个「缺本地网络权限」的失败弹窗，非常莫名其妙。
+     *
+     * @return WLAN 现在是不是开着。刚从系统 WLAN 面板回来的调用方靠它判断
+     *   「用户到底把开关打开没有」，好决定要不要接着把扫码面板拉起来。
      */
-    fun syncLocalState() {
-        if (state.downloading) return
+    fun syncLocalState(): Boolean {
+        val wifiEnabled = hotspot.isWifiEnabled()
+        if (state.downloading) return wifiEnabled
         state = state.copy(
-            wifiEnabled = hotspot.isWifiEnabled(),
+            wifiEnabled = wifiEnabled,
             vpnActive = hotspot.vpnActive(),
         )
+        return wifiEnabled
     }
 
     /**

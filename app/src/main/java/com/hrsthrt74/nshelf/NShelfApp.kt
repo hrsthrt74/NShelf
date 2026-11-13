@@ -29,6 +29,7 @@ import com.hrsthrt74.nshelf.ui.scan.ScanSheet
 import com.hrsthrt74.nshelf.ui.settings.SettingsSheet
 import com.hrsthrt74.nshelf.ui.transfer.TransferPage
 import com.hrsthrt74.nshelf.ui.transfer.TransferViewModel
+import com.hrsthrt74.nshelf.ui.transfer.VpnDialog
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -52,6 +53,29 @@ import ui.feice.mochi.theme.ThemeController
 
 private const val RouteRoot = "root"
 private const val RoutePreview = "preview"
+
+/**
+ * 从系统 WLAN / 互联网面板回到 App 之后，等这么久再接着做事。
+ *
+ * 面板关闭时 Activity 才刚 RESUMED，系统那一层的退场动画还在跑：
+ * 这时候立刻弹 Dialog（VPN 提醒）会被盖在动画底下，甚至干脆不显示；
+ * 立刻拉底部面板也会和窗口切换撞在一起。等它收完再弹，用户看到的才是干净的一次。
+ */
+private const val PANEL_RETURN_SETTLE_MS = 400L
+
+/**
+ * 用户被我们送去系统 WLAN 面板之后，回到 App 时该做的事。
+ *
+ * 只在这两种「是我们请他去开的」场景下才有值：普通回前台什么都没记，
+ * 于是也就不会自动弹面板、自动连 Switch。
+ */
+private enum class PanelReturn {
+    /** 为了扫码去的面板：WLAN 打开了就接着把扫码面板拉起来。 */
+    Scan,
+
+    /** 为了手动连 Switch 热点去的面板：回来探一次，连上了直接接着传。 */
+    Probe,
+}
 
 @Composable
 fun NShelfApp() {
@@ -95,30 +119,76 @@ fun NShelfApp() {
             val gallery: GalleryViewModel = viewModel()
             var previewIndex by rememberSaveable { mutableIntStateOf(0) }
 
-            // 「下一次回到前台时探一次 Switch」的标记。只有我们把用户送去系统 WLAN 面板时才置位：
-            // 那种场景下他回来基本已经手动连好热点了，主动探一次是合理的；
-            // 其他时候回前台一律只读本机状态，绝不自动发起连接。
-            var probeOnResume by remember { mutableStateOf(false) }
+            // 这一趟是不是我们主动把用户送去系统 WLAN 面板的，以及回来之后该做什么。
+            // null = 普通回前台（比如从别的 App 切回来）：只读状态，绝不自动连、自动弹东西。
+            var pendingAfterPanel by remember { mutableStateOf<PanelReturn?>(null) }
 
             // 送用户去系统网络面板。两个入口（传输页的「扫码连接」和扫码面板的「手动连接」）共用，
-            // 因为「去了设置」这件事只在这里记一次，别让两处各写一遍。
-            val openWifiPanel: () -> Unit = {
-                probeOnResume = true
+            // 「去了设置」这件事只在这里记一次，别让两处各写一遍。
+            val openWifiPanel: (PanelReturn) -> Unit = { returnTo ->
+                pendingAfterPanel = returnTo
                 openWifiSettings(context)
+            }
+
+            // VPN 提示的可见性。放在这一层是因为扫码有两个入口（按钮、WLAN 开后自动弹面板），
+            // 两个入口都必须先过这道关 —— 之前在页面里判断，自动弹面板那条路就漏了提醒。
+            var showVpnHint by rememberSaveable { mutableStateOf(false) }
+
+            // WLAN 关着时的去处：不弹窗讲道理，直接把系统网络面板摆到用户面前，
+            // 理由用一条提示说给他听。面板画在应用窗口上面，所以先让提示显形、延迟一点再跳，
+            // 不然用户只看到半个胶囊就被面板盖住。
+            val openWifiPanelForScan: () -> Unit = {
+                toast.show(
+                    title = "需要使用 WLAN",
+                    subtitle = "以连接到 Nintendo Switch",
+                    icon = { tint -> MochiIonicon("wifi", tint = tint) },
+                    // 比默认的 2.2s 长不少：面板一弹出来就把它挡住了，
+                    // 留得久一点，从设置回来时还能瞥见一眼
+                    durationMillis = 6000,
+                )
+                scope.launch {
+                    // 进场弹簧约 0.4s 落位，多等一会儿让它彻底站稳再跳
+                    delay(900)
+                    openWifiPanel(PanelReturn.Scan)
+                }
+            }
+
+            // 扫码的唯一入口：三道关按顺序过 —— WLAN 没开先送系统面板、VPN 在跑先问一句、
+            // 都没问题才弹面板。所有触发扫码的路径都要走这里，别再各自判断一遍。
+            val requestScan: () -> Unit = {
+                when {
+                    !transfer.state.wifiEnabled -> openWifiPanelForScan()
+                    transfer.state.vpnActive && !settings.vpnHintDismissed -> showVpnHint = true
+                    else -> scanSheet.show()
+                }
             }
 
             // 回到前台只做「看一眼现状」：WLAN 开关、VPN，一个网络包都不发。
             // 连不连 Switch、什么时候连，全由用户点「扫码连接」决定 ——
             // 以前这里无条件 probe()，等于打开 App 就去戳 192.168.0.1，没权限时还立刻弹失败框。
-            // 唯一的例外：用户刚被我们送去系统 WLAN 面板（[openWifiPanel]），
-            // 回来时他多半已经手动连好了热点，这时候探一次才有意义。
+            // 唯一的例外是我们刚把用户送去系统 WLAN 面板，见 [pendingAfterPanel]。
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-                if (probeOnResume) {
-                    probeOnResume = false
-                    transfer.probe()
-                } else {
-                    transfer.syncLocalState()
+                when (pendingAfterPanel) {
+                    // 为了扫码才去的面板：WLAN 打开了就接着走一次扫码（照样过 VPN 那道关），
+                    // 省掉「回来再点一次扫码连接」这一步；没打开就安静地留在传输页。
+                    // 等系统面板的退场动画收完再弹，否则 VPN 弹窗会被压在动画底下
+                    PanelReturn.Scan -> if (transfer.syncLocalState()) {
+                        scope.launch {
+                            delay(PANEL_RETURN_SETTLE_MS)
+                            requestScan()
+                        }
+                    }
+
+                    // 为了手动连热点才去的面板：用户可能真连上了，这时候值得探一次
+                    PanelReturn.Probe -> {
+                        transfer.syncLocalState()
+                        transfer.probe()
+                    }
+
+                    null -> transfer.syncLocalState()
                 }
+                pendingAfterPanel = null
+
                 gallery.refresh()
                 // 从系统设置回来时，组件的 enabled 状态可能被改过，重新对一次
                 currentIcon = IconManager.current(context)
@@ -134,6 +204,14 @@ fun NShelfApp() {
                     // 下完立刻重读相册，不用等下一次 ON_RESUME
                     gallery.refresh()
                 }
+            }
+
+            // 已经连上 Switch 了，扫码面板就没有存在意义了：收起它，让用户直接看到传输进度。
+            // 扫码成功那条路在 onScanned 里已经 hide 过，这里兜住「面板里点手动连接、连上后回来」的情况 ——
+            // 不然相机会一直在面板里开着，挡住下面的进度。
+            val connectedSession = transfer.state.session
+            LaunchedEffect(connectedSession) {
+                if (connectedSession != null && scanSheet.isVisible) scanSheet.hide()
             }
 
             val tabs = remember {
@@ -174,28 +252,10 @@ fun NShelfApp() {
                         when (page) {
                             0 -> TransferPage(
                                 state = transfer.state,
-                                onScan = { scanSheet.show() },
+                                // 三道前置判断（WLAN、VPN）都在 requestScan 里，页面只管按下去
+                                onScan = requestScan,
                                 onOpenSettings = { settingsSheet.show() },
                                 onRefresh = { transfer.probe() },
-                                // WLAN 关着时点「扫码连接」会走到这里：不再弹窗问，直接把人送到系统网络面板，
-                                // 顺手用提示条说一句为什么。提示条画在应用窗口里，而系统面板会盖在它上面，
-                                // 所以先让提示显形，再延迟一点点跳转，不然提示刚出来就被面板压住了
-                                onOpenWifiSettings = {
-                                    toast.show(
-                                        title = "需要使用 WLAN",
-                                        subtitle = "以连接到 Nintendo Switch",
-                                        icon = { tint -> MochiIonicon("wifi", tint = tint) },
-                                        // 比默认的 2.2s 长不少：面板一弹出来就把它挡住了，
-                                        // 留得久一点，从设置回来时还能瞥见一眼
-                                        durationMillis = 6000,
-                                    )
-                                    scope.launch {
-                                        // 进场弹簧约 0.4s 落位，多等一会儿让它彻底站稳再跳，
-                                        // 不然用户只看到半个胶囊就被面板盖住
-                                        delay(900)
-                                        openWifiPanel()
-                                    }
-                                },
                                 onReconnect = transfer::reconnect,
                                 onCancelDownload = transfer::cancelDownload,
                                 onGoGallery = {
@@ -233,7 +293,22 @@ fun NShelfApp() {
                     scanSheet.hide()
                     transfer.connect(credentials)
                 },
-                onOpenWifiSettings = { openWifiPanel() },
+                onOpenWifiSettings = { openWifiPanel(PanelReturn.Probe) },
+            )
+
+            // VPN 提示：不硬拦，用户明知有风险也可以继续，所以留「仍然扫码」
+            VpnDialog(
+                visible = showVpnHint,
+                onDismiss = { showVpnHint = false },
+                onContinueScan = {
+                    // 用户已经知情并同意：直接开面板，不必再过一遍 requestScan
+                    showVpnHint = false
+                    scanSheet.show()
+                },
+                onDontShowAgain = {
+                    // 勾了「不再提示」：写进设置。写完后 settings 流推新值，requestScan 下次就放行
+                    scope.launch { settingsRepo.setVpnHintDismissed(true) }
+                },
             )
 
             SettingsSheet(
