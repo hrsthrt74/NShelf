@@ -95,9 +95,30 @@ fun NShelfApp() {
             val gallery: GalleryViewModel = viewModel()
             var previewIndex by rememberSaveable { mutableIntStateOf(0) }
 
-            // 回到前台（包括从系统 Wi-Fi 设置回来）自动再看一眼 Switch 还在不在
+            // 「下一次回到前台时探一次 Switch」的标记。只有我们把用户送去系统 WLAN 面板时才置位：
+            // 那种场景下他回来基本已经手动连好热点了，主动探一次是合理的；
+            // 其他时候回前台一律只读本机状态，绝不自动发起连接。
+            var probeOnResume by remember { mutableStateOf(false) }
+
+            // 送用户去系统网络面板。两个入口（传输页的「扫码连接」和扫码面板的「手动连接」）共用，
+            // 因为「去了设置」这件事只在这里记一次，别让两处各写一遍。
+            val openWifiPanel: () -> Unit = {
+                probeOnResume = true
+                openWifiSettings(context)
+            }
+
+            // 回到前台只做「看一眼现状」：WLAN 开关、VPN，一个网络包都不发。
+            // 连不连 Switch、什么时候连，全由用户点「扫码连接」决定 ——
+            // 以前这里无条件 probe()，等于打开 App 就去戳 192.168.0.1，没权限时还立刻弹失败框。
+            // 唯一的例外：用户刚被我们送去系统 WLAN 面板（[openWifiPanel]），
+            // 回来时他多半已经手动连好了热点，这时候探一次才有意义。
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-                transfer.probe(silent = true)
+                if (probeOnResume) {
+                    probeOnResume = false
+                    transfer.probe()
+                } else {
+                    transfer.syncLocalState()
+                }
                 gallery.refresh()
                 // 从系统设置回来时，组件的 enabled 状态可能被改过，重新对一次
                 currentIcon = IconManager.current(context)
@@ -155,7 +176,7 @@ fun NShelfApp() {
                                 state = transfer.state,
                                 onScan = { scanSheet.show() },
                                 onOpenSettings = { settingsSheet.show() },
-                                onRefresh = { transfer.probe(silent = false) },
+                                onRefresh = { transfer.probe() },
                                 // WLAN 关着时点「扫码连接」会走到这里：不再弹窗问，直接把人送到系统网络面板，
                                 // 顺手用提示条说一句为什么。提示条画在应用窗口里，而系统面板会盖在它上面，
                                 // 所以先让提示显形，再延迟一点点跳转，不然提示刚出来就被面板压住了
@@ -172,7 +193,7 @@ fun NShelfApp() {
                                         // 进场弹簧约 0.4s 落位，多等一会儿让它彻底站稳再跳，
                                         // 不然用户只看到半个胶囊就被面板盖住
                                         delay(900)
-                                        openWifiSettings(context)
+                                        openWifiPanel()
                                     }
                                 },
                                 onReconnect = transfer::reconnect,
@@ -212,7 +233,7 @@ fun NShelfApp() {
                     scanSheet.hide()
                     transfer.connect(credentials)
                 },
-                onOpenWifiSettings = { openWifiSettings(context) },
+                onOpenWifiSettings = { openWifiPanel() },
             )
 
             SettingsSheet(

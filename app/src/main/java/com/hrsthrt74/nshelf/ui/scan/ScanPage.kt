@@ -136,7 +136,10 @@ private fun ScannerBody(
     }
 
     LaunchedEffect(Unit) {
-        if (!hasCamera || !hasLocalNetwork) {
+        // 权限就在这一刻问：面板是用户点了「扫码连接」才拉起来的，
+        // 也就是「要开始传输了」。App 启动时不问、不检测 —— 没打算传东西没必要打扰。
+        // 三种权限缺任何一种都要重新申请，「附近的设备」漏了会让系统安静地不给你连 WLAN。
+        if (!hasCamera || !hasNearbyWifi || !hasLocalNetwork) {
             // 只在系统真有这个权限时才申请，否则 16 上会白弹一个空请求
             val wanted = buildList {
                 add(Manifest.permission.CAMERA)

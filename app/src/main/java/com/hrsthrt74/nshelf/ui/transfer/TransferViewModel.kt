@@ -1,11 +1,17 @@
 package com.hrsthrt74.nshelf.ui.transfer
 
 import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.net.Network
+import android.net.wifi.WifiManager
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.hrsthrt74.nshelf.data.HotspotClient
@@ -94,7 +100,7 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
      * 已经自动传过的那批文件名。
      *
      * 连上之后是自动开传的，所以必须记住「这一批传过了」：
-     * 否则每次回到前台 `probe()` 重读一遍列表，就会把同样的东西再下一遍。
+     * 否则用户点「重新检查」重读一遍列表，就会把同样的东西再下一遍。
      */
     private var autoDownloadedShare: Set<String>? = null
 
@@ -103,6 +109,23 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
 
     /** 记住上次扫码的账号密码，Switch 重启分享后可以一键重连而不用重扫。 */
     private var lastCredentials: WifiCredentials? = null
+
+    /**
+     * WLAN 总开关的系统广播接收器。
+     *
+     * 只在 [WifiManager.WIFI_STATE_ENABLED] / [WifiManager.WIFI_STATE_DISABLED] 两个终态上动作：
+     * ENABLING / DISABLING 只是过渡态，下一秒还会来终态，早一步改界面只会闪。
+     */
+    private val wifiStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != WifiManager.WIFI_STATE_CHANGED_ACTION) return
+            when (intent.getIntExtra(WifiManager.EXTRA_WIFI_STATE, -1)) {
+                WifiManager.WIFI_STATE_ENABLED -> applyWifiState(true)
+                WifiManager.WIFI_STATE_DISABLED -> applyWifiState(false)
+                else -> Unit
+            }
+        }
+    }
 
     init {
         // 连上之后网络又断了（Switch 退了分享、热点消失）。
@@ -117,7 +140,20 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                 applyNetwork(null)
                 // 还在「连接中 / 读取中」就掉线的话，交给 connect() 自己的失败分支，
                 // 这里只处理「已经能用了才开始掉」的情况。
-                if (state.phase == LinkPhase.Ready) {
+                if (state.phase != LinkPhase.Ready) return@launch
+
+                if (state.result != null) {
+                    // 这一批已经传完了：掉线是预期的收尾 —— 用户多半已经在 Switch 上退出了分享。
+                    // 此时再弹「连接已断开」纯属噪音，安安静静回到未连接就好。
+                    state = state.copy(
+                        busy = false,
+                        phase = LinkPhase.Idle,
+                        session = null,
+                        result = null,
+                        message = null,
+                        pendingSsid = null,
+                    )
+                } else {
                     state = state.copy(
                         busy = false,
                         phase = LinkPhase.Failed,
@@ -130,16 +166,77 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                 }
             }
         }
+
+        // WLAN 总开关的变化要立刻反映到界面上：用户从通知栏关掉 WLAN，页面不能还写着「已连接」。
+        // 回前台才读一次的老做法，用户点完开关要先切出去再回来才能看到变化。
+        ContextCompat.registerReceiver(
+            application,
+            wifiStateReceiver,
+            IntentFilter(WifiManager.WIFI_STATE_CHANGED_ACTION),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+
+        // 启动时只读一次本机状态（WLAN 开关、VPN），一个网络包都不发。
+        syncLocalState()
+    }
+
+    /**
+     * 只读本机状态，不发任何网络请求。
+     *
+     * 启动、以及回到前台时调它。这两处只应该「看一眼现状」——
+     * 连不连 Switch、什么时候连，必须由用户点「扫码连接」决定（见 [connect]）。
+     * 以前回前台会直接 [probe]，于是打开 App 就在戳 192.168.0.1，
+     * 没权限时还会立刻弹一个「缺本地网络权限」的失败弹窗，非常莫名其妙。
+     */
+    fun syncLocalState() {
+        if (state.downloading) return
+        state = state.copy(
+            wifiEnabled = hotspot.isWifiEnabled(),
+            vpnActive = hotspot.vpnActive(),
+        )
+    }
+
+    /**
+     * WLAN 总开关变了。
+     *
+     * 关掉就等于所有连接都没了：系统会连我们申请的那条网络一起收回，
+     * 所以这里顺手把界面状态、网络绑定和正在跑的下载一起收干净 ——
+     * 不然页面会挂着「已连接」，进度条则永远停在原地。
+     */
+    private fun applyWifiState(enabled: Boolean) {
+        if (state.wifiEnabled == enabled) return
+
+        if (enabled) {
+            // 打开只更新状态：不自动连任何东西，等用户自己发起
+            state = state.copy(wifiEnabled = true, vpnActive = hotspot.vpnActive())
+            return
+        }
+
+        if (state.downloading) downloadJob?.cancel()
+        hotspot.release()
+        applyNetwork(null)
+        state = state.copy(
+            wifiEnabled = false,
+            busy = false,
+            phase = LinkPhase.Idle,
+            session = null,
+            result = null,
+            message = null,
+            pendingSsid = null,
+        )
     }
 
     /**
      * 探一下 `192.168.0.1` 通不通。
      *
+     * 只有两种时机该调它：用户点了页面右上角的「重新检查」，或者用户刚被送去系统 WLAN 面板、
+     * 手动连好热点又回来了。启动和普通的回前台不调 —— 连接必须由用户发起。
+     *
      * **先做纯本地判断**：NS 的分享是一次性的、密码每次都变，没连 `switch_` 热点的时候
      * 去戳这个地址只会白等一个连接超时。所以先看当前是不是真挂在 Switch 热点上，
      * 不是就一个包都不发。
      */
-    fun probe(silent: Boolean = true) {
+    fun probe() {
         if (state.busy || state.downloading) return
         viewModelScope.launch {
             val wifiEnabled = hotspot.isWifiEnabled()
@@ -171,7 +268,7 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                 return@launch
             }
             applyNetwork(hotspot.wifiNetwork())
-            loadSession(silent = silent)
+            loadSession()
         }
     }
 
@@ -231,7 +328,7 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                 is HotspotResult.Connected -> {
                     applyNetwork(outcome.network)
                     state = state.copy(phase = LinkPhase.Reading)
-                    loadSession(silent = false, hotspotReady = true)
+                    loadSession(hotspotReady = true)
                 }
 
                 is HotspotResult.Denied -> {
@@ -312,7 +409,7 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
      * TCP 包会彻底发不出去（ping 得通、HTTP 永远 5 秒超时）；换个绑定方式就正常。
      * 挑中的方式会留在 [Http.transport]，后面的缩略图和下载都跟着用它。
      */
-    private suspend fun loadSession(silent: Boolean, hotspotReady: Boolean = false) {
+    private suspend fun loadSession(hotspotReady: Boolean = false) {
         var lastError: Throwable? = null
         for ((transport, attempts) in TRANSPORT_PLAN) {
             applyTransport(transport)
@@ -347,21 +444,19 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
             }
         }
 
-        state = if (silent) {
-            state.copy(busy = false, phase = if (state.session == null) LinkPhase.Idle else state.phase)
-        } else {
-            state.copy(
-                busy = false,
-                phase = LinkPhase.Failed,
-                message = if (hotspotReady) {
-                    // 网络通到 Switch 了，卡在最后一步：说明问题在 Switch 那边
-                    "热点已连上，但 192.168.0.1 没响应。确认 Switch 还停在二维码那一屏，" +
-                        "必要时按 B 退出「发送到智能设备」再重新分享一次。"
-                } else {
-                    lastError?.toFriendlyMessage() ?: "拉取列表失败"
-                },
-            )
-        }
+        // 走到这里说明这次探测彻底失败，界面直接进失败态 ——
+        // 全是用户主动发起的（点「重新检查」/ 扫码 / 从 WLAN 面板回来），失败必须让他看见
+        state = state.copy(
+            busy = false,
+            phase = LinkPhase.Failed,
+            message = if (hotspotReady) {
+                // 网络通到 Switch 了，卡在最后一步：说明问题在 Switch 那边
+                "热点已连上，但 192.168.0.1 没响应。确认 Switch 还停在二维码那一屏，" +
+                    "必要时按 B 退出「发送到智能设备」再重新分享一次。"
+            } else {
+                lastError?.toFriendlyMessage() ?: "拉取列表失败"
+            },
+        )
     }
 
     /**
@@ -370,7 +465,7 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
      * 这里是「不再二次确认」的落点：用户是在 Switch 相册里挑完才点「发送到智能设备」的，
      * 扫到列表就等价于已经确认过要传这些内容，再让他点一次按钮纯属多余。
      *
-     * 同一批文件只自动传一次 —— 回到前台 `probe()` 会重新读一遍列表，
+     * 同一批文件只自动传一次 —— 用户点「重新检查」会重新读一遍列表，
      * 不挡一下就会把已经下过的内容反复往相册里塞。
      */
     private fun autoDownload(names: Set<String>) {
@@ -456,9 +551,13 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
      * 这里有个坑：`WifiNetworkSpecifier` 的系统确认框是独立界面，它一出现本 Activity 就会 ON_STOP。
      * 如果这时把网络请求注销掉，连接会在 onAvailable 之前被取消 —— 弹窗还在，请求已经死了。
      * 所以「连接中」和「下载中」都绝对不能动。
+     *
+     * 已经连上（Ready）也不能动：现在回到前台只读本机状态、不再自动探测，
+     * 一旦在这里把网络放掉，界面会挂着「已连接」而实际上什么都不通。
+     * 真正断开的清理交给 `onNetworkLost`，彻底放开网络在 [onCleared]。
      */
     fun onLeftForeground() {
-        if (state.phase == LinkPhase.Connecting || state.phase == LinkPhase.Reading || state.downloading) return
+        if (state.phase != LinkPhase.Idle && state.phase != LinkPhase.Failed) return
         hotspot.release()
         applyNetwork(null)
     }
@@ -485,6 +584,8 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
     }
 
     override fun onCleared() {
+        // 接收器挂在 Application 的 context 上，不注销会跟着进程活到下次启动
+        runCatching { getApplication<Application>().unregisterReceiver(wifiStateReceiver) }
         hotspot.release()
         applyNetwork(null)
         super.onCleared()
