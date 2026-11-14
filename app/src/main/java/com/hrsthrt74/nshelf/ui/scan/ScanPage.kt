@@ -56,13 +56,7 @@ import com.hrsthrt74.nshelf.data.WifiQrParser
 import com.hrsthrt74.nshelf.data.hasLocalNetworkAccess
 import com.hrsthrt74.nshelf.data.requiresLocalNetworkPermission
 import kotlinx.coroutines.suspendCancellableCoroutine
-import ui.feice.mochi.basic.MochiBarButton
-import ui.feice.mochi.basic.MochiBarIconButton
 import ui.feice.mochi.basic.MochiButton
-import ui.feice.mochi.basic.MochiSheet
-import ui.feice.mochi.basic.MochiSheetContent
-import ui.feice.mochi.basic.MochiSheetHeader
-import ui.feice.mochi.basic.MochiSheetState
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.icons.MochiIonicon
 import ui.feice.mochi.theme.MochiTheme
@@ -71,39 +65,15 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /**
- * 扫码面板。
+ * 取景框本体，由 [com.hrsthrt74.nshelf.ui.transfer.TransferSheet] 嵌进面板里。
  *
- * 做成半屏 sheet 而不是推一个页面：扫码是一次短动作，扫完就关，
- * 不该在返回栈里留一层，也不用管转场。
+ * 这里只负责「看着相机、认出一张 Wi-Fi 码」，开不开面板、扫完去哪一步都不归它管 ——
+ * 面板只有一个，扫码和传输状态共用它，所以取景框不能自己成一张 sheet。
+ * 面板把相机区换掉（比如换成本次内容的扇形相片堆）时，这里的相机预览会随组合一起解绑。
  */
 @Composable
-fun ScanSheet(
-    sheet: MochiSheetState,
+fun ScanBody(
     onScanned: (WifiCredentials) -> Unit,
-    onOpenWifiSettings: () -> Unit,
-) {
-    MochiSheet(sheet) {
-        MochiSheetHeader(
-            title = "扫码连接",
-            navigationIcon = {
-                MochiBarIconButton(onClick = { sheet.hide() }) {
-                    MochiIonicon("close", contentDescription = "关闭")
-                }
-            },
-            actions = {
-                MochiBarButton("手动连接", onClick = { onOpenWifiSettings() } )
-            },
-        )
-        MochiSheetContent {
-            ScannerBody(onScanned = onScanned, onOpenWifiSettings = onOpenWifiSettings)
-        }
-    }
-}
-
-@Composable
-private fun ScannerBody(
-    onScanned: (WifiCredentials) -> Unit,
-    onOpenWifiSettings: () -> Unit,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -223,7 +193,7 @@ private fun ScannerBody(
     }
 
     // 下方的文字提示
-    // 半屏高度固定，提示只占一行：扫码错误 > 缺本地网络 > 缺附近设备 > 正常引导
+    // 面板只有半屏，提示只占一行：扫码错误 > 缺本地网络 > 缺附近设备 > 正常引导
     val caption = hint ?: if (!hasLocalNetwork) {
         "请授予「本地网络」权限"
     } else if (!hasNearbyWifi) {
@@ -235,7 +205,11 @@ private fun ScannerBody(
         caption,
         style = MochiTheme.textStyles.footnote.copy(textAlign = TextAlign.Center),
         color = if (hint != null) scheme.error else scheme.onSurfaceVariant,
-        modifier = Modifier.fillMaxWidth(),
+        // 和取景框之间的空隙自己带：取景框会被塞进各种容器（比如面板里跨淡的那一层），
+        // 不能指望外面替它留段间距
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 16.dp),
     )
 
 }

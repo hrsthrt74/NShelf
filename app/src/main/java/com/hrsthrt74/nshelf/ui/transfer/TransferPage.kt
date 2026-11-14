@@ -1,76 +1,63 @@
 package com.hrsthrt74.nshelf.ui.transfer
 
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
-import com.hrsthrt74.nshelf.data.SwitchMediaItem
-import com.hrsthrt74.nshelf.data.ThumbnailLoader
-import kotlinx.collections.immutable.persistentListOf
-import ui.feice.mochi.basic.MochiActivityIndicator
+import com.hrsthrt74.nshelf.R
 import ui.feice.mochi.basic.MochiBarIconButton
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.MochiButtonStyle
-import ui.feice.mochi.basic.MochiDialog
-import ui.feice.mochi.basic.MochiDialogAction
-import ui.feice.mochi.basic.MochiDialogActionRole
-import ui.feice.mochi.basic.MochiProgressBar
 import ui.feice.mochi.basic.Text
-import ui.feice.mochi.icons.MochiIconStyle
 import ui.feice.mochi.icons.MochiIonicon
-import ui.feice.mochi.list.MochiListButton
-import ui.feice.mochi.list.MochiListCard
 import ui.feice.mochi.list.MochiListDefaults
-import ui.feice.mochi.list.MochiListRow
-import ui.feice.mochi.list.MochiListStatusChip
-import ui.feice.mochi.list.mochiListDivider
 import ui.feice.mochi.navigation.MochiLargeTitleScaffold
+import ui.feice.mochi.navigation.MochiTabScaffoldDefaults
+import ui.feice.mochi.navigation.MochiTitleBarDefaults
 import ui.feice.mochi.theme.MochiTheme
 
-/** Switch 的截图和录像都是 16:9。 */
-private const val SCREENSHOT_ASPECT = 16f / 9f
+/** 页面标题。大标题、顶栏折叠后的小标题、量高度都要用它，所以只留一份。 */
+private const val TITLE = "传输"
 
 /**
- * 连接失败时的说法。状态卡和失败弹窗共用这一句 ——
- * 同一个状态在两处写两种说法，用户会以为是两件不同的事。
+ * 插图最少要占这么高才画。
+ *
+ * 横屏这类竖向特别矮的窗口里，插图那一块只剩一百来 dp：图会被压成一条，
+ * 挤在标题和按钮之间反而更乱。这时候宁可不画 —— 这一页的重点是下面那两颗按钮。
  */
-private const val CONNECTION_FAILED_TITLE = "连接失败"
+private val ILLUSTRATION_MIN_HEIGHT = 220.dp
 
 /**
  * 传输页。
  *
- * 页面结构：一行状态卡 + 一个「扫码连接」按钮 + 本次内容卡。常驻的说明看第二遍就是废话，
- * 而且它们以前会把真正要点的「扫码连接」挤到屏幕外 —— 所以现在只在真挡路的时刻说话。
+ * 版式：中间一张插图（水平撑满、在余下的空间里竖直居中），操作按钮贴底。
  *
- * 「WLAN 没开就先送系统面板」「VPN 在跑先问一句」这两道关不在这里：它们由调用方
+ * 这里只剩两个入口：开面板（扫码 / 看进度）和设置。
+ * 连接状态、下载进度、本次内容和失败原因全部搬进了 [TransferSheet] ——
+ * 同一件事只在面板里说一遍，页面就不再摆一行「已连接 / 未连接」的常驻状态条：
+ * 那一行要么和面板里的话重复，要么得跟着状态改口径，两处迟早写歪。
+ *
+ * 「WLAN 没开就先送系统面板」「VPN 在跑先问一句」这两道关也不在这里：它们由调用方
  * （应用层）统一处理，因为扫码还有一个「WLAN 刚打开就自动弹面板」的入口，
  * 两处各写一遍容易只改一边（VPN 提醒就是这么漏掉的）。
  */
@@ -78,308 +65,128 @@ private const val CONNECTION_FAILED_TITLE = "连接失败"
 fun TransferPage(
     state: TransferUiState,
     onScan: () -> Unit,
+    onOpenSheet: () -> Unit,
     onOpenSettings: () -> Unit,
     onRefresh: () -> Unit,
-    onReconnect: () -> Unit,
-    onCancelDownload: () -> Unit,
-    onGoGallery: () -> Unit,
 ) {
-    // 用户已经关掉的那条失败说明（内容就是 message 本身）。
-    // phase 一旦离开 Failed —— 正在重试、或者已经连上 —— 就清空，
-    // 这样下次用同样的原因再失败时，这条说明还会重新弹一次。
-    var dismissed by rememberSaveable { mutableStateOf<String?>(null) }
-    LaunchedEffect(state.phase) {
-        if (state.phase != LinkPhase.Failed) dismissed = null
-    }
-
     val haptic = LocalHapticFeedback.current
 
+    // 这一批还在跑（连着的、正在读列表、正在下载）：按钮改叫「查看传输进度」。
+    // 两种情况点开的都是同一块面板，区别只是面板里此刻该显示相机还是状态。
+    val hasActivity = state.busy || state.downloading || state.session != null
+
+    val density = LocalDensity.current
+    // 只是拿来读滚动容器的可见高度，滚动本身由脚手架管
+    val scroll = rememberScrollState()
+    val textMeasurer = rememberTextMeasurer()
+
     MochiLargeTitleScaffold(
-        title = "传输",
+        title = TITLE,
+        scrollState = scroll,
+        // 显式写出来：下面算正文高度时要减掉同一个值，不能一边吃默认值一边自己猜
+        contentSpacing = MochiListDefaults.SectionSpacing,
         actions = {
             MochiBarIconButton(onClick = onRefresh, contentKey = "transfer.refresh") {
                 MochiIonicon("refresh", contentDescription = "重新检查连接")
             }
         },
     ) {
-        // 状态行自己一张卡：只陈述事实，解释全部留给弹窗
-        StatusCard(state)
-
-        // 这一批已经存进相册了：同一个入口改叫「继续传输」，回 Switch 上再挑下一批
-        val saved = (state.result?.succeeded ?: 0) > 0
-
-        // 扫码是整页唯一的主操作，独立成卡外的 Filled 按钮
-        MochiButton(
-            onClick = {
-                haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                // WLAN 没开 / VPN 在跑这些前置判断都在调用方的 requestScan 里
-                onScan()
-            },
-            modifier = Modifier.fillMaxWidth(),
-            // 下载中 ViewModel 会直接拒掉这次连接，置灰比让按钮凭空消失更诚实
-            enabled = !state.downloading,
-        ) {
-            MochiIonicon("qr-code", size = 20.dp)
-            Text(if (saved) "继续传输" else "扫码连接")
+        // 正文可见高度 = 滚动容器量出来的高度 − 它自己给状态栏 / 顶栏 / 标签栏留的边
+        // − 大标题占的那一行 − 大标题和正文之间的段间距。
+        //
+        // 为什么要自己减：大标题脚手架把正文塞进一个可滚动的 Column，孩子在竖直方向拿到的是「无限高」，
+        // weight / fillMaxSize 在这种父级里撑不出「底边」，也就没法把按钮压到屏幕底部。
+        // 这几个数全是脚手架自己用的同一套（含 MochiListDefaults.SectionSpacing），它的默认值变了我这边跟着变。
+        val viewportHeight = with(density) { scroll.viewportSize.toDp() }
+        val titleHeight = with(density) {
+            textMeasurer.measure(TITLE, MochiTheme.textStyles.largeTitle, maxLines = 1)
+                .size.height.toDp()
         }
+        val bodyHeight = (
+            viewportHeight
+                - WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+                - MochiTitleBarDefaults.Height
+                - MochiTabScaffoldDefaults.contentBottomPadding()
+                - titleHeight
+                - MochiListDefaults.SectionSpacing
+            ).coerceAtLeast(0.dp)
 
-        // 设置入口
-        MochiButton(
-            onClick = {
-                haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                onOpenSettings()
-            },
-            style = MochiButtonStyle.Outlined,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            MochiIonicon("settings", size = 20.dp)
-            Text("设置")
-        }
-
-        val session = state.session
-        if (session != null && session.count > 0) {
-            SessionCard(
-                state = state,
-                items = session.items,
-                onCancelDownload = onCancelDownload,
-                onGoGallery = onGoGallery,
-            )
-        }
-
-        // 弹窗是独立窗口的浮层，不占页面布局，所以直接跟在内容后面即可
-        FailureDialog(
-            state = state,
-            dismissed = dismissed,
-            onDismiss = { dismissed = state.message },
-            onReconnect = onReconnect,
-        )
-    }
-}
-
-/**
- * 连接状态卡：一行状态 + 扫码入口。
- *
- * 以前这里是 StatusCard + WifiOffCard + VpnWarningCard + ManualWifiCard + ActionCard 五张卡，
- * 现在只留一行：图标 + 状态标题，连上时右边挂一个「已连接」。解释和操作都搬去弹窗和卡外的按钮了。
- */
-@Composable
-private fun StatusCard(state: TransferUiState) {
-    val session = state.session
-    val scheme = MochiTheme.colorScheme
-
-    // 只有连上才挂 badge：其余状态的标题本身已经说清楚了
-    val connectedBadge: (@Composable () -> Unit)? = if (session != null) {
-        { MochiListStatusChip("已连接") }
-    } else {
-        null
-    }
-
-    MochiListCard {
-        MochiListRow(
-            title = when {
-                !state.wifiEnabled -> "WLAN 已关闭"
-                state.phase == LinkPhase.Connecting -> "正在连接热点"
-                state.phase == LinkPhase.Reading -> "正在读取分享列表"
-                session != null -> session.consoleName
-                state.busy -> "正在查找 Switch"
-                state.phase == LinkPhase.Failed -> CONNECTION_FAILED_TITLE
-                else -> "未连接 Switch"
-            },
-            leading = {
-                if (state.busy) {
-                    MochiActivityIndicator(size = 20.dp)
-                } else {
-                    MochiIonicon(
-                        "wifi",
-                        // 连上了用实心，Wi-Fi 没开时染成警示色：状态的差别不用再写成文字
-                        style = if (session != null) MochiIconStyle.Filled else MochiIconStyle.Outline,
-                        size = 22.dp,
-                        tint = if (state.wifiEnabled) scheme.onSurface else scheme.error,
-                    )
-                }
-            },
-            // 走 trailing 而不是 status：status 在没有副标题时会独占标题下面一行，放不到右侧
-            trailing = connectedBadge,
-        )
-    }
-}
-
-/**
- * 本次内容：一行汇总 + 进度条 + 缩略图 + 一两个操作。
- *
- * 「本次 N 项」和「正在下载 2/5 / 已保存 N 项」以前是上下两张卡，各说一遍这批有多少；
- * 现在共用同一行标题，数字只说一遍，进度条也不会被缩略图挤到屏幕外。
- */
-@Composable
-private fun SessionCard(
-    state: TransferUiState,
-    items: List<SwitchMediaItem>,
-    onCancelDownload: () -> Unit,
-    onGoGallery: () -> Unit,
-) {
-    val download = state.download
-    val result = state.result
-
-    MochiListCard {
-        MochiListRow(
-            title = when {
-                download != null -> "正在下载 ${download.index + 1}/${download.total}"
-                result == null -> if (state.cancelled) "已停止下载" else "本次 ${items.size} 项"
-                result.failed > 0 -> "成功 ${result.succeeded} 项 · 失败 ${result.failed} 项"
-                else -> "已保存 ${result.succeeded} 项到相册"
-            },
-            // 副标题同一个位置轮流用：下载时报正在传哪个文件，结束后报第一条失败原因
-            subtitle = download?.fileName ?: result?.failures?.firstOrNull(),
-            value = download?.let { "${(it.overall * 100).toInt()}%" },
-        )
-
-        // 进度条和缩略图同属一个子项：卡里只画一条分隔线，不再切成好几段
         Column(
-            Modifier
-                .mochiListDivider(MochiListDefaults.TextRowPadding)
+            modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .height(bodyHeight),
         ) {
-            if (download != null) {
-                MochiProgressBar(progress = download.overall)
-            }
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val spacing = 10.dp
-                val columns = 2
-                val tileWidth = (maxWidth - spacing * (columns - 1)) / columns
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(spacing),
-                    verticalArrangement = Arrangement.spacedBy(spacing),
-                ) {
-                    items.forEach { item ->
-                        MediaTile(item = item, width = tileWidth)
-                    }
+            // 插图贴着大标题往下排（不竖直居中），按钮那一块固定在底边，中间剩下的空白就让它空着。
+            // 竖向放不下（横屏这类矮窗口）时这一块会只剩一百来 dp，插图压成一条反而难看 —— 干脆不画。
+            BoxWithConstraints(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                if (maxHeight >= ILLUSTRATION_MIN_HEIGHT) {
+                    // 正方形：正常情况下宽度说了算（水平撑满），矮屏上按高度收，绝不越过这块地
+                    TransferIllustration(Modifier.size(minOf(maxWidth, maxHeight)))
                 }
             }
-        }
 
-        when {
-            // 下载中只留一个出口
-            download != null -> MochiListButton(
-                text = "取消下载",
-                onClick = onCancelDownload,
-                destructive = true,
-            )
+            // 操作按钮贴底：两颗主次分明的全宽按钮，之间只留一点点缝，像一组
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                MochiButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                        // 走哪一条由 hasActivity 决定：没有活要干就是「扫码连接」，前置判断在调用方
+                        if (hasActivity) onOpenSheet() else onScan()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    MochiIonicon(if (hasActivity) "swap-horizontal" else "qr-code", size = 20.dp)
+                    Text(if (hasActivity) "查看传输进度" else "扫码连接")
+                }
 
-            // 存进相册了才给「去图库」；一行都没成功（比如中途取消）就什么操作都不给，
-            // 想重来直接点上面的「继续传输」重新扫码
-            (result?.succeeded ?: 0) > 0 -> MochiListButton(
-                text = "去图库",
-                onClick = onGoGallery,
-            )
+                MochiButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                        onOpenSettings()
+                    },
+                    style = MochiButtonStyle.Outlined,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    MochiIonicon("settings", size = 20.dp)
+                    Text("设置")
+                }
+            }
         }
     }
 }
 
 /**
- * 连接失败时的说明弹窗。
+ * 传输页插图。
  *
- * 以前这里是 ManualWifiCard：一张常驻卡片写着「热点会换一张新网络，旧的那张已经作废，
- * 直接重新连一次，不用再扫一遍码」—— 那是一次性说明，正常状态下白占一屏，
- * 而它要讲的道理，「重新连接」这个按钮本身已经说完了。
+ * 贴着可用区域的顶边排（不竖直居中），正常情况下水平撑满宽度。
+ *
+ * 矢量图是两层的：底色单独一张（源图里的白），强调色单独一张（源图里的 #FF0000）。
+ * 这样运行时能分别染成主题的文本色和主色，深色模式下也不会出现一块白。
+ * 两层共用一个画布，叠起来就是原图。
  */
 @Composable
-private fun FailureDialog(
-    state: TransferUiState,
-    dismissed: String?,
-    onDismiss: () -> Unit,
-    onReconnect: () -> Unit,
-) {
-    val failure = state.message?.takeIf { state.phase == LinkPhase.Failed && it != dismissed }
-
-    // 关闭动画期间 visible 已经是 false，内容还得留在原地，所以把最后一条说明缓存下来
-    var lastMessage by remember { mutableStateOf("") }
-    if (failure != null) lastMessage = failure
-    val shown = failure ?: lastMessage
-    if (shown.isEmpty()) return
-
-    val acknowledge = MochiDialogAction(
-        label = "知道了",
-        role = MochiDialogActionRole.Cancel,
-        onClick = onDismiss,
-    )
-    MochiDialog(
-        visible = failure != null,
-        onDismissRequest = onDismiss,
-        title = CONNECTION_FAILED_TITLE,
-        message = shown,
-        actions = if (state.pendingSsid != null) {
-            // 扫码拿到的账号密码还在手里，一键重连就行
-            persistentListOf(
-                MochiDialogAction(
-                    label = "重新连接",
-                    role = MochiDialogActionRole.Primary,
-                    onClick = onReconnect,
-                ),
-                acknowledge,
-            )
-        } else {
-            persistentListOf(acknowledge)
-        },
-    )
-}
-
-@Composable
-private fun MediaTile(item: SwitchMediaItem, width: Dp) {
+private fun TransferIllustration(modifier: Modifier = Modifier) {
     val scheme = MochiTheme.colorScheme
-    val shape = RoundedCornerShape(14.dp)
-    Box(
-        Modifier
-            .width(width)
-            .aspectRatio(SCREENSHOT_ASPECT)
-            .clip(shape)
-            .background(scheme.surfaceContainerHigh),
-    ) {
-        if (item.isVideo) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                MochiIonicon(
-                    "videocam",
-                    style = MochiIconStyle.Filled,
-                    size = 30.dp,
-                    tint = scheme.onSurfaceVariant,
-                )
-            }
-        } else {
-            var thumbnail by remember(item.fileName) { mutableStateOf<ImageBitmap?>(null) }
-            LaunchedEffect(item.fileName) {
-                thumbnail = ThumbnailLoader.load(item.fileName)
-            }
-            val image = thumbnail
-            if (image != null) {
-                Image(
-                    bitmap = image,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-        }
 
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0.55f to Color.Transparent,
-                        1f to Color.Black.copy(alpha = 0.5f),
-                    ),
-                ),
+    Box(modifier) {
+        Image(
+            painter = painterResource(R.drawable.illus_transfer),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            colorFilter = ColorFilter.tint(scheme.onSurface),
+            modifier = Modifier.fillMaxSize(),
         )
-        Text(
-            item.caption,
-            style = MochiTheme.textStyles.footnote,
-            color = Color.White,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+        Image(
+            painter = painterResource(R.drawable.illus_transfer_accent),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            colorFilter = ColorFilter.tint(scheme.primary),
+            modifier = Modifier.fillMaxSize(),
         )
     }
 }

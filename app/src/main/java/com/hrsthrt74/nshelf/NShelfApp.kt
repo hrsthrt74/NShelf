@@ -27,9 +27,10 @@ import com.hrsthrt74.nshelf.ui.gallery.GALLERY_OPEN_SOURCE_KEY
 import com.hrsthrt74.nshelf.ui.gallery.GalleryPage
 import com.hrsthrt74.nshelf.ui.gallery.GalleryViewModel
 import com.hrsthrt74.nshelf.ui.gallery.PreviewPage
-import com.hrsthrt74.nshelf.ui.scan.ScanSheet
 import com.hrsthrt74.nshelf.ui.settings.SettingsSheet
+import com.hrsthrt74.nshelf.ui.transfer.LinkPhase
 import com.hrsthrt74.nshelf.ui.transfer.TransferPage
+import com.hrsthrt74.nshelf.ui.transfer.TransferSheet
 import com.hrsthrt74.nshelf.ui.transfer.TransferViewModel
 import com.hrsthrt74.nshelf.ui.transfer.VpnDialog
 import kotlinx.collections.immutable.persistentListOf
@@ -111,9 +112,10 @@ fun NShelfApp() {
             val nav = rememberMochiNavigator(RouteRoot)
             val toast = rememberMochiToastState()
             val tabState = rememberMochiTabScaffoldState()
-            // 扫码用半屏 sheet：一次短动作，扫完就关
-            val scanSheet = rememberMochiSheetState(
-//                detents = listOf(MochiSheetDetent.Medium, MochiSheetDetent.Large),
+            // 传输面板：扫码、状态、本次内容全在这一个半屏 sheet 里。
+            // 保留 Medium / Large 两档，状态和相片堆放不下时用户可以自己往上拖
+            val transferSheet = rememberMochiSheetState(
+                detents = listOf(MochiSheetDetent.Medium, MochiSheetDetent.Large),
                 initial = MochiSheetDetent.Medium,
             )
             // 设置用全屏 sheet：只有 Large 一档，拉起来就是整页，不用再往上滑一次
@@ -168,7 +170,7 @@ fun NShelfApp() {
                 when {
                     !transfer.state.wifiEnabled -> openWifiPanelForScan()
                     transfer.state.vpnActive && !settings.vpnHintDismissed -> showVpnHint = true
-                    else -> scanSheet.show()
+                    else -> transferSheet.show()
                 }
             }
 
@@ -215,12 +217,12 @@ fun NShelfApp() {
                 }
             }
 
-            // 已经连上 Switch 了，扫码面板就没有存在意义了：收起它，让用户直接看到传输进度。
-            // 扫码成功那条路在 onScanned 里已经 hide 过，这里兜住「面板里点手动连接、连上后回来」的情况 ——
-            // 不然相机会一直在面板里开着，挡住下面的进度。
-            val connectedSession = transfer.state.session
-            LaunchedEffect(connectedSession) {
-                if (connectedSession != null && scanSheet.isVisible) scanSheet.hide()
+            // 已经连上 Switch 了也不收面板：面板本身就从取景框换成状态和本次内容。
+            // 唯一要主动把面板叫起来的情况是「失败」，而失败可能发生在面板关着的时候
+            // （下载到一半热点断了）—— 失败原因现在只在面板的状态行里说，
+            // 不叫起来就只剩一行日志，用户以为传输还在跑。
+            LaunchedEffect(transfer.state.phase) {
+                if (transfer.state.phase == LinkPhase.Failed) transferSheet.show()
             }
 
             val tabs = remember {
@@ -247,7 +249,7 @@ fun NShelfApp() {
                 Modifier
                     .fillMaxSize()
                     // 面板拉起来时，后面的页面按 iOS 的卡片堆叠缩小退后
-                    .mochiSheetBackdrop(scanSheet)
+                    .mochiSheetBackdrop(transferSheet)
                     .mochiSheetBackdrop(settingsSheet),
             ) { route ->
                 when (route) {
@@ -263,14 +265,10 @@ fun NShelfApp() {
                                 state = transfer.state,
                                 // 三道前置判断（WLAN、VPN）都在 requestScan 里，页面只管按下去
                                 onScan = requestScan,
+                                // 「看进度」不再过前置判断：面板里已经有内容了，直接开
+                                onOpenSheet = { transferSheet.show() },
                                 onOpenSettings = { settingsSheet.show() },
                                 onRefresh = { transfer.probe() },
-                                onReconnect = transfer::reconnect,
-                                onCancelDownload = transfer::cancelDownload,
-                                onGoGallery = {
-                                    gallery.refresh()
-                                    tabState.select(1)
-                                },
                             )
 
                             else -> GalleryPage(
@@ -302,13 +300,25 @@ fun NShelfApp() {
                 }
             }
 
-            ScanSheet(
-                sheet = scanSheet,
-                onScanned = { credentials ->
-                    scanSheet.hide()
-                    transfer.connect(credentials)
-                },
+            TransferSheet(
+                sheet = transferSheet,
+                state = transfer.state,
+                // 扫到码不再收面板：同一块面板就地换成状态行和本次内容
+                onScanned = transfer::connect,
                 onOpenWifiSettings = { openWifiPanel(PanelReturn.Probe) },
+                onCancelDownload = transfer::cancelDownload,
+                onReconnect = transfer::reconnect,
+                onGoGallery = {
+                    gallery.refresh()
+                    // 去图库是离开传输这件事，顺手把面板收掉
+                    transferSheet.hide()
+                    tabState.select(1)
+                },
+                // 面板一关，这一轮就算收尾了：下次「扫码连接」回到取景框，
+                // 而不是停在上一轮的「已保存 / 连接失败」上
+                onDismissed = transfer::clearFinished,
+                // 「再传一批」：先让模型忘掉「这批传过了」，否则扫到同样几个文件会直接被跳过
+                onAnotherShare = transfer::forgetLastShare,
             )
 
             // VPN 提示：不硬拦，用户明知有风险也可以继续，所以留「仍然扫码」
@@ -318,7 +328,7 @@ fun NShelfApp() {
                 onContinueScan = {
                     // 用户已经知情并同意：直接开面板，不必再过一遍 requestScan
                     showVpnHint = false
-                    scanSheet.show()
+                    transferSheet.show()
                 },
                 onDontShowAgain = {
                     // 勾了「不再提示」：写进设置。写完后 settings 流推新值，requestScan 下次就放行

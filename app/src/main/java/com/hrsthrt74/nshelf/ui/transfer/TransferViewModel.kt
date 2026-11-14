@@ -101,6 +101,8 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
      *
      * 连上之后是自动开传的，所以必须记住「这一批传过了」：
      * 否则用户点「重新检查」重读一遍列表，就会把同样的东西再下一遍。
+     * 收尾的时候要放掉（见 [clearFinished] / [forgetLastShare]），不然「再传一批」
+     * 恰好挑到同样几个文件时，什么都没发生 —— 界面还停在上一轮的「已保存」。
      */
     private var autoDownloadedShare: Set<String>? = null
 
@@ -328,6 +330,11 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                 lastSsid = credentials.ssid,
                 vpnActive = hotspot.vpnActive(),
                 wifiEnabled = true,
+                // 上一批的内容也别留在界面上：扫了新码就是新的一轮，
+                // 不然连接那一两秒里下面还挂着上一次的相片堆和「已保存 N 项」
+                session = null,
+                result = null,
+                cancelled = false,
             )
             when (val outcome = hotspot.connect(credentials.ssid, credentials.password)) {
                 is HotspotResult.Connected -> {
@@ -548,6 +555,42 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
 
     fun cancelDownload() {
         downloadJob?.cancel()
+    }
+
+    /**
+     * 这一轮结束了（传完了 / 停了 / 没连上），把界面收回到「可以再扫一次」的样子。
+     *
+     * 面板一关就调它。以前什么都不收：于是「已保存 5 项」会一直挂在面板里，
+     * 首页那颗按钮也一直叫「查看传输进度」，用户找不到「再来一次」在哪儿。
+     *
+     * 正在下载、正在连的时候不动（传一半把面板关掉，进度得留着，回来还能看）；
+     * 已经连上的那条网络也不放（Switch 还开着分享，重新扫码更快）。
+     */
+    fun clearFinished() {
+        if (state.downloading || state.busy) return
+        if (state.phase == LinkPhase.Connecting || state.phase == LinkPhase.Reading) return
+        // 「这批传过了」的记忆跟着这一轮一起作废，否则下一批挑到同样的文件会被跳过
+        autoDownloadedShare = null
+        state = state.copy(
+            phase = LinkPhase.Idle,
+            session = null,
+            result = null,
+            cancelled = false,
+            message = null,
+            pendingSsid = null,
+            vpnActive = hotspot.vpnActive(),
+        )
+    }
+
+    /**
+     * 「再传一批」：把「这批传过了」的记忆清掉。
+     *
+     * 用户在 Switch 上重新挑了内容、扫了新码，Switch 给的文件名很可能和上一批一模一样
+     * （同一张截图再发一次），不清掉的话 [autoDownload] 会当成「已经传过」直接跳过 ——
+     * 表现就是扫完码什么都没发生，界面还停在上一轮的「已保存」。
+     */
+    fun forgetLastShare() {
+        autoDownloadedShare = null
     }
 
     /**
