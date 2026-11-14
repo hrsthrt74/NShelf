@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.SystemClock
 import com.hrsthrt74.nshelf.data.SwitchApi.PROGRESS_INTERVAL_MS
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.Request
@@ -34,8 +35,27 @@ object SwitchApi {
     private const val BUFFER_SIZE = 64 * 1024
     private const val PROGRESS_INTERVAL_MS = 120L
 
+    /**
+     * 限速时读取块的下限。1KB/s 这种极慢速下仍然按 1KB 一块读，
+     * 进度条才会一秒动一格，而不是憋 64 秒才跳一次。
+     */
+    private const val MIN_THROTTLE_CHUNK = 1024L
+
     /** 一次连接最多等多久。Switch 就在隔壁，5 秒连不上基本就是这条链路有问题。 */
     private const val CONNECT_TIMEOUT_MS = 5_000
+
+    /**
+     * 下载限速，单位**字节/秒**，0 表示不限速（默认）。
+     *
+     * 由设置页的「调试 → 下载限速」滑杆驱动，`NShelfApp` 里用一条 LaunchedEffect
+     * 把 [com.hrsthrt74.nshelf.data.AppSettings.downloadThrottleBytesPerSecond] 同步过来。
+     * 变速是即时的：正在下载的文件从下一块数据起按新速度走，不用重连。
+     *
+     * 只作用于 [download]（真正写相册那条链路）。[fetchBytes]（缩略图）故意不做限速：
+     * 否则图库会跟着一起慢成幻灯片，反而看不清要调的东西。
+     */
+    @Volatile
+    var throttleBytesPerSecond: Long = 0L
 
     fun mediaUrl(fileName: String): String = "$BASE_URL/img/${Uri.encode(fileName)}"
 
@@ -82,16 +102,23 @@ object SwitchApi {
                 val total = body.length
                 body.stream.use { input ->
                     sink.open().use { output ->
+                        // 限速开着的时候连读取块也一起收窄：1KB/s 下如果还按 64KB 一块读，
+                        // 进度要 64 秒才动一格，进度条和取消按钮看着都像卡死了。
+                        // 块大小每轮都问一次限速器，所以下载途中改档位也能立刻跟上。
                         val buffer = ByteArray(BUFFER_SIZE)
+                        val limiter = RateLimiter()
                         var written = 0L
                         var lastEmit = 0L
                         onProgress(0L, total)
                         while (true) {
                             coroutineContext.ensureActive()
-                            val read = input.read(buffer)
+                            val read = input.read(buffer, 0, limiter.chunkSize(BUFFER_SIZE))
                             if (read < 0) break
                             output.write(buffer, 0, read)
                             written += read
+                            // 写完这块再等：限的是「下载速度」而不是「读之前先等」，
+                            // 这样第一块数据立刻落盘，开头的延迟感知更小。
+                            limiter.acquire(read)
                             val now = SystemClock.elapsedRealtime()
                             if (now - lastEmit >= PROGRESS_INTERVAL_MS) {
                                 lastEmit = now
@@ -150,6 +177,54 @@ object SwitchApi {
         override fun close() {
             runCatching { stream.close() }
             runCatching { release() }
+        }
+    }
+
+    /**
+     * 下载限速器。
+     *
+     * 按「累计已写入字节数」算出此刻本该花掉多久，实际跑快了就 [delay] 补足差额 ——
+     * 用累计时间校正，而不是每块固定 sleep 一个时长，IO 抖动就不会被一块块累加成越来越大的误差。
+     *
+     * 速率**每块现读** [throttleBytesPerSecond]，所以下载途中拨了滑杆也能立刻变速；
+     * 档位一变就把计时基准清零，否则按旧速率攒下的「欠账」会在新速率下一次性结算，
+     * 表现就是刚拨完卡住不动好几秒。
+     *
+     * 速率 <= 0 时 [acquire] 直接返回，等于完全没加限速，行为和没有这段逻辑时一模一样。
+     * delay 可取消，所以限速状态下「取消下载」依然立刻生效。
+     */
+    private class RateLimiter {
+
+        /** 限速的计时起点，换档时重置。 */
+        private var startedAt = SystemClock.elapsedRealtime()
+
+        /** 从起点到现在一共放过去多少字节。 */
+        private var totalBytes = 0L
+
+        /** 上一块用的速率，用来识别「档位被拨动了」。 */
+        private var rate = 0L
+
+        /** 这一轮最多读多少字节：限速时收窄块，进度才会一秒动一格。 */
+        fun chunkSize(max: Int): Int {
+            val current = throttleBytesPerSecond
+            return if (current <= 0L) max else current.coerceIn(MIN_THROTTLE_CHUNK, max.toLong()).toInt()
+        }
+
+        /** 放行 [bytes] 字节：速度超标就等一会儿。 */
+        suspend fun acquire(bytes: Int) {
+            val current = throttleBytesPerSecond
+            if (current <= 0L) return
+            if (current != rate) {
+                // 换了档位：从此刻重新起算，别拿旧速率的账去结算
+                rate = current
+                startedAt = SystemClock.elapsedRealtime()
+                totalBytes = 0L
+            }
+            totalBytes += bytes
+            // 这些字节按限速本该花掉的时间（毫秒）
+            val expectedMs = totalBytes * 1000L / current
+            val waitMs = expectedMs - (SystemClock.elapsedRealtime() - startedAt)
+            if (waitMs > 0L) delay(waitMs)
         }
     }
 }

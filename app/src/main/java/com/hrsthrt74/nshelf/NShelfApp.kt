@@ -21,6 +21,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hrsthrt74.nshelf.data.AppSettings
 import com.hrsthrt74.nshelf.data.IconManager
 import com.hrsthrt74.nshelf.data.SettingsRepository
+import com.hrsthrt74.nshelf.data.SwitchApi
 import com.hrsthrt74.nshelf.data.openWifiSettings
 import com.hrsthrt74.nshelf.ui.gallery.GALLERY_OPEN_SOURCE_KEY
 import com.hrsthrt74.nshelf.ui.gallery.GalleryPage
@@ -100,6 +101,10 @@ fun NShelfApp() {
     }
     // HDR 是库里的全局开关，得在主题之外翻
     LaunchedEffect(settings.hdrHighlight) { MochiHdr.enabled = settings.hdrHighlight }
+    // 下载限速同样是「设置 → 下载器」的单向同步：设置变了立刻生效，正在下的那一批从下一块起就变速
+    LaunchedEffect(settings.downloadThrottleBytesPerSecond) {
+        SwitchApi.throttleBytesPerSecond = settings.downloadThrottleBytesPerSecond
+    }
 
     MochiTheme(controller = controller) {
         ProvideMochiOverscroll {
@@ -342,6 +347,7 @@ fun NShelfApp() {
                 onPaletteStyle = { style -> scope.launch { settingsRepo.setPaletteStyle(style) } },
                 onHdrHighlight = { enabled -> scope.launch { settingsRepo.setHdrHighlight(enabled) } },
                 onVpnHintDismissed = { dismissed -> scope.launch { settingsRepo.setVpnHintDismissed(dismissed) } },
+                onDownloadThrottle = { rate -> scope.launch { settingsRepo.setDownloadThrottle(rate) } },
                 onAppIcon = { icon ->
                     // setComponentEnabledSetting 是毫秒级的同步操作，不用开协程；
                     // 放协程里反而会让用户点完之后界面卡一下才变

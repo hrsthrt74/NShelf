@@ -30,6 +30,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -56,7 +57,9 @@ import androidx.compose.ui.unit.dp
 import com.hrsthrt74.nshelf.R
 import com.hrsthrt74.nshelf.data.AppIcon
 import com.hrsthrt74.nshelf.data.AppSettings
+import com.hrsthrt74.nshelf.data.DOWNLOAD_THROTTLE_STEPS
 import kotlinx.collections.immutable.toImmutableList
+import kotlin.math.roundToInt
 import ui.feice.mochi.basic.MochiBarIconButton
 import ui.feice.mochi.basic.MochiSegmentedControl
 import ui.feice.mochi.basic.MochiSegmentedDefaults
@@ -74,6 +77,7 @@ import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.list.MochiListSection
 import ui.feice.mochi.list.MochiListSectionFooter
 import ui.feice.mochi.list.MochiListSectionHeader
+import ui.feice.mochi.list.MochiListSliderRow
 import ui.feice.mochi.picker.MochiSeedPalette
 import ui.feice.mochi.picker.MochiSeedPaletteDefaults
 import ui.feice.mochi.shape.MochiRoundedRectangle
@@ -104,6 +108,8 @@ fun SettingsSheet(
     onHdrHighlight: (Boolean) -> Unit,
     onVpnHintDismissed: (Boolean) -> Unit,
     onAppIcon: (AppIcon) -> Unit,
+    /** 下载限速（字节/秒），0 = 不限速。调试用。 */
+    onDownloadThrottle: (Long) -> Unit,
 ) {
     MochiSheet(sheet) {
         MochiSheetHeader(
@@ -138,6 +144,8 @@ fun SettingsSheet(
                 IconSection(currentIcon, onAppIcon)
                 ExperimentalSection(settings, onHdrHighlight)
                 OtherSection(settings, onVpnHintDismissed)
+                // 调试项放最后：平时不该被顺手拨到
+                DebugSection(settings.downloadThrottleBytesPerSecond, onDownloadThrottle)
             }
         }
     }
@@ -600,6 +608,50 @@ private fun OtherSection(settings: AppSettings, onVpnHintDismissed: (Boolean) ->
         )
         MochiListRow(title = "版本", value = version.ifEmpty { "—" })
     }
+}
+
+/**
+ * 调试：下载限速。
+ *
+ * 拨到哪一档就把 [com.hrsthrt74.nshelf.data.SwitchApi] 的下载速率压到那里，
+ * 用来重现慢网下的进度条、取消、中断这些平时一闪而过的路径。最左是「不限速」，也就是默认行为。
+ *
+ * 拖动中只改本地状态、**松手才落盘**：滑块一秒要回调几十次，每次都写 DataStore 既费 IO，
+ * 又会让 settings 流不停推新值、整页跟着重组（配色/图标那些分组也会跟着白算一遍）。
+ */
+@Composable
+private fun DebugSection(throttle: Long, onChange: (Long) -> Unit) {
+    // 存的字节数换算成档位下标。读设置时已经过滤过非法值，这里还是兜一下，免得以后改档位炸在 UI 上
+    val savedIndex = DOWNLOAD_THROTTLE_STEPS.indexOf(throttle).takeIf { it >= 0 } ?: 0
+    // 以「已保存的档位」为 key：外面把值改了（比如以后从别处改），滑块位置也跟着对齐
+    var index by remember(savedIndex) { mutableFloatStateOf(savedIndex.toFloat()) }
+    val rounded = index.roundToInt().coerceIn(DOWNLOAD_THROTTLE_STEPS.indices)
+
+    SettingsSection(
+        title = "调试",
+    ) {
+        MochiListSliderRow(
+            title = "下载限速",
+            // 显示的是吸附后的档位，拖动时跟着走，不会出现「3.7 KB/s」这种拨不到的数
+            valueText = formatThrottle(DOWNLOAD_THROTTLE_STEPS[rounded]),
+            value = index,
+            onValueChange = { index = it },
+            valueRange = 0f..DOWNLOAD_THROTTLE_STEPS.lastIndex.toFloat(),
+            // 刻度数 = 档位数 − 2：两端本身不算「两端之间」的刻度
+            steps = DOWNLOAD_THROTTLE_STEPS.size - 2,
+            onValueChangeFinished = {
+                val settled = index.roundToInt().coerceIn(DOWNLOAD_THROTTLE_STEPS.indices)
+                onChange(DOWNLOAD_THROTTLE_STEPS[settled])
+            },
+        )
+    }
+}
+
+/** 限速档位转成人看的文字。 */
+private fun formatThrottle(bytesPerSecond: Long): String = when {
+    bytesPerSecond <= 0L -> "不限速"
+    bytesPerSecond >= 1024 * 1024 -> "${bytesPerSecond / (1024 * 1024)} MB/s"
+    else -> "${bytesPerSecond / 1024} KB/s"
 }
 
 /**

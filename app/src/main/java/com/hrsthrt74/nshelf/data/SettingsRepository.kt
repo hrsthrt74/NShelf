@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -36,10 +37,33 @@ data class AppSettings(
     val hdrHighlight: Boolean = false,
     /** 图库网格列数：双指缩放切换，1（大图）~ 3（密集），默认 2。 */
     val galleryColumns: Int = DEFAULT_GALLERY_COLUMNS,
+    /** 下载限速，单位字节/秒，0 = 不限速（默认）。调试用，见 [DOWNLOAD_THROTTLE_STEPS]。 */
+    val downloadThrottleBytesPerSecond: Long = 0L,
 )
 
 /** 图库网格列数的可选档位。 */
 val GALLERY_COLUMN_RANGE = 1..3
+
+/**
+ * 下载限速的档位（字节/秒），从「不限速」到 2MB/s，呈倍数增长。
+ *
+ * 做成离散档位而不是连续值：限速是调试手段，真正有用的是「1KB/s 看清每一步」和
+ * 「几百 KB/s 模拟慢网」这几个点，中间那些数没有意义；顺便滑块每过一格还能轻震一下，
+ * 拨起来知道自己在第几档。
+ *
+ * 第一项 0 表示不限速，是和 [SwitchApi.throttleBytesPerSecond] 约定的「关」。
+ */
+val DOWNLOAD_THROTTLE_STEPS: List<Long> = listOf(
+    0L,                 // 不限速（默认）
+    1 * 1024L,          // 1 KB/s —— 调试最常用：一眼看清进度条每一格
+    2 * 1024L,
+    4 * 1024L,
+    8 * 1024L,
+    32 * 1024L,
+    128 * 1024L,
+    512 * 1024L,
+    2 * 1024L * 1024L,  // 2 MB/s
+)
 
 /** 没存过（或存的值不合法）时用这一档。 */
 const val DEFAULT_GALLERY_COLUMNS = 2
@@ -72,6 +96,10 @@ class SettingsRepository(private val context: Context) {
                 // 夹一下范围：万一以后改了档位，旧值也不会把网格撑成 0 列或 7 列
                 galleryColumns = (prefs[Keys.GalleryColumns] ?: DEFAULT_GALLERY_COLUMNS)
                     .coerceIn(GALLERY_COLUMN_RANGE),
+                // 存的必须是现有档位之一：以后删档位时，旧值直接退回「不限速」，
+                // 而不是拿一个拨不到的数去限速（界面上滑块会停在两格之间，看着像坏了）
+                downloadThrottleBytesPerSecond = (prefs[Keys.DownloadThrottle] ?: 0L)
+                    .takeIf { it in DOWNLOAD_THROTTLE_STEPS } ?: 0L,
             )
         }
 
@@ -102,6 +130,20 @@ class SettingsRepository(private val context: Context) {
         prefs[Keys.GalleryColumns] = columns.coerceIn(GALLERY_COLUMN_RANGE)
     }
 
+    /**
+     * 存下载限速（字节/秒）。
+     *
+     * 传 0 或负数直接删键 —— 「不限速」是默认值，没必要占一行存储，
+     * 也让「用户从没碰过这个设置」和「明确关掉」在文件里长得一样。
+     */
+    suspend fun setDownloadThrottle(bytesPerSecond: Long) = write { prefs ->
+        if (bytesPerSecond <= 0L) {
+            prefs.remove(Keys.DownloadThrottle)
+        } else {
+            prefs[Keys.DownloadThrottle] = bytesPerSecond
+        }
+    }
+
     /** 所有写操作都是「读当前值 → 改一个键 → 写回」，统一走这里，省得每处都写 edit {}。 */
     private suspend fun write(block: (MutablePreferences) -> Unit) {
         context.settingsDataStore.edit { prefs -> block(prefs) }
@@ -116,6 +158,7 @@ class SettingsRepository(private val context: Context) {
         // serif_display / predictive_back 两个键已经不用了：留着旧值不读，用户再改一次就自然覆盖
         val HdrHighlight = booleanPreferencesKey("hdr_highlight")
         val GalleryColumns = intPreferencesKey("gallery_columns")
+        val DownloadThrottle = longPreferencesKey("download_throttle_bytes_per_second")
     }
 }
 
