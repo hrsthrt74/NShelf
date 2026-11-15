@@ -23,6 +23,22 @@
     <!-- 扫 Switch 屏幕上的第一张二维码 -->
     <uses-permission android:name="android.permission.CAMERA" />
 
+    <!--
+      可选功能「显示以前的图片」用的媒体读取权限。
+
+      平时完全不申请：自己写进相册的文件本来就归自己，不需要任何权限（见 GalleryRepository）。
+      只有用户在设置里主动打开那个开关时，才会请求一次——用来读回「重装前留在 NShelf
+      文件夹里、但已经不归本应用所有」的旧文件。
+
+      minSdk = 34，所以不用再兼容 API 32 及以下的 READ_EXTERNAL_STORAGE。
+
+      故意**不**声明 READ_MEDIA_VISUAL_USER_SELECTED：声明了系统会在权限框里多给一个
+      「选择部分照片」，而我们恰恰要读整个 NShelf 文件夹，部分授权等于还是看不全。
+      不声明的话，用户能选的只有「全部允许 / 不允许」，语义和我们需要的完全一致。
+    -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+
     <!-- WifiNetworkSpecifier 连接 switch_xxxx 热点 -->
     <uses-permission
         android:name="android.permission.NEARBY_WIFI_DEVICES"

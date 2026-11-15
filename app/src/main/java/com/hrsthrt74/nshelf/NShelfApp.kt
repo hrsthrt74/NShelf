@@ -1,5 +1,7 @@
 package com.hrsthrt74.nshelf
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -20,8 +22,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hrsthrt74.nshelf.data.AppSettings
 import com.hrsthrt74.nshelf.data.IconManager
+import com.hrsthrt74.nshelf.data.MEDIA_READ_PERMISSIONS
 import com.hrsthrt74.nshelf.data.SettingsRepository
 import com.hrsthrt74.nshelf.data.SwitchApi
+import com.hrsthrt74.nshelf.data.hasMediaReadPermission
 import com.hrsthrt74.nshelf.data.openWifiSettings
 import com.hrsthrt74.nshelf.ui.gallery.GALLERY_OPEN_SOURCE_KEY
 import com.hrsthrt74.nshelf.ui.gallery.GalleryPage
@@ -130,6 +134,39 @@ fun NShelfApp() {
             // 于是「在预览里滑到第 5 张再返回」会缩回第 5 格，而不是最初点开的那一格
             var previewSourceUri by rememberSaveable { mutableStateOf<String?>(null) }
 
+            // ---------- 「显示以前的图片」的权限回执 ----------
+            // 这个权限只在用户主动打开那个开关时才会请求，启动时一概不问：
+            // 不打开它也一切正常（自己的文件本来就看得见），没必要一上来就吓人一跳。
+            //
+            // 回调里不看 result 这个 map，而是回头问系统最终状态（hasMediaReadPermission）：
+            // 部分 ROM 对「全部允许」也是逐条回调，还可能在两次回调之间补齐，
+            // 统一入口判断一次最省心。
+            val mediaPermissionLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.RequestMultiplePermissions(),
+            ) {
+                if (hasMediaReadPermission(context)) {
+                    scope.launch { settingsRepo.setShowHistoricalMedia(true) }
+                    // 权限到手还不够：旧文件常常在 MediaStore 里连记录都没了（卸载时被清掉），
+                    // 必须让系统按磁盘现状补扫一遍，图库才真的会多出东西
+                    gallery.refreshWithRescan()
+                    toast.show(
+                        title = "已打开",
+                        subtitle = "正在把以前的内容读进图库",
+                        icon = { tint -> MochiIonicon("images", tint = tint) },
+                    )
+                } else {
+                    // 用户拒绝了。开关保持关着（设置里没被写 true），也不再弹第二次——
+                    // Android 已经不允许同一个权限反复弹，再弹只会跳到系统设置，
+                    // 所以这里只把「还能怎么办」说清楚，去不去由他
+                    toast.show(
+                        title = "没有获得相册权限",
+                        subtitle = "需要的话可以在系统设置里允许「照片和视频」",
+                        icon = { tint -> MochiIonicon("lock-closed", tint = tint) },
+                        durationMillis = 4000,
+                    )
+                }
+            }
+
             // 这一趟是不是我们主动把用户送去系统 WLAN 面板的，以及回来之后该做什么。
             // null = 普通回前台（比如从别的 App 切回来）：只读状态，绝不自动连、自动弹东西。
             var pendingAfterPanel by remember { mutableStateOf<PanelReturn?>(null) }
@@ -199,6 +236,12 @@ fun NShelfApp() {
                     null -> transfer.syncLocalState()
                 }
                 pendingAfterPanel = null
+
+                // 用户可能在系统设置里把相册权限收走了：设置里的开关跟着回落成关，
+                // 否则图库会停在一个「以为能看到全部、实际什么都读不到」的假状态
+                if (settings.showHistoricalMedia && !hasMediaReadPermission(context)) {
+                    scope.launch { settingsRepo.setShowHistoricalMedia(false) }
+                }
 
                 gallery.refresh()
                 // 从系统设置回来时，组件的 enabled 状态可能被改过，重新对一次
@@ -280,6 +323,7 @@ fun NShelfApp() {
                                 // 双指切完一档弹个提示，确认手势生效了
                                 onColumnsCommitted = { count -> toast.show("$count 列") },
                                 activeSourceUri = previewSourceUri,
+                                showHistoricalMedia = settings.showHistoricalMedia,
                                 onOpen = { index ->
                                     previewIndex = index
                                     // 被点的那一格立刻接管来源 key，再 push：整页（含顶栏）从这一格
@@ -365,6 +409,26 @@ fun NShelfApp() {
                     currentIcon = icon
                     // 桌面刷新有延迟，先把预期说清楚，免得用户以为没生效
                     toast.show("图标已更换，即将重启应用")
+                },
+                onShowHistoricalMedia = { enabled ->
+                    when {
+                        // 关掉只是「不再显示」，不去撤销系统权限：
+                        // 反正是同一份数据，留着权限下次再打开就不用重新弹框
+                        !enabled -> {
+                            scope.launch { settingsRepo.setShowHistoricalMedia(false) }
+                            gallery.refresh()
+                        }
+
+                        // 之前授过权（比如关掉过一次又打开）：不用再问系统，直接读
+                        hasMediaReadPermission(context) -> {
+                            scope.launch { settingsRepo.setShowHistoricalMedia(true) }
+                            gallery.refreshWithRescan()
+                        }
+
+                        // 第一次打开：先要权限。授予之后在 launcher 的回调里才真正写设置，
+                        // 所以「中途取消」不会留下一个开着却看不到东西的开关
+                        else -> mediaPermissionLauncher.launch(MEDIA_READ_PERMISSIONS)
+                    }
                 },
             )
 

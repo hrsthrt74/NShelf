@@ -79,6 +79,8 @@ fun GalleryPage(
     onColumnsCommitted: (Int) -> Unit,
     /** 预览页当前显示的那张图的 uri（字符串）；那一格会临时戴上 [GALLERY_OPEN_SOURCE_KEY] */
     activeSourceUri: String?,
+    /** 设置里「显示以前的图片」是不是开着：只用来决定空状态里要不要提一句怎么找回旧文件 */
+    showHistoricalMedia: Boolean,
     onOpen: (Int) -> Unit,
 ) {
     val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -182,7 +184,14 @@ fun GalleryPage(
             // 空状态不走网格：没内容就没有框可以形变
             MochiEmptyState(
                 title = if (loading) "正在读取相册" else "还没有保存的内容",
-                message = if (loading) null else "去「传输」页从 Switch 拉一组回来",
+                // 空图库最常见的两种原因：一次都没传过 / 重装后旧文件「不归自己」了。
+                // 开关没开时顺手把第二件事说清楚——用户找过来基本就是因为它
+                message = when {
+                    loading -> null
+                    showHistoricalMedia -> "去「传输」页从 Switch 拉一组回来"
+                    else -> "去「传输」页从 Switch 拉一组回来。重装过应用的话，" +
+                        "可以在设置里打开「显示以前的图片」找回旧文件。"
+                },
                 icon = { MochiIonicon("images", size = 32.dp) },
                 modifier = Modifier.padding(
                     top = topInset + MochiTitleBarDefaults.Height + 72.dp,

@@ -37,6 +37,17 @@ data class AppSettings(
     val hdrHighlight: Boolean = false,
     /** 图库网格列数：双指缩放切换，1（大图）~ 3（密集），默认 2。 */
     val galleryColumns: Int = DEFAULT_GALLERY_COLUMNS,
+    /**
+     * 图库是否连「以前保存的旧文件」一起显示。
+     *
+     * 默认关：不申请任何相册权限时，Android 只让 App 看见自己写进 MediaStore 的条目，
+     * 重装后就只剩个空图库。打开它 = 用户同意申请一次媒体读取权限，把 NShelf
+     * 文件夹里那些「不再归属本应用」的旧文件一起读进来。
+     *
+     * 注意这只是「用户意愿」，实际能不能读还要看权限（见 hasMediaReadPermission）：
+     * 用户在系统设置里把权限收回后，这个值会被调用方自动改回 false。
+     */
+    val showHistoricalMedia: Boolean = false,
     /** 下载限速，单位字节/秒，0 = 不限速（默认）。调试用，见 [DOWNLOAD_THROTTLE_STEPS]。 */
     val downloadThrottleBytesPerSecond: Long = 0L,
 )
@@ -96,6 +107,8 @@ class SettingsRepository(private val context: Context) {
                 // 夹一下范围：万一以后改了档位，旧值也不会把网格撑成 0 列或 7 列
                 galleryColumns = (prefs[Keys.GalleryColumns] ?: DEFAULT_GALLERY_COLUMNS)
                     .coerceIn(GALLERY_COLUMN_RANGE),
+                // 默认关：要多申请一次权限，用户自己开
+                showHistoricalMedia = prefs[Keys.ShowHistoricalMedia] ?: false,
                 // 存的必须是现有档位之一：以后删档位时，旧值直接退回「不限速」，
                 // 而不是拿一个拨不到的数去限速（界面上滑块会停在两格之间，看着像坏了）
                 downloadThrottleBytesPerSecond = (prefs[Keys.DownloadThrottle] ?: 0L)
@@ -131,6 +144,16 @@ class SettingsRepository(private val context: Context) {
     }
 
     /**
+     * 记住「图库是否显示以前的图片」。
+     *
+     * 只记用户意愿，不碰权限：真正的权限申请在调用方（设置开关那一段）做完、
+     * 确认拿到手之后，才把这个值写成 true。
+     */
+    suspend fun setShowHistoricalMedia(enabled: Boolean) = write { prefs ->
+        prefs[Keys.ShowHistoricalMedia] = enabled
+    }
+
+    /**
      * 存下载限速（字节/秒）。
      *
      * 传 0 或负数直接删键 —— 「不限速」是默认值，没必要占一行存储，
@@ -158,6 +181,7 @@ class SettingsRepository(private val context: Context) {
         // serif_display / predictive_back 两个键已经不用了：留着旧值不读，用户再改一次就自然覆盖
         val HdrHighlight = booleanPreferencesKey("hdr_highlight")
         val GalleryColumns = intPreferencesKey("gallery_columns")
+        val ShowHistoricalMedia = booleanPreferencesKey("show_historical_media")
         val DownloadThrottle = longPreferencesKey("download_throttle_bytes_per_second")
     }
 }

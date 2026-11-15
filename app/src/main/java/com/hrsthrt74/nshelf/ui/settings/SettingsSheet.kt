@@ -108,6 +108,8 @@ fun SettingsSheet(
     onHdrHighlight: (Boolean) -> Unit,
     onVpnHintDismissed: (Boolean) -> Unit,
     onAppIcon: (AppIcon) -> Unit,
+    /** 「显示以前的图片」：打开时会去申请相册权限，真正写设置由调用方在拿到权限后做 */
+    onShowHistoricalMedia: (Boolean) -> Unit,
     /** 下载限速（字节/秒），0 = 不限速。调试用。 */
     onDownloadThrottle: (Long) -> Unit,
 ) {
@@ -142,6 +144,7 @@ fun SettingsSheet(
             ) {
                 ColorSection(settings, onColorSchemeMode, onPaletteStyle, onKeyColor)
                 IconSection(currentIcon, onAppIcon)
+                GallerySection(settings, onShowHistoricalMedia)
                 ExperimentalSection(settings, onHdrHighlight)
                 OtherSection(settings, onVpnHintDismissed)
                 // 调试项放最后：平时不该被顺手拨到
@@ -555,6 +558,36 @@ private fun ColorSchemeMode.withMonet(monet: Boolean): ColorSchemeMode = when (l
     ColorSchemeMode.Light -> if (monet) ColorSchemeMode.MonetLight else ColorSchemeMode.Light
     ColorSchemeMode.Dark -> if (monet) ColorSchemeMode.MonetDark else ColorSchemeMode.Dark
     else -> if (monet) ColorSchemeMode.MonetSystem else ColorSchemeMode.System
+}
+
+/**
+ * 图库：把「以前保存的旧文件」也读进来。
+ *
+ * 这是整个设置页里唯一会**申请权限**的一项，所以单独占一个分组、说明写细一点：
+ * 用户基本只在「重装完发现图库空了」的时候才会找过来，得让他一眼看懂发生了什么、
+ * 以及为什么需要相册权限。
+ *
+ * 文案上没有用「导入」：这里不复制、不移动任何文件，只是把本来就在文件夹里的东西
+ * 读出来显示。说「显示」才不会让人以为会多出一份副本。
+ */
+@Composable
+private fun GallerySection(settings: AppSettings, onShowHistoricalMedia: (Boolean) -> Unit) {
+    SettingsSection(
+        title = "图库",
+        footer = "重装应用后，以前保存的文件还留在 NShelf 文件夹里，但系统不再把它们算作" +
+            "本应用的数据，所以图库会变空。打开这个开关并允许访问相册即可找回。",
+    ) {
+        MochiListRow(
+            title = "显示以前的图片",
+            subtitle = "连同 NShelf 文件夹里的旧文件一起显示",
+            trailing = {
+                MochiSwitch(
+                    checked = settings.showHistoricalMedia,
+                    onCheckedChange = onShowHistoricalMedia,
+                )
+            },
+        )
+    }
 }
 
 /** 实验性：HDR 高光。不支持 HDR 的设备上开关置灰，说明写在卡片下面。 */

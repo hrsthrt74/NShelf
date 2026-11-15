@@ -78,4 +78,21 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             loading = false
         }
     }
+
+    /**
+     * 「显示以前的图片」刚打开（或权限刚拿到）时走这条：先让系统补扫一遍 NShelf 目录，再刷新。
+     *
+     * 和 [refresh] 分开是因为扫描要遍历磁盘、几百毫秒起步：切页、下载完成这些日常刷新
+     * 只查库就够了。而卸载重装遗留的旧文件往往连 MediaStore 记录都没了，
+     * 不扫一遍的话，就算权限给足了图库还是空的。
+     */
+    fun refreshWithRescan() {
+        job?.cancel()
+        job = viewModelScope.launch {
+            loading = true
+            repository.rescanFolders()
+            items = repository.load()
+            loading = false
+        }
+    }
 }
