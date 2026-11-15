@@ -59,6 +59,9 @@ dependencies {
     // 网络：Switch 的 HTTP 服务一次只吃一个请求，用单一 Dispatcher 串行化
     implementation(libs.okhttp)
 
+    // 预览页手势：双击放大 / 双指缩放 / 拖动（只取核心 zoomable，不含 Coil）
+    implementation(libs.telephoto.zoomable)
+
     // 扫码
     implementation(libs.androidx.camera.camera2)
     implementation(libs.androidx.camera.lifecycle)
