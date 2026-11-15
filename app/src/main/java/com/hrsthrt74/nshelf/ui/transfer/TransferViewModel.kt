@@ -54,8 +54,17 @@ data class DownloadProgress(
 )
 
 data class DownloadResult(
+    /** 真正写进相册的条数。 */
     val succeeded: Int,
     val failed: Int,
+    /**
+     * 因为相册里已经有同名文件而跳过的条数。
+     *
+     * 同一张截图在 Switch 上「发送到智能设备」两次，文件名完全一样（以拍摄时间戳开头），
+     * 这里就是用来把这些重复挡在相册外面的计数。全部跳过时 [succeeded] 会是 0，
+     * 界面据此显示「这些之前都存过了」而不是「已保存 0 项」。
+     */
+    val skipped: Int = 0,
     val failures: List<String>,
 )
 
@@ -491,6 +500,10 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
      * 把这次分享的内容全部下载下来。
      *
      * 已经没有「选中」这一步了，所以直接照单全收：读到分享列表就自动开传。
+     *
+     * **同名文件不重复保存**：开传前先读一次相册目录，名字已经在里面的就跳过，
+     * 连字节都不下载 —— 同一张截图在 Switch 上重传时文件名一模一样，
+     * 以前不做这一步，相册里就会凭空多出 `xxx (1).jpg`、`xxx (2).jpg`。
      */
     fun download() {
         val session = state.session ?: return
@@ -502,10 +515,36 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
 
         downloadJob = viewModelScope.launch {
             var succeeded = 0
+            var skipped = 0
             val failures = mutableListOf<String>()
             state = state.copy(result = null, message = null, cancelled = false)
+
+            // 相册里已有的文件名（已归一，`xxx (1).jpg` 和 `xxx.jpg` 视为同一份）。
+            // 一批只会是一种类型（要么截图要么录像），按第一项判断查哪个目录就够了。
+            val savedNames = withContext(Dispatchers.IO) {
+                MediaStoreSink.savedFileNames(resolver, targets.first().isVideo)
+            }
+
             try {
                 targets.forEachIndexed { index, item ->
+                    val key = MediaStoreSink.baseNameOf(item.fileName)
+
+                    // 相册里已经有同名文件：这张图传过，直接跳过。
+                    // 进度条要跟着往前走一格，否则下一张开始时进度会突然窜一大截
+                    if (key in savedNames) {
+                        skipped++
+                        state = state.copy(
+                            download = DownloadProgress(
+                                index = index,
+                                total = targets.size,
+                                fileName = item.fileName,
+                                fraction = 1f,
+                                overall = (index + 1) / targets.size.toFloat(),
+                            ),
+                        )
+                        return@forEachIndexed
+                    }
+
                     state = state.copy(
                         download = DownloadProgress(
                             index = index,
@@ -532,6 +571,8 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                             }
                         }
                         succeeded++
+                        // 记进集合：同一批里如果出现两次同名文件，第二份也不会再存一次
+                        savedNames += key
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (error: Throwable) {
@@ -540,7 +581,12 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                 }
                 state = state.copy(
                     download = null,
-                    result = DownloadResult(succeeded, failures.size, failures),
+                    result = DownloadResult(
+                        succeeded = succeeded,
+                        failed = failures.size,
+                        skipped = skipped,
+                        failures = failures,
+                    ),
                 )
             } catch (stop: CancellationException) {
                 // 用户点了「取消」：进度条收掉，同时留个标记 ——

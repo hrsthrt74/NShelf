@@ -21,6 +21,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hrsthrt74.nshelf.data.AppSettings
+import com.hrsthrt74.nshelf.data.DuplicateCleaner
 import com.hrsthrt74.nshelf.data.IconManager
 import com.hrsthrt74.nshelf.data.MEDIA_READ_PERMISSIONS
 import com.hrsthrt74.nshelf.data.SettingsRepository
@@ -89,6 +90,8 @@ fun NShelfApp() {
     val context = LocalContext.current
     // 设置：DataStore 进程单例，仓库 remember 一下；订阅后写设置会自动把新值推回来
     val settingsRepo = remember(context) { SettingsRepository(context) }
+    // 清理重复文件的工具：无状态、只依赖 ContentResolver，remember 一下复用
+    val duplicateCleaner = remember(context) { DuplicateCleaner(context) }
     val settings by settingsRepo.settings.collectAsStateWithLifecycle(initialValue = AppSettings())
     val scope = rememberCoroutineScope()
 
@@ -402,6 +405,13 @@ fun NShelfApp() {
                 onHdrHighlight = { enabled -> scope.launch { settingsRepo.setHdrHighlight(enabled) } },
                 onVpnHintDismissed = { dismissed -> scope.launch { settingsRepo.setVpnHintDismissed(dismissed) } },
                 onDownloadThrottle = { rate -> scope.launch { settingsRepo.setDownloadThrottle(rate) } },
+                // 直接交给设置页自己的协程去等（suspend），转圈、结果文案都由它管。
+                // 真删掉了东西就顺手刷一次图库：不然回到图库那几张副本还挂在网格里
+                onCleanDuplicates = {
+                    val result = duplicateCleaner.clean()
+                    if (result.removed > 0) gallery.refresh()
+                    result
+                },
                 onAppIcon = { icon ->
                     // setComponentEnabledSetting 是毫秒级的同步操作，不用开协程；
                     // 放协程里反而会让用户点完之后界面卡一下才变

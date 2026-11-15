@@ -13,23 +13,19 @@ import java.io.OutputStream
  *
  * 写完自己的媒体文件在 Android 10+ 不需要任何存储权限；
  * 用 `IS_PENDING` 标记，别人在写一半时看不到半成品。
+ *
+ * 去重不在这里做：判断「这张图是不是已经存过」需要一次目录级查询，放在
+ * [savedFileNames] 里由调用方（下载循环）一次性读出来，逐张比对即可 ——
+ * 见 [com.hrsthrt74.nshelf.ui.transfer.TransferViewModel.download]。
  */
 class MediaStoreSink(
     private val resolver: ContentResolver,
     private val item: SwitchMediaItem,
 ) {
 
-    private val collection: Uri = if (item.isVideo) {
-        MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-    } else {
-        MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-    }
+    private val collection: Uri = collectionOf(item.isVideo)
 
-    private val relativePath: String = if (item.isVideo) {
-        "${Environment.DIRECTORY_MOVIES}/$FOLDER/"
-    } else {
-        "${Environment.DIRECTORY_PICTURES}/$FOLDER/"
-    }
+    private val relativePath: String = relativePathOf(item.isVideo)
 
     var uri: Uri? = null
         private set
@@ -61,6 +57,13 @@ class MediaStoreSink(
         runCatching { resolver.delete(target, null, null) }
     }
 
+    /**
+     * 兜底用的唯一名。
+     *
+     * 正常路径下走到这里时同名文件已经被调用方跳过了，只有一种情况还会撞名：
+     * 调用方查完目录、这张还没写完的这段时间里，同一个文件名又被塞进来一条。
+     * 所以这里保留「撞名就加 (1)(2)」的老行为 —— 宁可多一份，也不能覆盖别人的条目。
+     */
     private fun uniqueDisplayName(name: String): String {
         if (!exists(name)) return name
         val base = name.substringBeforeLast('.', name)
@@ -85,5 +88,75 @@ class MediaStoreSink(
     companion object {
         const val FOLDER = "NShelf"
         private const val MAX_DUPLICATES = 99
+
+        /**
+         * 重名副本的后缀：`20240101120000 (1).jpg` 里那个 ` (1)`。
+         *
+         * 以前保存时不做去重，同一张图重传就会多出这些带序号的副本。
+         * 判断「存过没有」时要把它们当成同一个文件，否则历史遗留的重复会让
+         * 之后每次重传都再存一份 —— 去重永远追不上。
+         */
+        private val DUPLICATE_SUFFIX = Regex(""" \(\d+\)$""")
+
+        /** 图片、视频各在哪个集合里。去重清理那边也要用，所以是公开的。 */
+        fun collectionOf(isVideo: Boolean): Uri = if (isVideo) {
+            MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        } else {
+            MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        }
+
+        /** 图片、视频各写进哪个目录（带尾斜杠，MediaStore 存的就是这个形式）。 */
+        fun relativePathOf(isVideo: Boolean): String = if (isVideo) {
+            "${Environment.DIRECTORY_MOVIES}/$FOLDER/"
+        } else {
+            "${Environment.DIRECTORY_PICTURES}/$FOLDER/"
+        }
+
+        /**
+         * 把显示名归一：`photo (2).jpg` → `photo.jpg`。
+         *
+         * 只动结尾那个 ` (数字)`，中间的括号原样保留 —— Switch 的原始文件名里
+         * 就算带括号和数字，也不会正好落在扩展名前面跟着 ` (n)` 的形状上。
+         */
+        fun baseNameOf(displayName: String): String {
+            val dot = displayName.lastIndexOf('.')
+            if (dot < 0) return displayName.replace(DUPLICATE_SUFFIX, "")
+            val base = displayName.substring(0, dot).replace(DUPLICATE_SUFFIX, "")
+            return base + displayName.substring(dot)
+        }
+
+        /**
+         * 读出 NShelf 目录里**已经存在**的文件名（全部归一过），交给下载循环做去重。
+         *
+         * 一次查完整个目录，而不是每张图各查一次：一批最多 10 个文件，一次游标就够，
+         * 查询条数少、也能顺手挡住「同一批里出现两次同名文件」这种重复。
+         *
+         * 返回的集合是可变的：调用方每存成功一个就自己加进去，后面的同名文件就不会重复存。
+         *
+         * 注意能看见的范围：没有媒体读取权限时，这里只看得到本 App 写进去的条目
+         * （系统的所有权过滤），所以卸载重装后此前的旧文件不在返回结果里 ——
+         * 那种情况下重传同一张图仍会再存一份，这是权限决定的，不是逻辑漏了。
+         */
+        fun savedFileNames(resolver: ContentResolver, isVideo: Boolean): MutableSet<String> {
+            val names = mutableSetOf<String>()
+            val selection = "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
+            val args = arrayOf("${relativePathOf(isVideo)}%")
+            runCatching {
+                resolver.query(
+                    collectionOf(isVideo),
+                    arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
+                    selection,
+                    args,
+                    null,
+                )?.use { cursor ->
+                    val column = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+                    while (cursor.moveToNext()) {
+                        val name = cursor.getString(column)?.takeIf { it.isNotBlank() } ?: continue
+                        names += baseNameOf(name)
+                    }
+                }
+            }
+            return names
+        }
     }
 }

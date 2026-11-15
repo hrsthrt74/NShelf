@@ -270,11 +270,7 @@ private fun StatusContent(state: TransferUiState, kind: StatusKind) {
         // 正在下载 → 已保存 那一刻 download 已经是 null 了，而正在淡出的那一份还在按老形状重画：
         // 这时候给个不带数字的「正在下载」，别让退场的那一帧变成空标题
         StatusKind.Downloading -> download?.let { "正在下载 ${it.index + 1}/${it.total}" } ?: "正在下载"
-        StatusKind.Done -> when {
-            (state.result?.failed ?: 0) > 0 ->
-                "成功 ${state.result?.succeeded} 项 · 失败 ${state.result?.failed} 项"
-            else -> "已保存 ${state.result?.succeeded} 项到相册"
-        }
+        StatusKind.Done -> resultTitle(state.result)
         StatusKind.Stopped -> "已停止下载"
         StatusKind.Failed -> "连接失败"
         StatusKind.Idle -> state.session?.consoleName ?: "未连接 Switch"
@@ -344,6 +340,31 @@ private fun StatusContent(state: TransferUiState, kind: StatusKind) {
 }
 
 /**
+ * 传完之后那一行标题。
+ *
+ * 三种信息都可能同时出现（存了几项 / 跳过几项重复 / 失败几项），
+ * 按「有没有、值不值一提」依次拼，别让「成功 0 项 · 失败 0 项」这种半成品口径露出来：
+ * - 全部重复 → 「这 3 项之前都存过了」比「已保存 0 项」更像人话
+ * - 有失败 → 失败永远要说出来，跳过的重复跟在后面
+ * - 什么都没有 → 老老实实报存了几项
+ */
+private fun resultTitle(result: DownloadResult?): String {
+    val succeeded = result?.succeeded ?: 0
+    val failed = result?.failed ?: 0
+    val skipped = result?.skipped ?: 0
+
+    if (failed > 0) {
+        return buildString {
+            append("成功 $succeeded 项 · 失败 $failed 项")
+            if (skipped > 0) append(" · 跳过 $skipped 项重复")
+        }
+    }
+    if (succeeded == 0 && skipped > 0) return "这 $skipped 项之前都存过了"
+    if (skipped > 0) return "已保存 $succeeded 项 · 跳过 $skipped 项重复"
+    return "已保存 $succeeded 项到相册"
+}
+
+/**
  * 这一批能给的操作。
  *
  * 一次只给「此刻最该点的那一两个」，不给一长串按钮让用户挑：
@@ -359,7 +380,9 @@ private fun SheetActions(
     // 下载中唯一的出口是顶栏那个「取消下载」，面板里不再重复一个
     if (state.downloading) return
 
-    val succeeded = state.result?.succeeded ?: 0
+    // 「去图库」出现的条件得把跳过的重复也算进来：整批都是重复时成功数是 0，
+    // 但那几张图确实在相册里，用户该有的两条路不能一起消失
+    val handled = (state.result?.succeeded ?: 0) + (state.result?.skipped ?: 0)
     val failed = state.phase == LinkPhase.Failed
     // 有本次内容、或者刚失败：都给一条「再扫一张码」的路，不然传完就走进死胡同
     val canContinue = state.session != null || failed
@@ -374,7 +397,7 @@ private fun SheetActions(
 
         // 传完了：两颗按钮并排 —— 「去图库」和「再传一批」是同一件事的两条出路，
         // 上下摞着会像两个步骤，并排才是一道选择
-        if (succeeded > 0 && canContinue) {
+        if (handled > 0 && canContinue) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MochiButton(onClick = onGoGallery, modifier = Modifier.weight(1f)) {
                     MochiIonicon("images", size = 20.dp)
@@ -391,7 +414,7 @@ private fun SheetActions(
             }
         } else {
             // 其余情况一次只有一颗按钮（比如刚失败：先重连，别让它和别的挤）
-            if (succeeded > 0) {
+            if (handled > 0) {
                 MochiButton(onClick = onGoGallery, modifier = Modifier.fillMaxWidth()) {
                     MochiIonicon("images", size = 20.dp)
                     Text("去图库")

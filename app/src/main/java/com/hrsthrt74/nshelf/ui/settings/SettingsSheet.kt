@@ -33,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -58,7 +59,9 @@ import com.hrsthrt74.nshelf.R
 import com.hrsthrt74.nshelf.data.AppIcon
 import com.hrsthrt74.nshelf.data.AppSettings
 import com.hrsthrt74.nshelf.data.DOWNLOAD_THROTTLE_STEPS
+import com.hrsthrt74.nshelf.data.DuplicateCleaner
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import ui.feice.mochi.basic.MochiBarIconButton
 import ui.feice.mochi.basic.MochiSegmentedControl
@@ -112,6 +115,12 @@ fun SettingsSheet(
     onShowHistoricalMedia: (Boolean) -> Unit,
     /** 下载限速（字节/秒），0 = 不限速。调试用。 */
     onDownloadThrottle: (Long) -> Unit,
+    /**
+     * 手动清一次 NShelf 目录里的重复文件，返回这次的结果。
+     *
+     * suspend：要查 MediaStore、逐条删，全在 IO 上跑；调用方（这里）负责在协程里等它。
+     */
+    onCleanDuplicates: suspend () -> DuplicateCleaner.Result,
 ) {
     MochiSheet(sheet) {
         MochiSheetHeader(
@@ -148,7 +157,11 @@ fun SettingsSheet(
                 ExperimentalSection(settings, onHdrHighlight)
                 OtherSection(settings, onVpnHintDismissed)
                 // 调试项放最后：平时不该被顺手拨到
-                DebugSection(settings.downloadThrottleBytesPerSecond, onDownloadThrottle)
+                DebugSection(
+                    throttle = settings.downloadThrottleBytesPerSecond,
+                    onThrottleChange = onDownloadThrottle,
+                    onCleanDuplicates = onCleanDuplicates,
+                )
             }
         }
     }
@@ -644,25 +657,66 @@ private fun OtherSection(settings: AppSettings, onVpnHintDismissed: (Boolean) ->
 }
 
 /**
- * 调试：下载限速。
+ * 调试：清理重复文件 + 下载限速。
  *
- * 拨到哪一档就把 [com.hrsthrt74.nshelf.data.SwitchApi] 的下载速率压到那里，
+ * 限速：拨到哪一档就把 [com.hrsthrt74.nshelf.data.SwitchApi] 的下载速率压到那里，
  * 用来重现慢网下的进度条、取消、中断这些平时一闪而过的路径。最左是「不限速」，也就是默认行为。
  *
  * 拖动中只改本地状态、**松手才落盘**：滑块一秒要回调几十次，每次都写 DataStore 既费 IO，
  * 又会让 settings 流不停推新值、整页跟着重组（配色/图标那些分组也会跟着白算一遍）。
+ *
+ * 清理：保存时已经默认去重了，但**以前留下的账**还在 —— 早先版本重传同一张截图会存成
+ * `xxx (1).jpg`、`xxx (2).jpg`。点这一行扫一遍目录，每组只留最新的一份，其余删掉。
+ * 这是个动作而不是开关：不会常驻影响正常保存流程，也不需要记进设置里。
  */
 @Composable
-private fun DebugSection(throttle: Long, onChange: (Long) -> Unit) {
+private fun DebugSection(
+    throttle: Long,
+    onThrottleChange: (Long) -> Unit,
+    onCleanDuplicates: suspend () -> DuplicateCleaner.Result,
+) {
     // 存的字节数换算成档位下标。读设置时已经过滤过非法值，这里还是兜一下，免得以后改档位炸在 UI 上
     val savedIndex = DOWNLOAD_THROTTLE_STEPS.indexOf(throttle).takeIf { it >= 0 } ?: 0
     // 以「已保存的档位」为 key：外面把值改了（比如以后从别处改），滑块位置也跟着对齐
     var index by remember(savedIndex) { mutableFloatStateOf(savedIndex.toFloat()) }
     val rounded = index.roundToInt().coerceIn(DOWNLOAD_THROTTLE_STEPS.indices)
 
+    // 清理是 IO 活儿（查目录 + 逐条删），在页面自己的协程里跑，跑完把结果留在副标题上
+    val scope = rememberCoroutineScope()
+    // 进行中：行尾转圈、整行置灰 —— 删一条是一条，连点会重复扫、重复删
+    var cleaning by remember { mutableStateOf(false) }
+    // 上一次的结果常驻，省得用户点完只看到转圈消失、不知道到底删了几张
+    var lastResult by remember { mutableStateOf<DuplicateCleaner.Result?>(null) }
+
+    // 两张卡片：清理单独一张，说明才紧跟在它下面；限速另起一张，不与它共用脚注。
+    // 合成一张时 footer 挂在整张卡片的最底下，说明会跑到限速滑块下面去。
     SettingsSection(
         title = "调试",
+        footer = "清除可能的重复文件。被删除的文件会被移动到系统回收站。",
     ) {
+        MochiListRow(
+            title = "清理重复文件",
+            // 行内不再放常驻说明（那段已经挪到卡片下面），副标题只在清完之后报告上一次的数字。
+            // 没清过就是 null，这一行缩成单行高度，看着像一颗按钮。
+            subtitle = lastResult?.let(::cleanResultText),
+            onClick = {
+                if (!cleaning) {
+                    cleaning = true
+                    scope.launch {
+                        lastResult = onCleanDuplicates()
+                        cleaning = false
+                    }
+                }
+            },
+            loading = cleaning,
+            enabled = !cleaning,
+            // 会删东西的行用警示色标题，和「退出登录」那种一样，避免手滑
+            destructive = true,
+        )
+    }
+
+    // 限速不再带标题：它和上面同属「调试」，中间隔一条卡片间隙就够了，不用把标题写两遍
+    SettingsSection(title = null) {
         MochiListSliderRow(
             title = "下载限速",
             // 显示的是吸附后的档位，拖动时跟着走，不会出现「3.7 KB/s」这种拨不到的数
@@ -674,10 +728,25 @@ private fun DebugSection(throttle: Long, onChange: (Long) -> Unit) {
             steps = DOWNLOAD_THROTTLE_STEPS.size - 2,
             onValueChangeFinished = {
                 val settled = index.roundToInt().coerceIn(DOWNLOAD_THROTTLE_STEPS.indices)
-                onChange(DOWNLOAD_THROTTLE_STEPS[settled])
+                onThrottleChange(DOWNLOAD_THROTTLE_STEPS[settled])
             },
         )
     }
+}
+
+/**
+ * 清理结果转成一行副标题。
+ *
+ * 三种情况分开说：
+ * - 什么都没删 → 「没发现重复」比「已清理 0 项」更像话
+ * - 有删不掉的 → 必须说清楚是权限/归属问题，不然用户会以为功能坏了
+ * - 正常 → 就报个数
+ */
+private fun cleanResultText(result: DuplicateCleaner.Result): String = when {
+    result.nothingToDo -> "没有发现重复文件"
+    result.blocked > 0 ->
+        "已清理 ${result.removed} 项，另有 ${result.blocked} 项不归本应用所有，需到相册里手动删除"
+    else -> "已清理 ${result.removed} 项重复副本"
 }
 
 /** 限速档位转成人看的文字。 */
