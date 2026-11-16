@@ -392,13 +392,12 @@ fun requiresLocalNetworkPermission(): Boolean = Build.VERSION.SDK_INT >= SDK_AND
 /**
  * 打开系统的网络面板；拿不到就一级级退到 Wi-Fi 设置页。
  *
- * 优先 `ACTION_INTERNET_CONNECTIVITY`：它那一屏同时有 Wi-Fi 总开关，
  * 系统里的 `WifiNetworkSpecifier` 请求卡死时，用户在里面关一次开一次就能清掉，不用重启手机。
  */
 fun openWifiSettings(context: Context) {
     val candidates = listOf(
-        Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY),
         Intent(Settings.Panel.ACTION_WIFI),
+        Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY),
         Intent(Settings.ACTION_WIFI_SETTINGS),
     )
     for (intent in candidates) {
