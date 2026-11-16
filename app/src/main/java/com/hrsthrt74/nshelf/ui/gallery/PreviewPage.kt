@@ -1,13 +1,28 @@
 package com.hrsthrt74.nshelf.ui.gallery
 
+import android.app.Activity
 import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
+import android.content.ContentValues
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import android.provider.MediaStore
+import android.text.format.DateUtils
+import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -30,11 +45,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
@@ -44,6 +63,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,16 +75,25 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import androidx.core.graphics.drawable.toBitmap
+import androidx.core.view.WindowCompat
 import com.hrsthrt74.nshelf.data.GalleryImageCache
 import com.hrsthrt74.nshelf.data.GalleryItem
 import com.hrsthrt74.nshelf.data.decodeUri
+import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toPersistentList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -76,7 +105,12 @@ import me.saket.telephoto.zoomable.ZoomableContentLocation
 import me.saket.telephoto.zoomable.rememberZoomableState
 import me.saket.telephoto.zoomable.zoomable
 import ui.feice.mochi.basic.MochiAlign
+import ui.feice.mochi.basic.MochiBottomToolbar
 import ui.feice.mochi.basic.MochiButton
+import ui.feice.mochi.basic.MochiButtonDefaults
+import ui.feice.mochi.basic.MochiConfirmationDialogBox
+import ui.feice.mochi.basic.MochiDialogAction
+import ui.feice.mochi.basic.MochiDialogActionRole
 import ui.feice.mochi.basic.MochiDropdown
 import ui.feice.mochi.basic.MochiDropdownDefaults
 import ui.feice.mochi.basic.MochiItem
@@ -84,9 +118,15 @@ import ui.feice.mochi.basic.MochiOpenMode
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.icons.MochiIonicon
 import ui.feice.mochi.navigation.MochiBackButton
+import ui.feice.mochi.navigation.MochiNavigator
 import ui.feice.mochi.navigation.MochiTitleBar
+import ui.feice.mochi.navigation.MochiTitleBarDefaults
+import ui.feice.mochi.shape.MochiCapsule
 import ui.feice.mochi.theme.MochiDefaults
 import ui.feice.mochi.theme.MochiTheme
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import java.io.File
 
 /** 预览按这个上限解码；Switch 截图本来就只有 1280 宽。 */
 private const val PREVIEW_TARGET_PX = 1600
@@ -100,13 +140,64 @@ private const val MAX_ZOOM = 4f
 /** 分享面板收起时估算的高度：量出真实高度之前先用它，够大就行（只要别露头）。 */
 private val SHARE_PANEL_ESTIMATE_HEIGHT = 260.dp
 
+/** 下滑关闭：拖过这么远松手就关（再往下基本就是明显想退出了）。 */
+private val DISMISS_DRAG_THRESHOLD = 140.dp
+
+/** 下滑关闭：或者往下甩过这个速度（dp/s）。 */
+private val DISMISS_FLING_VELOCITY = 900.dp
+
+/** 信息面板占「顶栏以下」空间的比例：剩下的留给图片，三段各占各的位置。 */
+private const val INFO_PANEL_HEIGHT_RATIO = 0.55f
+
+/**
+ * 底栏「更多」里的操作。
+ *
+ * 顺序就是 onItemClick 分派用的索引；视频没有「复制到剪贴板」—— 剪贴板里放图片才有意义，
+ * 录像在多数 App 的粘贴框里也放不进去。
+ */
+@Composable
+private fun rememberMoreMenuItems(isVideo: Boolean): ImmutableList<MochiItem> = remember(isVideo) {
+    buildList {
+        add(
+            MochiItem(
+                label = "用其他应用打开",
+                icon = { tint -> MochiIonicon("open", size = 20.dp, tint = tint) },
+            ),
+        )
+        if (!isVideo) {
+            add(
+                MochiItem(
+                    label = "复制到剪贴板",
+                    icon = { tint -> MochiIonicon("copy", size = 20.dp, tint = tint) },
+                ),
+            )
+        }
+        add(
+            MochiItem(
+                label = "图片信息",
+                icon = { tint -> MochiIonicon("information-circle", size = 20.dp, tint = tint) },
+            ),
+        )
+    }.toPersistentList()
+}
+
 @Composable
 fun PreviewPage(
     items: List<GalleryItem>,
     startIndex: Int,
     /** 翻到另一张时告诉外面：当前是哪张（返回时缩回它那一格） */
     onCurrentUriChange: (String) -> Unit = {},
+    /** 删掉了一张（系统已经确认过）：外面重新读一遍相册，列表缩小时这页会自己挪位 */
+    onDeleted: () -> Unit = {},
+    /** 顶部轻提示。宿主挂在导航之外（切页不重建），这里只是把话递上去 */
+    onToast: (String) -> Unit = {},
 ) {
+    // 删到一张不剩时图库会变空：这页没内容可看了，直接退回图库。
+    // 判断放在最前面，是因为下面「空就直接 return」——一旦空了，后面的代码连同 effect 都不会再执行
+    val nav = MochiNavigator.current
+    LaunchedEffect(items.isEmpty()) {
+        if (items.isEmpty()) nav?.pop()
+    }
     if (items.isEmpty()) return
 
     val pagerState = rememberPagerState(initialPage = startIndex.coerceIn(0, items.lastIndex)) { items.size }
@@ -121,6 +212,8 @@ fun PreviewPage(
     val context = LocalContext.current
     val density = LocalDensity.current
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    // 信息面板要从顶栏下边缘铺到底，得知道顶栏占了多少（状态栏 + 栏本身）
+    val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     // 面板高度由内容决定（一级和二级菜单条目数不同），量出来再回填。
     // 收起动画、手势换算、图片上推量都用这个值，所以一开始先给个偏大的估算
     var panelPx by remember {
@@ -133,6 +226,146 @@ fun PreviewPage(
     var settleJob by remember { mutableStateOf<Job?>(null) }
     // 面板基本展开后才接管点击：那一下「点图片」是用来关面板的，不该再传给 pager
     val panelOpen by remember { derivedStateOf { progress > 0.95f } }
+
+    // 底部面板装两种内容：分享 / 信息。进度、上滑手势、收起动画都是同一套，
+    // 只有内容不一样；换内容只在展开之前做（收起时点按钮），所以看不到切换那一下
+    var panelKind by remember { mutableStateOf(PreviewPanel.Share) }
+    // 「更多」那一格的下拉菜单还挂不挂着。点里面任何一项之后摘掉它：
+    // mochi 的菜单是窗口级浮层（InWindowOverlay）在画按钮和面板，收起动画期间它画在整页之上，
+    // 既不吃底栏的 alpha，也不会被升起来的面板盖住 —— 等它自己收完太慢，还会飘在面板上。
+    // 直接摘掉组合，浮层跟着一起销毁，面板就能立刻升
+    var moreMenuMounted by remember { mutableStateOf(true) }
+    // 面板彻底落下之后再把下拉挂回来（不然这一格就永远不能点了）。
+    // 用 derived 包一层：直接读 progress 会让整页每一帧都重组
+    val panelFullyClosed by remember { derivedStateOf { progress <= 0.001f } }
+    LaunchedEffect(panelFullyClosed) {
+        if (panelFullyClosed) moreMenuMounted = true
+    }
+
+    // 当前这一张。翻页、删除之后都从这里取，别每处各算一遍
+    val currentItem = items.getOrNull(pagerState.currentPage)
+    // 「更多」菜单：视频少一项「复制到剪贴板」
+    val moreItems = rememberMoreMenuItems(currentItem?.isVideo == true)
+
+    // ---------- 沉浸看图 ----------
+    // 点一下图片：顶栏隐去、底色换成纯黑，画面安安静静只剩这一张；再点一下全部回来。
+    // 状态只活在这次预览里，退出再看图重新从「有 UI」开始（和系统相册一个手感）
+    var immersive by remember { mutableStateOf(false) }
+
+    // 上滑把分享面板叫起来时先把 UI 还回来：分享按钮在面板里，顶栏缺着会很怪。
+    // 用 derived 而不是直接读 progress，免得拖动过程中每一帧都重启一次 effect
+    val panelShowing by remember { derivedStateOf { progress > 0.02f } }
+    LaunchedEffect(panelShowing) {
+        if (panelShowing) immersive = false
+    }
+
+    // ---------- 下滑关闭 ----------
+    // 图片跟手下移的像素数（0 = 没在拖）。用手指直接改的普通状态而不是 Animatable：
+    // 手势回调跑在 restricted 协程里，调不了 snapTo；回弹动画用 animate() 手动推进这个值，
+    // 和下面分享面板的 progress 是同一套写法
+    var dragPx by remember { mutableFloatStateOf(0f) }
+    // 回弹 / 收尾动画的协程：手指再按住时要立刻掐掉，否则动画继续写值，跟手的位置会被它拽回去
+    var dragJob by remember { mutableStateOf<Job?>(null) }
+    // 已经松手并提交关闭：这之后不再接新手势（页面正在缩回去，再拖一次没有意义）
+    var dismissing by remember { mutableStateOf(false) }
+    // 松手判定用的两个门槛都是 dp：单位跟屏幕密度走，小屏上手不用拖得比大屏还远
+    val dismissDistance = with(density) { DISMISS_DRAG_THRESHOLD.toPx() }
+    val dismissVelocity = with(density) { DISMISS_FLING_VELOCITY.toPx() }
+
+    // 松手：拖够远、或者往下甩得够快就关；否则弹回去
+    val settleDrag: (Float) -> Unit = { velocity ->
+        val dy = dragPx
+        // 速度快但只挪了一点点（手抖/惯性擦过去）不算，要再有点位移才认
+        val commit = dy > dismissDistance || (velocity > dismissVelocity && dy > dismissDistance * 0.25f)
+        dragJob?.cancel()
+        if (commit && nav?.pop() == true) {
+            dismissing = true
+            // 交给 mochi 的关闭转场（整页缩回来源格子）。我们只负责把自己的位移在差不多同一段时间里收回 0：
+            // 两段叠在一起，看起来是从手指停住的位置继续缩回去，而不是先跳回屏幕正中再缩小
+            dragJob = scope.launch {
+                animate(
+                    initialValue = dragPx,
+                    targetValue = 0f,
+                    animationSpec = tween(durationMillis = 280),
+                ) { v, _ -> dragPx = v }
+            }
+        } else {
+            dragJob = scope.launch {
+                animate(
+                    initialValue = dragPx,
+                    targetValue = 0f,
+                    animationSpec = spring<Float>(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium),
+                ) { v, _ -> dragPx = v }
+            }
+        }
+    }
+
+    // 下滑关闭的手势。挂在这层而不是最外层：它要跟页面顶部那块分享面板手势抢同一次纵向拖动，
+    // 内层在 Main 阶段先收到事件，先一步 consume，外层的「已消费就放弃」自然让位
+    val dismissDragModifier = dismissDragModifier(
+        // 从当前位移接着拖：弹回动画跑到一半又按下去时，不会被拽回 0 再重新累积
+        startOffset = {
+            dragJob?.cancel()
+            dragPx
+        },
+        onDrag = { dragPx = it },
+        onRelease = settleDrag,
+        // 分享面板升起来时往下拖是「收面板」，已经提交关闭之后就别再接了
+        enabled = { !panelShowing && !dismissing },
+    )
+
+    // ---------- 底栏：分享 / 删除 / 更多 ----------
+    // 删除是「移到回收站」：把 MediaStore 的 IS_TRASHED 置 1。
+    // 本应用自己写进相册的文件可以直接改这一列（不需要任何存储权限，也不用弹系统框），
+    // 文件会进系统回收站，30 天后系统自动清理，期间用户能在相册里恢复。
+    // 只有极少数「不归本应用所有」的旧文件改不动，那时候才退回系统的回收站请求
+    var deleteMenuExpanded by remember { mutableStateOf(false) }
+    // 菜单从「删除」那一格长出来，展开的瞬间把当前这张记下来：
+    // 面板开着的时候手指还能翻页，确认时要删的必须是按下那一刻看的那张
+    var deleteTarget by remember { mutableStateOf<GalleryItem?>(null) }
+    val trashFallbackLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result ->
+        // 用户在系统框里点了取消（或者系统那边失败）就当没发生过
+        if (result.resultCode == Activity.RESULT_OK) onDeleted()
+    }
+
+    val moveToTrash: (GalleryItem) -> Unit = { item ->
+        scope.launch {
+            val trashed = withContext(Dispatchers.IO) {
+                runCatching {
+                    val values = ContentValues().apply {
+                        put(MediaStore.MediaColumns.IS_TRASHED, 1)
+                    }
+                    context.contentResolver.update(item.uri, values, null, null) > 0
+                }.getOrDefault(false)
+            }
+            if (trashed) {
+                onDeleted()
+            } else {
+                // 改不动（安全异常 / 某些 ROM 不支持这一列）：退回系统请求，让它替我们挪。
+                // 第三个参数 true = 写入 IS_TRASHED 1（移到回收站），false 反而是从回收站恢复
+                val request = runCatching {
+                    MediaStore.createTrashRequest(context.contentResolver, listOf(item.uri), true)
+                }.getOrNull()
+                if (request != null) {
+                    runCatching {
+                        trashFallbackLauncher.launch(IntentSenderRequest.Builder(request).build())
+                    }
+                }
+            }
+        }
+    }
+
+    // 「更多」菜单展开状态
+    var moreExpanded by remember { mutableStateOf(false) }
+    // 信息面板的行：面板打开着、或者翻到另一张时，按当前这张重新查一遍
+    var infoRows by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    LaunchedEffect(panelKind, currentItem?.uri) {
+        if (panelKind != PreviewPanel.Info) return@LaunchedEffect
+        infoRows = emptyList()
+        infoRows = currentItem?.let { loadMediaDetails(context, it) }.orEmpty()
+    }
 
     fun settleTo(target: Float) {
         settleJob?.cancel()
@@ -153,10 +386,21 @@ fun PreviewPage(
     // 面板开着时按返回先收面板，不退出预览
     BackHandler(enabled = panelOpen) { settleTo(0f) }
 
+    // 背景跟着沉浸状态过渡：纯黑 ⇄ 主题的分组底色。
+    // 用颜色动画而不是瞬切，点击的反馈才是「暗下去」而不是「闪一下」
+    val themedBackground = MochiDefaults.groupedBackground()
+    val background by animateColorAsState(
+        targetValue = if (immersive) Color.Black else themedBackground,
+        animationSpec = tween(durationMillis = 220),
+        label = "preview-background",
+    )
+    // 背景变黑后系统栏那一排图标得跟着换浅色，否则浅色主题下直接看不见
+    ImmersiveSystemBars(dark = immersive)
+
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
-            .background(MochiDefaults.groupedBackground())
+            .background(background)
             // 上滑开面板、下滑收面板。挂在最外层：图片没放大时 Telephoto 不吃纵向拖动，
             // pager 只管横向，所以纵向事件能一路传到这里；放大后拖动图片时 Telephoto 会消费掉，
             // 下面的「已消费就放弃」保证不会误开面板
@@ -194,19 +438,48 @@ fun PreviewPage(
                     if (!claimed) return@awaitEachGesture
                     // 松手吸附：往上甩时过 30% 就展开，往下甩时要过 70% 才留着，收手不用那么费劲
                     val shouldOpen = if (dy < 0f) progress > 0.3f else progress > 0.7f
+                    // 上滑这个手势只叫分享面板：上一次看的是信息，不能让手势顺手又把它拉起来
+                    if (shouldOpen) panelKind = PreviewPanel.Share
                     settleTo(if (shouldOpen) 1f else 0f)
                 }
             },
     ) {
+        // 页面可用高度先存下来：更深的 lambda 里接收者会被内层 Box 抢走，那时候读不到 maxHeight
+        val availableHeight = maxHeight
+        // 三段式里中间那段的信息面板高度：顶栏以下的空间分给它 55%，剩下的留给图片
+        val infoPanelHeight = ((availableHeight - topInset - MochiTitleBarDefaults.Height) * INFO_PANEL_HEIGHT_RATIO)
+            .coerceAtLeast(0.dp)
+        val infoPanelHeightPx = with(density) { infoPanelHeight.toPx() }
+        // 顶栏整体占的高度（状态栏 + 栏本身）：图片区收缩时要让开这一段
+        val topBarHeightPx = with(density) { (topInset + MochiTitleBarDefaults.Height).toPx() }
+
         // ---------- 图片区 ----------
-        // 面板升起时把图片整体上推（上推半个面板高，视觉上像被面板托起来），尺寸不变；
+        // 分享面板升起时把图片整体上推（上推半个面板高，视觉上像被面板托起来），尺寸不变；
         // 全在绘制层里读进度，拖动时不会重组
         Box(
             Modifier
                 .fillMaxSize()
                 .clipToBounds()
+                .then(dismissDragModifier)
+                // 信息面板打开时，图片区让出「顶栏下面 + 面板上面」这两段：
+                // 高度随进度收缩，图跟着重新适配、居中在那一段里 —— 三段各占各的位置，谁也不压谁
+                .layout { measurable, constraints ->
+                    val shrinking = panelKind == PreviewPanel.Info
+                    val topPx = if (shrinking) (topBarHeightPx * progress).roundToInt() else 0
+                    val bottomPx = if (shrinking) (infoPanelHeightPx * progress).roundToInt() else 0
+                    val height = (constraints.maxHeight - topPx - bottomPx).coerceAtLeast(0)
+                    val placeable = measurable.measure(
+                        Constraints.fixed(constraints.maxWidth, height),
+                    )
+                    layout(constraints.maxWidth, constraints.maxHeight) {
+                        placeable.place(0, topPx)
+                    }
+                }
                 .graphicsLayer {
-                    translationY = -panelPx * progress * 0.5f
+                    // 分享面板升起时把图片整体上推；信息面板不动它（上面那个 layout 已经给它让好位置了）
+                    val lift = if (panelKind == PreviewPanel.Info) 0f else panelPx * progress * 0.5f
+                    // 两段纵向位移叠在一起：面板托起的上推 + 下滑关闭跟手的下移
+                    translationY = -lift + dragPx
                 },
         ) {
             HorizontalPager(
@@ -227,6 +500,9 @@ fun PreviewPage(
                             modifier = Modifier.fillMaxSize(),
                             // 被翻走的一瞬间把缩放还原，翻回来是正常大小
                             isActive = page == pagerState.currentPage,
+                            // 单击 = 切换沉浸；双击缩放由 Telephoto 自己认，
+                            // 它会等过双击窗口才把单击交出来，所以不会和缩放打架
+                            onClick = { immersive = !immersive },
                         )
                     }
                 }
@@ -245,37 +521,187 @@ fun PreviewPage(
             )
         }
 
-        MochiTitleBar(
-            title = "${pagerState.currentPage + 1} / ${items.size}",
-            subtitle = items[pagerState.currentPage].displayName,
-            navigationIcon = { MochiBackButton(history = { "图库" }) },
-            backgroundProgress = { 1f },
-        )
+        // 沉浸时整条栏淡出。用 AnimatedVisibility 而不是把 alpha 调成 0：
+        // 淡出后它连同里面的返回按钮一起移出组合，不再吃点击，
+        // 于是点屏幕顶部也能把 UI 叫回来（否则那一块永远是按钮，点了没反应）
+        AnimatedVisibility(
+            visible = !immersive,
+            enter = fadeIn(tween(durationMillis = 200)),
+            exit = fadeOut(tween(durationMillis = 160)),
+        ) {
+            MochiTitleBar(
+                title = "${pagerState.currentPage + 1} / ${items.size}",
+                // 副标题不要文件名了，改成这张图的完整时间：文件名在「信息」面板里看得更清楚
+                subtitle = currentItem?.let { formatFullTime(context, it.dateAdded * 1000L) },
+                navigationIcon = { MochiBackButton(history = { "图库" }) },
+                backgroundProgress = { 1f },
+            )
+        }
 
-        // ---------- 分享面板 ----------
-        SharePanel(
-            navBottom = navBottom,
-            onShare = { app, entry ->
-                shareTo(
-                    context = context,
-                    item = items[pagerState.currentPage],
-                    packageName = app.packageName,
-                    component = entry?.component,
-                )
-                settleTo(0f)
-            },
-            onSystemShare = {
-                shareTo(context, items[pagerState.currentPage], packageName = null)
-                settleTo(0f)
-            },
-            modifier = Modifier
+        // ---------- 底栏 ----------
+        // 和顶栏共用同一个「沉浸时隐去」，淡出后一起移出组合
+        AnimatedVisibility(
+            visible = !immersive,
+            enter = fadeIn(tween(durationMillis = 200)),
+            exit = fadeOut(tween(durationMillis = 160)),
+            modifier = Modifier.align(Alignment.BottomCenter),
+        ) {
+            MochiBottomToolbar(
+                // 看图上没有可滚动的内容，不需要栏自带的那条往上渐隐底色
+                edgeColor = Color.Transparent,
+                // 分享面板从底部升起来时整条退场：面板自己有底，两层叠在一起会打架
+                modifier = Modifier.graphicsLayer { alpha = 1f - progress },
+            ) {
+                Spacer(Modifier.weight(1f))
+                // 图标下面带文字（iOS 相册那种），所以不用固定高度的 MochiBarGroup，
+                // 自己拼一个胶囊：底色仍是栏按钮那套，跟着主题 / 玻璃走
+                Row(
+                    modifier = Modifier
+                        .clip(MochiCapsule)
+                        .background(MochiButtonDefaults.barColors().container)
+                        // 两端多留一点：第一格和最后一格的按压区不贴着胶囊边
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    PreviewActionItem(
+                        label = "分享",
+                        icon = "share",
+                        onClick = {
+                            panelKind = PreviewPanel.Share
+                            settleTo(1f)
+                        },
+                    )
+                    // 「删除」自己不是按钮：点击从这一格长出一列操作确认（iOS 26 那种），
+                    // 危险项标红、取消在最后，点外面就是取消
+                    MochiConfirmationDialogBox(
+                        expanded = deleteMenuExpanded,
+                        onExpandedChange = { expanded ->
+                            if (expanded) deleteTarget = items.getOrNull(pagerState.currentPage)
+                            deleteMenuExpanded = expanded
+                        },
+                        actions = persistentListOf(
+                            MochiDialogAction("移到回收站", MochiDialogActionRole.Destructive) {
+                                val target = deleteTarget
+                                deleteTarget = null
+                                if (target != null) moveToTrash(target)
+                            },
+                            MochiDialogAction("取消", MochiDialogActionRole.Cancel) {
+                                deleteTarget = null
+                            },
+                        ),
+                        title = "要移到回收站吗？",
+                        message = "30 天后自动清理，期间可以在系统相册里恢复。",
+                        colors = MochiDropdownDefaults.dropdownColors(
+                            buttonColor = Color.Transparent,
+                            buttonContentColor = MochiButtonDefaults.barColors().content,
+                        ),
+                        behavior = MochiDropdownDefaults.iconBehavior(
+                            openMode = MochiOpenMode.Detach,
+                            align = MochiAlign.Center,
+                        ),
+                        buttonPadding = PaddingValues(0.dp),
+                        buttonMinHeight = 0.dp,
+                    ) {
+                        PreviewActionItem(label = "删除", icon = "trash", onClick = null)
+                    }
+                    // 「更多」自己不是按钮：点击交给 MochiDropdown，面板从这一格长出来。
+                    // 点掉菜单里的项之后先把下拉摘出组合（见 moreMenuMounted）：
+                    // 不摘的话那层窗口级的浮层会一直飘在升起的面板上
+                    if (moreMenuMounted) {
+                        MochiDropdown(
+                            expanded = moreExpanded,
+                            onExpandedChange = { moreExpanded = it },
+                            items = moreItems,
+                            onItemClick = { index ->
+                                val item = currentItem
+                                if (item != null) {
+                                    when {
+                                        index == 0 -> openWithOtherApp(context, item)
+                                        // 视频没有「复制」那一项，索引 1 直接就是「图片信息」
+                                        index == 1 && !item.isVideo -> {
+                                            // 拷完再提示；失败（读不出来 / FileProvider 出问题）就安静地什么都不说
+                                            scope.launch {
+                                                if (copyImageToClipboard(context, item)) onToast("已复制图片")
+                                            }
+                                        }
+
+                                        else -> {
+                                            // 「图片信息」和分享走同一个底部面板，只是内容换成信息行
+                                            moreExpanded = false
+                                            moreMenuMounted = false
+                                            panelKind = PreviewPanel.Info
+                                            // 信息面板比分享面板高得多：先把高度估算改成它的大小，
+                                            // 否则升起的第一帧还按分享面板的高度算，会在屏幕下缘露出一块
+                                            panelPx = infoPanelHeightPx
+                                            settleTo(1f)
+                                        }
+                                    }
+                                }
+                            },
+                            colors = MochiDropdownDefaults.dropdownColors(
+                                buttonColor = Color.Transparent,
+                                buttonContentColor = MochiButtonDefaults.barColors().content,
+                            ),
+                            behavior = MochiDropdownDefaults.iconBehavior(
+                                openMode = MochiOpenMode.Detach,
+                                align = MochiAlign.Center,
+                            ),
+                            menuWidth = 196.dp,
+                            buttonPadding = PaddingValues(0.dp),
+                            buttonMinWidth = 0.dp,
+                            buttonMinHeight = 0.dp,
+                        ) {
+                            PreviewActionItem(label = "更多", icon = "ellipsis-horizontal", onClick = null)
+                        }
+                    } else {
+                        // 下拉刚被摘掉、面板还在上面的时候这一格退化成静态格子：
+                        // 尺寸和样式一模一样，胶囊不会忽然少一格
+                        PreviewActionItem(label = "更多", icon = "ellipsis-horizontal", onClick = null)
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+            }
+        }
+
+        // ---------- 底部面板（分享 / 信息）----------
+        // 位置、量高、收起动画都在这一层：两种内容高度不同，换内容时 onSizeChanged 会重新量，
+        // 收起动画和手势换算跟着更新
+        Box(
+            Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                // 高度由内容决定，量出来给收起动画和手势换算用
                 .onSizeChanged { panelPx = it.height.toFloat() }
                 // 完全收起时整块面板停在屏幕下方，一个像素都不露
                 .graphicsLayer { translationY = panelPx * (1f - progress) },
-        )
+        ) {
+            when (panelKind) {
+                PreviewPanel.Share -> SharePanel(
+                    navBottom = navBottom,
+                    onShare = { app, entry ->
+                        currentItem?.let {
+                            shareTo(
+                                context = context,
+                                item = it,
+                                packageName = app.packageName,
+                                component = entry?.component,
+                            )
+                        }
+                        settleTo(0f)
+                    },
+                    onSystemShare = {
+                        currentItem?.let { shareTo(context, it, packageName = null) }
+                        settleTo(0f)
+                    },
+                )
+
+                PreviewPanel.Info -> InfoPanel(
+                    navBottom = navBottom,
+                    rows = infoRows,
+                    // 顶栏和图片之间的那一段：图片区被 layout 压掉了同样多的高度，两者不重叠
+                    height = infoPanelHeight,
+                )
+            }
+        }
     }
 }
 
@@ -285,6 +711,8 @@ private fun LocalImage(
     modifier: Modifier,
     /** 这一页是不是 pager 当前停住的那页；被翻走时把缩放还原 */
     isActive: Boolean,
+    /** 单击图片：切换沉浸（收起 UI / 叫回 UI） */
+    onClick: () -> Unit,
 ) {
     val context = LocalContext.current
     // 先拿网格里已经解好的那张当占位：转场一走就是 300ms，等这页按 1600px 解完的话，
@@ -307,6 +735,7 @@ private fun LocalImage(
             bitmap = it,
             contentDescription = item.displayName,
             isActive = isActive,
+            onClick = onClick,
             modifier = modifier,
         )
     }
@@ -329,6 +758,8 @@ private fun ZoomableImage(
     bitmap: ImageBitmap,
     contentDescription: String?,
     isActive: Boolean,
+    /** 单击回调：只认「点一下」，双击 / 缩放后拖动都不会走到这里 */
+    onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val state = rememberZoomableState(
@@ -356,10 +787,335 @@ private fun ZoomableImage(
         contentScale = ContentScale.Inside,
         modifier = modifier.zoomable(
             state = state,
+            // 单击：切换沉浸。Telephoto 自己就有「等过双击窗口再算单击」的时序，
+            // 所以和下面的双击缩放不会互相抢
+            onClick = { onClick() },
             // 双击：1x ↔ 2.5x。已经放到更大时双击直接回原位
             onDoubleClick = DoubleClickToZoomListener.cycle(maxZoomFactor = DOUBLE_TAP_ZOOM),
         ),
     )
+}
+
+/**
+ * 下滑关闭的手势。
+ *
+ * 只认「明显往下」的单指拖动：
+ * - 横向拖动（翻页）、向上拖动（叫分享面板）都在判定阶段就放弃，一个像素都不消费；
+ * - 更深的层已经消费了拖动（图片放大后平移、pager 正在翻页）也不抢；
+ * - 一旦往下超过 touch slop 就消费掉，外面同一次拖动的手势（分享面板那个）看到「已消费」会自动让位。
+ *
+ * 位移直接写回调用方（普通状态），绘制层读它，拖动过程中不触发重组；
+ * 松手只把速度交出去，关不关、怎么回弹由调用方决定。
+ */
+@Composable
+private fun dismissDragModifier(
+    /** 按下的这一刻位移已经是多少（上一次回弹动画还没跑完时，从那儿接着拖） */
+    startOffset: () -> Float,
+    /** 跟手位移（px，向下为正） */
+    onDrag: (px: Float) -> Unit,
+    /** 松手回调：竖直速度（px/s，向下为正） */
+    onRelease: (velocity: Float) -> Unit,
+    /** 此刻能不能接这个手势（分享面板开着时不能，那一下是用来收面板的） */
+    enabled: () -> Boolean,
+): Modifier {
+    // pointerInput 的协程体只启动一次，捕获的 lambda 不会跟着重组更新，包一层保证读到最新的
+    val latestEnabled by rememberUpdatedState(enabled)
+    val latestStart by rememberUpdatedState(startOffset)
+    val latestDrag by rememberUpdatedState(onDrag)
+    val latestRelease by rememberUpdatedState(onRelease)
+
+    return remember {
+        Modifier.pointerInput(Unit) {
+            val slop = viewConfiguration.touchSlop
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                if (!latestEnabled()) return@awaitEachGesture
+
+                var dy = 0f
+                var dx = 0f
+                var base = 0f
+                var claimed = false
+                val tracker = VelocityTracker()
+                tracker.addPosition(down.uptimeMillis, down.position)
+
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!change.pressed) break
+
+                    if (!claimed) {
+                        if (change.isConsumed) return@awaitEachGesture
+                        dy += change.position.y - change.previousPosition.y
+                        dx += change.position.x - change.previousPosition.x
+                        if (dy > slop && dy > abs(dx) * 1.2f) {
+                            // 明显往下：这一下归我们
+                            change.consume()
+                            tracker.addPointerInputChange(change)
+                            claimed = true
+                            base = latestStart()
+                            latestDrag(base + dy)
+                        } else if (dy < -slop || abs(dx) > slop) {
+                            // 往上 = 叫面板，横着 = 翻页
+                            return@awaitEachGesture
+                        }
+                    } else {
+                        tracker.addPointerInputChange(change)
+                        change.consume()
+                        dy += change.position.y - change.previousPosition.y
+                        // 只允许往下：往上推没有「把图收回去」的语义，硬拉只会让画面飘走
+                        latestDrag((base + dy).coerceAtLeast(0f))
+                    }
+                }
+
+                if (!claimed) return@awaitEachGesture
+                latestRelease(tracker.calculateVelocity().y)
+            }
+        }
+    }
+}
+
+/**
+ * 沉浸看图时把状态栏 / 导航栏的图标换成浅色。
+ *
+ * 背景一旦变成纯黑，主题里那套「浅色主题用深色图标」就看不见了，所以这里临时接管一次：
+ * 沉浸时强制浅色图标，退出沉浸或离开预览页时还给主题（主题是深色就还是浅色）。
+ *
+ * 只写窗口的图标深浅，不动透明度 / 安全区 —— mochi 的 edge-to-edge 保持不变。
+ */
+@Composable
+private fun ImmersiveSystemBars(dark: Boolean) {
+    val view = LocalView.current
+    // 主题本身是深色时图标本来就是浅色，不用跟着沉浸状态再动一次
+    val themeIsDark = MochiTheme.colorScheme.isDark
+    val lightIcons = dark || themeIsDark
+
+    DisposableEffect(view, lightIcons, themeIsDark) {
+        val controller = view.context.findActivityOrNull()
+            ?.window
+            ?.let { WindowCompat.getInsetsController(it, view) }
+        controller?.apply {
+            isAppearanceLightStatusBars = !lightIcons
+            isAppearanceLightNavigationBars = !lightIcons
+        }
+        onDispose {
+            // 离开预览（或明暗切换）时还原：键一变就是"先还原再按新值设置"，
+            // 这两步发生在同一次组合里，不会渲染出中间态
+            controller?.apply {
+                isAppearanceLightStatusBars = !themeIsDark
+                isAppearanceLightNavigationBars = !themeIsDark
+            }
+        }
+    }
+}
+
+/**
+ * 底栏的一格：图标在上、文字在下（iOS 相册那种）。
+ *
+ * 固定 66dp 宽是为了三格等宽 —— 文字长短不同也不会让整条胶囊抖；
+ * 高度交给内容（25dp 图标 + 一行 11sp 文字），比 Mochi 那个 44dp 见方的纯图标按钮高一点，
+ * 所以这里没用固定高度的 MochiBarGroup，胶囊和底色在外面自己拼。
+ *
+ * @param onClick null = 这一格本身不是按钮，点击交给外面包着它的下拉菜单
+ */
+@Composable
+private fun PreviewActionItem(
+    label: String,
+    icon: String,
+    onClick: (() -> Unit)?,
+) {
+    val content = MochiButtonDefaults.barColors().content
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(1.dp),
+        modifier = Modifier
+            .width(66.dp)
+            // 按压反馈也裁成胶囊：胶囊里的格子再用圆角矩形会显得方
+            .clip(MochiCapsule)
+            // 和分享面板里的格子一样用基础 clickable：要的是整格点击区，不要额外的底色
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(vertical = 6.dp),
+    ) {
+        MochiIonicon(
+            name = icon,
+            size = 25.dp,
+            tint = content,
+            // 下面就有文字，读屏读文字即可
+            contentDescription = null,
+        )
+        Text(
+            text = label,
+            style = MochiTheme.textStyles.labelSmall,
+            color = content,
+        )
+    }
+}
+
+/** 从 Compose 的 Context 往上找出宿主 Activity（状态栏相关只能通过它的 window 拿）。 */
+private tailrec fun Context.findActivityOrNull(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivityOrNull()
+    else -> null
+}
+
+/**
+ * 预览页底部面板装什么。
+ *
+ * 两种内容共用同一块面板：同一个升起进度、同一套上滑手势、同一个收起动画，
+ * 差别只在里面画的东西。
+ */
+private enum class PreviewPanel { Share, Info }
+
+/**
+ * 底部「信息」面板：和分享面板同一块底、同一个升起动画，区别是它有固定高度 ——
+ * 从屏幕底部一直到顶栏下边缘（顶层那个 `maxHeight - 状态栏 - 顶栏` 传进来），
+ * 撑满中间这一整块，内容多了在里面滚。
+ *
+ * 行数由 [loadMediaDetails] 决定，现在把能拿到的都列了出来，之后再挑着删。
+ */
+@Composable
+private fun InfoPanel(
+    navBottom: Dp,
+    rows: List<Pair<String, String>>,
+    /** 面板整体高度：顶栏下边缘到底部，两边对齐，看着像一整页信息 */
+    height: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MochiTheme.colorScheme
+    Column(
+        modifier
+            .fillMaxWidth()
+            .height(height)
+            .background(
+                color = scheme.surfaceContainerHigh,
+                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            )
+            .padding(start = 24.dp, end = 24.dp, top = 18.dp, bottom = navBottom + 16.dp),
+    ) {
+        Text(
+            text = "信息",
+            style = MochiTheme.textStyles.titleSmall,
+            color = scheme.onSurface,
+        )
+        Spacer(Modifier.height(14.dp))
+
+        // 剩下的高度全给列表：面板已经撑满，行数多就在里面滚。
+        // 拖动会被这里吃掉，外层那个「下滑收面板」看到已消费就不会跟着动
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            rows.forEach { (label, value) ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Text(
+                        text = label,
+                        style = MochiTheme.textStyles.footnote,
+                        color = scheme.onSurfaceVariant,
+                        modifier = Modifier.width(76.dp),
+                    )
+                    Text(
+                        text = value,
+                        style = MochiTheme.textStyles.footnote,
+                        color = scheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 顶栏副标题、信息行里的完整时间：年月日 + 时分，跟着系统区域设置。 */
+private fun formatFullTime(context: Context, millis: Long): String = DateUtils.formatDateTime(
+    context,
+    millis,
+    DateUtils.FORMAT_SHOW_YEAR or DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME,
+)
+
+/** 录像时长：不足一小时用「分:秒」，超过一小时的头部自然就变成「时:分:秒」。 */
+private fun formatDuration(millis: Long): String {
+    val totalSeconds = millis / 1000
+    val minutes = totalSeconds / 60
+    val seconds = totalSeconds % 60
+    return "%d:%02d".format(minutes, seconds)
+}
+
+/** MediaStore 里这一条能读到的元数据；查不到 / 为空的项留 null 或 0。 */
+private class MediaMeta(
+    val mime: String? = null,
+    val size: Long = 0,
+    val width: Int = 0,
+    val height: Int = 0,
+    val dateTaken: Long = 0,
+    val dateModified: Long = 0,
+    val duration: Long = 0,
+)
+
+/**
+ * 把一张图 / 一段录像能拿到的信息都读出来，拼成「标签 to 值」。
+ *
+ * 全部走 MediaStore 的列，不解码图片本身：快，也不会把大图整张读进内存。
+ * 只有视频才有的列（时长）按类型分开查，免得在 Images 表上找不到 DURATION 直接抛异常。
+ * 查询失败就只剩最基本的两三条（名称、加入时间、URI），面板不至于空着。
+ */
+private suspend fun loadMediaDetails(
+    context: Context,
+    item: GalleryItem,
+): List<Pair<String, String>> = withContext(Dispatchers.IO) {
+    val resolver = context.contentResolver
+    val columns = mutableListOf(
+        MediaStore.MediaColumns.MIME_TYPE,
+        MediaStore.MediaColumns.SIZE,
+        MediaStore.MediaColumns.WIDTH,
+        MediaStore.MediaColumns.HEIGHT,
+        MediaStore.MediaColumns.DATE_MODIFIED,
+        MediaStore.MediaColumns.DATE_TAKEN,
+    )
+    if (item.isVideo) columns += MediaStore.MediaColumns.DURATION
+
+    val meta = runCatching {
+        resolver.query(item.uri, columns.toTypedArray(), null, null, null)?.use { cursor ->
+            if (!cursor.moveToFirst()) return@use null
+
+            fun text(column: String): String? {
+                val index = cursor.getColumnIndex(column)
+                if (index < 0 || cursor.isNull(index)) return null
+                return cursor.getString(index)
+            }
+
+            fun number(column: String): Long {
+                val index = cursor.getColumnIndex(column)
+                if (index < 0 || cursor.isNull(index)) return 0L
+                return cursor.getLong(index)
+            }
+
+            MediaMeta(
+                mime = text(MediaStore.MediaColumns.MIME_TYPE),
+                size = number(MediaStore.MediaColumns.SIZE),
+                width = number(MediaStore.MediaColumns.WIDTH).toInt(),
+                height = number(MediaStore.MediaColumns.HEIGHT).toInt(),
+                dateTaken = number(MediaStore.MediaColumns.DATE_TAKEN),
+                dateModified = number(MediaStore.MediaColumns.DATE_MODIFIED),
+                duration = number(MediaStore.MediaColumns.DURATION),
+            )
+        }
+    }.getOrNull() ?: MediaMeta()
+
+    buildList {
+        add("名称" to item.displayName)
+        add("类型" to (meta.mime ?: if (item.isVideo) "video" else "image"))
+        if (meta.width > 0 && meta.height > 0) add("尺寸" to "${meta.width} × ${meta.height}")
+        if (meta.size > 0) add("大小" to Formatter.formatShortFileSize(context, meta.size))
+        if (meta.duration > 0) add("时长" to formatDuration(meta.duration))
+        // DATE_TAKEN 只有相机拍 / 部分来源会写，没有就不显示
+        if (meta.dateTaken > 0) add("拍摄时间" to formatFullTime(context, meta.dateTaken))
+        add("加入相册" to formatFullTime(context, item.dateAdded * 1000L))
+        if (meta.dateModified > 0) add("修改时间" to formatFullTime(context, meta.dateModified * 1000L))
+    }
 }
 
 /**
@@ -381,6 +1137,7 @@ private fun SharePanel(
 
     Column(
         modifier
+            .fillMaxWidth()
             .background(
                 color = scheme.surfaceContainerHigh,
                 shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
@@ -694,14 +1451,62 @@ private fun VideoFallback(item: GalleryItem) {
             color = scheme.onSurfaceVariant,
         )
         MochiButton(
-            onClick = {
-                val intent = Intent(Intent.ACTION_VIEW)
-                    .setDataAndType(item.uri, "video/*")
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                runCatching { context.startActivity(intent) }
-            },
+            onClick = { openWithOtherApp(context, item) },
         ) {
             Text("用其他应用打开")
         }
     }
+}
+
+/**
+ * 用别的应用打开这一张：图片给 image 类型，录像给 video 类型。
+ *
+ * 底栏「更多」和视频占位页共用：两边都只是把 uri 交给系统选择器，
+ * 失败（没装能处理的应用）就安静地什么都不做。
+ */
+private fun openWithOtherApp(context: Context, item: GalleryItem) {
+    val intent = Intent(Intent.ACTION_VIEW)
+        .setDataAndType(item.uri, if (item.isVideo) "video/*" else "image/*")
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    runCatching { context.startActivity(intent) }
+}
+
+/**
+ * 把这张图放进系统剪贴板。
+ *
+ * 做法是「拷一份到缓存目录，再用 FileProvider 换成 content:// 地址」：
+ * - 直接把 MediaStore 的地址丢进剪贴板，部分 App（微信之类）粘贴时读不出来，
+ *   因为系统授出去的是那一条媒体项自己的 URI，对方拿不到读权限；
+ * - 走 FileProvider 的地址，粘贴时系统会按 clip 里的 URI 临时授权，兼容性好得多。
+ *
+ * 拷的是**原始字节**（openInputStream → copyTo），不解码再编码：画质一点不掉，
+ * 也不用把整张图读进内存。Switch 截图 720p 也就几百 KB，这点 IO 是瞬时的。
+ * 每次复制先把上一次的副本删掉 —— 剪贴板同一时刻只装得下一张。
+ *
+ * @return 真的写进剪贴板了才 true（中间任何一步失败都返回 false，调用方据此决定要不要提示）
+ */
+private suspend fun copyImageToClipboard(context: Context, item: GalleryItem): Boolean {
+    val file = withContext(Dispatchers.IO) {
+        runCatching {
+            val dir = File(context.cacheDir, "clipboard")
+            dir.mkdirs()
+            dir.listFiles()?.forEach { it.delete() }
+
+            val target = File(dir, item.displayName.ifBlank { "image" })
+            context.contentResolver.openInputStream(item.uri)?.use { input ->
+                target.outputStream().use { output -> input.copyTo(output) }
+            }
+            target.takeIf { it.length() > 0L }
+        }.getOrNull()
+    } ?: return false
+
+    val uri = runCatching {
+        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    }.getOrNull() ?: return false
+
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
+    // newUri 会顺带按 FileProvider 的映射填好 MIME（image/jpeg 之类），粘贴方按这个类型识别
+    return runCatching {
+        clipboard.setPrimaryClip(ClipData.newUri(context.contentResolver, item.displayName, uri))
+    }.isSuccess
 }

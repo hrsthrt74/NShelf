@@ -112,7 +112,10 @@ class GalleryRepository(private val context: Context) {
             MediaStore.MediaColumns.DISPLAY_NAME,
             MediaStore.MediaColumns.DATE_ADDED,
         )
-        val selection = "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
+        // 回收站里的不列出来：删除做的是「移到回收站」（IS_TRASHED = 1），
+        // 系统默认查询本来就排除它们，这里显式写一遍，免得不同 ROM 的默认值不一样
+        val selection = "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? AND " +
+            "${MediaStore.MediaColumns.IS_TRASHED} = 0"
         val args = arrayOf("$relativePath/%")
         val items = mutableListOf<GalleryItem>()
         runCatching {

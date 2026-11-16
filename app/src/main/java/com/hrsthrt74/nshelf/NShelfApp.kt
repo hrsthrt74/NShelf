@@ -343,6 +343,11 @@ fun NShelfApp() {
                         startIndex = previewIndex,
                         // 翻页就换「返回要缩回哪一格」
                         onCurrentUriChange = { previewSourceUri = it },
+                        // 删除已经在预览页里由系统确认过了：这里只负责重读相册，
+                        // 列表缩小时 pager 会自己挪到合法的那一页
+                        onDeleted = { gallery.refresh() },
+                        // 预览页在导航里，够不到宿主的 toast state，用回调递出来
+                        onToast = { toast.show(it) },
                     )
                 }
             }

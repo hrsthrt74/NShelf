@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  FileProvider 能对外暴露哪些路径。
+
+  只开一个「剪贴板」目录：预览页「复制到剪贴板」时把图拷到 cache/clipboard/，
+  再用 FileProvider 换成别的应用读得到的 content:// 地址（见 PreviewPage.copyImageToClipboard）。
+  只暴露这一个子目录，别的缓存文件不会顺手露出去。
+-->
+<paths>
+    <cache-path name="clipboard" path="clipboard/" />
+</paths>

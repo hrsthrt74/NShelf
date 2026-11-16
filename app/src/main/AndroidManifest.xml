@@ -84,6 +84,23 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.NShelf"
         android:enableOnBackInvokedCallback="true">
+
+        <!--
+          剪贴板用的临时副本出口：预览页「复制到剪贴板」把图写进 cache/clipboard/，
+          再用这里的 FileProvider 换成别的应用读得到的 content:// 地址。
+          直接放 MediaStore 的地址在部分 App（微信等）那边读不出来，所以宁可多拷一份。
+          grantUriPermissions 必须开：系统在别的应用粘贴时，靠它把读权限临时授出去。
+        -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
         <!--
           MainActivity 自己不再声明 MAIN/LAUNCHER。
           桌面入口全部交给下面的 activity-alias，每个 alias 绑一套图标；
