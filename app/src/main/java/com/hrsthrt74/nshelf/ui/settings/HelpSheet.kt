@@ -93,20 +93,27 @@ fun HelpSheet(
                     StepIllustration(R.drawable.illus_help_send)
                 }
 
-                // 看完说明直接给一颗按钮：收起本面板、走扫码那条路（WLAN / VPN 的判断
-                // 由调用方的 requestScan 统一处理，这里不重复判断）
-                MochiButton(
-                    onClick = {
-                        sheet.hide()
-                        onStartScan()
+                // 第四步是「真的去扫那张码」，所以按钮不再单独挂在列表末尾，
+                // 而是塞进这张卡片的底部，紧跟着说明走：看完就知道点哪儿。
+                UploadStep(
+                    index = 4,
+                    title = "扫描第一张二维码",
+                    illustration = { StepIllustration(R.drawable.illus_help_scan) },
+                    footer = {
+                        // 收起本面板、走扫码那条路（WLAN / VPN 的判断
+                        // 由调用方的 requestScan 统一处理，这里不重复判断）
+                        MochiButton(
+                            onClick = {
+                                sheet.hide()
+                                onStartScan()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            MochiIonicon("qr-code", size = 20.dp)
+                            Text("扫码连接")
+                        }
                     },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp),
-                ) {
-                    MochiIonicon("qr-code", size = 20.dp)
-                    Text("扫码连接")
-                }
+                )
             }
         }
     }
@@ -123,6 +130,8 @@ private fun UploadStep(
     index: Int,
     title: String,
     note: String? = null,
+    /** 卡片最底下额外放的东西（比如第四步那颗「扫码连接」按钮） */
+    footer: (@Composable () -> Unit)? = null,
     illustration: @Composable () -> Unit,
 ) {
     val scheme = MochiTheme.colorScheme
@@ -185,6 +194,12 @@ private fun UploadStep(
                 color = scheme.onSurfaceVariant,
             )
         }
+
+        footer?.let {
+            // 和插图之间留 16dp，卡片自身的 16dp 内边距负责到底边的距离，看起来和上方间距一致
+            Spacer(Modifier.height(16.dp))
+            it()
+        }
     }
 }
 
@@ -194,7 +209,7 @@ private const val IllustrationAspect = 2f
 /**
  * 步骤插图。
  *
- * 三张图同宽同比例，所以三张卡片看起来是一样高的；[ContentScale.Fit] 保证任何卡片宽度下都不变形。
+ * 四张图同宽同比例，所以四张卡片看起来是一样高的；[ContentScale.Fit] 保证任何卡片宽度下都不变形。
  */
 @Composable
 private fun StepIllustration(res: Int) {
