@@ -436,6 +436,9 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                 onHdrHighlight = { enabled -> scope.launch { settingsRepo.setHdrHighlight(enabled) } },
                 onVpnHintDismissed = { dismissed -> scope.launch { settingsRepo.setVpnHintDismissed(dismissed) } },
                 onDownloadThrottle = { rate -> scope.launch { settingsRepo.setDownloadThrottle(rate) } },
+                // 关于页的「如何发送截图」：直接把帮助面板盖上来，设置面板留在原地，
+                // 关掉帮助就回到刚才那一页
+                onOpenHelp = { helpSheet.show() },
                 // 直接交给设置页自己的协程去等（suspend），转圈、结果文案都由它管。
                 // 真删掉了东西就顺手刷一次图库：不然回到图库那几张副本还挂在网格里
                 onCleanDuplicates = {
