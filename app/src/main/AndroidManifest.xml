@@ -106,11 +106,16 @@
           桌面入口全部交给下面的 activity-alias，每个 alias 绑一套图标；
           这里如果还留着 launcher filter，桌面会同时冒出「本尊」和「alias」两个图标。
         -->
+        <!--
+          入口 Activity 挂启动画面主题：进程一起来就由系统画出「logo + 纯底色」，
+          撤不撤由 MainActivity 里的 setKeepOnScreenCondition 决定（见 MainActivity）。
+          换成正式主题靠启动主题里的 postSplashScreenTheme，不用在这里再写一份。
+        -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:label="@string/app_name"
-            android:theme="@style/Theme.NShelf"
+            android:theme="@style/Theme.NShelf.Splash"
             android:windowSoftInputMode="adjustResize" />
 
         <!--

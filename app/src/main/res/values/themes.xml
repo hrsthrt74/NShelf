@@ -3,6 +3,25 @@
 
     <!-- 亮色：窗口底色和 Mochi 的分组底色一致，首帧前不闪白/闪黑 -->
     <style name="Theme.NShelf" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">#FFF5F5F7</item>
+        <item name="android:windowBackground">@color/app_background</item>
+    </style>
+
+    <!--
+      启动画面主题（照抄 afdian 那套）。
+
+      minSdk = 34，设备必定 API 31+，所以 android:windowSplashScreenXxx 可以直接写在
+      values 里，不用像 afdian 那样为了 legacy(minSdk 29) 拆一份 values-v31。
+
+      - windowSplashScreenBackground：启动画面的纯底色，跟着系统明暗走
+        （浅色 #F5F5F7 / 深色 #000，见 values(-night)/colors.xml）
+      - android:windowSplashScreenAnimatedIcon：中间那颗 logo。用 @drawable/icon_splash，
+        它是纯前景 vector、不带底色，所以 logo 背景透明
+      - postSplashScreenTheme：启动画面撤掉后换上的正式主题。这一项不能省，
+        否则这个 Activity 会一直停在启动主题上（窗口底色、状态栏样式全不对）
+    -->
+    <style name="Theme.NShelf.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/splash_background</item>
+        <item name="postSplashScreenTheme">@style/Theme.NShelf</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/icon_splash</item>
     </style>
 </resources>

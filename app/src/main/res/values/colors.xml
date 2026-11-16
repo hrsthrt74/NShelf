@@ -7,4 +7,17 @@
     <color name="teal_700">#FF018786</color>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
+
+    <!--
+      App 的窗口底色（浅色）。必须和 mochi 浅色主题的 background 一致：
+      启动画面撤掉的那一瞬间，如果内容还没画上来，屏幕上露出的就是这层颜色，
+      对不上的话看起来就是「闪了一下别的颜色」。
+    -->
+    <color name="app_background">#FFF5F5F7</color>
+
+    <!--
+      启动画面的底色。故意做成 app_background 的别名而不是另写一个色值：
+      两处颜色一旦漂移，启动画面就会和第一帧界面接不上。
+    -->
+    <color name="splash_background">@color/app_background</color>
 </resources>

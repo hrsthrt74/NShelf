@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 深色下的窗口底色 / 启动画面底色，见 values/colors.xml 里的说明 -->
+    <color name="app_background">#FF000000</color>
+    <color name="splash_background">@color/app_background</color>
+</resources>

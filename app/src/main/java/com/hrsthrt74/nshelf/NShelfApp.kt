@@ -5,6 +5,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -12,6 +13,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -41,6 +43,7 @@ import com.hrsthrt74.nshelf.ui.transfer.TransferViewModel
 import com.hrsthrt74.nshelf.ui.transfer.VpnDialog
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.MochiSheetDetent
 import ui.feice.mochi.basic.MochiTabItem
@@ -80,25 +83,46 @@ private const val PANEL_RETURN_SETTLE_MS = 400L
  * （手动连接那颗按钮已经换成「帮助」），所以就是一个布尔。
  */
 @Composable
-fun NShelfApp() {
+fun NShelfApp(appReady: MutableState<Boolean>) {
     val context = LocalContext.current
     // 设置：DataStore 进程单例，仓库 remember 一下；订阅后写设置会自动把新值推回来
     val settingsRepo = remember(context) { SettingsRepository(context) }
+
+    // 设置的三态：null = 还没从 DataStore 读出来。
+    //
+    // 不能用 initialValue = AppSettings() 那种「先当默认值」的写法：
+    // 默认配色是 MonetSystem（跟随系统），用户「系统深色 + 手动浅色」时，
+    // 首帧会按深色画一遍，等真实设置到了再跳成浅色 —— 那一下突变就是从这来的。
+    val loadedSettings by settingsRepo.settings
+        .map<AppSettings, AppSettings?> { it }
+        .collectAsStateWithLifecycle(initialValue = null)
+    // 还没读出来就什么都不组合：启动画面继续盖着（见 MainActivity 的
+    // setKeepOnScreenCondition），用户看不到任何「临时配色」。
+    // DataStore 首次读取通常只有几毫秒，不会让人觉得卡在 logo 上。
+    val settings = loadedSettings ?: return
+
     // 清理重复文件的工具：无状态、只依赖 ContentResolver，remember 一下复用
     val duplicateCleaner = remember(context) { DuplicateCleaner(context) }
-    val settings by settingsRepo.settings.collectAsStateWithLifecycle(initialValue = AppSettings())
     val scope = rememberCoroutineScope()
 
     // 当前用的桌面图标。真相在系统里（哪个 activity-alias 是 enabled），这里只是快照，
     // 不进 DataStore——两处都存的话，系统重置 component 状态时会对不上，UI 显示的和桌面上的不一致。
     var currentIcon by remember { mutableStateOf(IconManager.current(context)) }
 
-    // 主题控制器是可变状态，把设置里的配色同步进去就行，改了界面自己重组
-    val controller = remember { ThemeController(ColorSchemeMode.MonetSystem) }
+    // 主题控制器直接用**已经读出来的**设置构造，而不是先 new 一个默认值再靠 LaunchedEffect 改：
+    // 后者等于「先按默认配色画一帧，下一帧再换」，冷启动就是一次可见的颜色跳动。
+    // colors 动画（animateMochiColorScheme）首帧就是从目标配色起步，所以这一帧已经是最终颜色。
+    val controller = remember {
+        ThemeController(settings.colorSchemeMode).apply {
+            // 还没挑过种子色就留着控制器的默认值（mochi 的青绿）
+            settings.keyColor?.let { keyColor = Color(it) }
+            paletteStyle = settings.paletteStyle
+        }
+    }
+    // 构造之后设置再变（用户在设置页改），把新值同步进控制器，改了界面自己重组
     LaunchedEffect(settings.colorSchemeMode, settings.keyColor, settings.paletteStyle) {
         controller.colorSchemeMode = settings.colorSchemeMode
         controller.paletteStyle = settings.paletteStyle
-        // 还没挑过种子色就留着控制器的默认值（mochi 的青绿）
         settings.keyColor?.let { controller.keyColor = Color(it) }
     }
     // HDR 是库里的全局开关，得在主题之外翻
@@ -109,6 +133,13 @@ fun NShelfApp() {
     }
 
     MochiTheme(controller = controller) {
+        // 走到这里说明：设置读完了、主题按用户选择装好了。
+        // 等这一帧真正画出去之后再放行启动画面 —— 提前放行的话，撤掉 logo 的那一帧
+        // 屏幕上可能还只有窗口底色（系统那层），看起来就是「闪一下」。
+        LaunchedEffect(Unit) {
+            withFrameNanos { }
+            appReady.value = true
+        }
         ProvideMochiOverscroll {
             val nav = rememberMochiNavigator(RouteRoot)
             val toast = rememberMochiToastState()

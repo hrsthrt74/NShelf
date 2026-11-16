@@ -3,12 +3,33 @@ package com.hrsthrt74.nshelf
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.mutableStateOf
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import ui.feice.mochi.utils.mochiEnableEdgeToEdge
 
 class MainActivity : ComponentActivity() {
+
+    /**
+     * 界面是不是已经「可以给用户看了」：启动画面靠它决定撤不撤。
+     *
+     * 用 Activity 级字段而不是 Compose 状态：`setKeepOnScreenCondition` 是个普通回调，
+     * 每帧都会被问一次，只有读 Activity 自己的状态才拿得到最新值。
+     *
+     * 什么时候变 true 由 NShelfApp 决定 —— 设置（尤其是明暗模式）从 DataStore
+     * 读出来、主题按用户的选择装好之后才放行，避免「系统深色 + 用户手动浅色」时
+     * 先按深色铺一帧窗口底色、再跳成浅色那一下闪。
+     */
+    private val appReady = mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        // 必须早于 super.onCreate：系统在 Activity 起来之前就把启动画面窗口挂上了，
+        // 晚一步调用就接不到它（拿到的对象会是个什么都不做的空壳）
+        val splash = installSplashScreen()
         mochiEnableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        setContent { NShelfApp() }
+        // 界面没准备好就一直停在启动画面上。条件是「读」不是「推」：
+        // 每帧重新求值，所以 appReady 一变，下一帧就会撤
+        splash.setKeepOnScreenCondition { !appReady.value }
+        setContent { NShelfApp(appReady) }
     }
 }
