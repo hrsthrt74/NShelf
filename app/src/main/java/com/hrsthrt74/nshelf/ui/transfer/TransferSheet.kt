@@ -96,7 +96,8 @@ fun TransferSheet(
     sheet: MochiSheetState,
     state: TransferUiState,
     onScanned: (WifiCredentials) -> Unit,
-    onOpenWifiSettings: () -> Unit,
+    /** 取景框旁边那颗「帮助」：打开「如何发送截图」帮助面板 */
+    onOpenHelp: () -> Unit,
     onCancelDownload: () -> Unit,
     onReconnect: () -> Unit,
     onGoGallery: () -> Unit,
@@ -120,7 +121,7 @@ fun TransferSheet(
     val scanning = rescan ||
         (session == null && state.phase == LinkPhase.Idle && !state.busy)
 
-    // 顶栏右侧那个按钮随状态换人：下载中是「取消下载」（染成警示色，见下），扫码时是「手动连接」。
+    // 顶栏右侧那个按钮随状态换人：下载中是「取消下载」（染成警示色，见下），扫码时是「帮助」。
     // 取消下载放这儿而不是塞在相片堆下面：顶栏是这一屏唯一不会随内容长高的地方，
     // 传大文件时相片堆会把下面的按钮推出面板，取消就没地方站了。
     val barColors = MochiButtonDefaults.barColors()
@@ -132,14 +133,13 @@ fun TransferSheet(
             colors = barColors.copy(content = scheme.error),
         )
     }
-    // 二维码糊了 / 手机镜头有问题时的后路：直接去系统 WLAN 里手动连热点
-    val manualAction: @Composable () -> Unit = {
-        MochiBarButton("手动连接", onClick = onOpenWifiSettings)
+    // 举着手机对着 Switch 却不知道该怎么点的人，问题都出在这一屏：
+    val helpAction: @Composable () -> Unit = {
+        MochiBarButton("帮助", onClick = onOpenHelp)
     }
     val headerAction: (@Composable () -> Unit)? = when {
         state.downloading -> cancelAction
-        // TODO: 这里应该换成「帮助」按钮，以后做；不要手动连接了
-//        scanning -> manualAction
+        scanning -> helpAction
         else -> null
     }
 

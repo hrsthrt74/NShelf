@@ -1,0 +1,209 @@
+package com.hrsthrt74.nshelf.ui.settings
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.hrsthrt74.nshelf.R
+import ui.feice.mochi.basic.MochiBarIconButton
+import ui.feice.mochi.basic.MochiButton
+import ui.feice.mochi.basic.MochiSheet
+import ui.feice.mochi.basic.MochiSheetHeader
+import ui.feice.mochi.basic.MochiSheetState
+import ui.feice.mochi.basic.Text
+import ui.feice.mochi.effect.mask.mochiScrollFadeMask
+import ui.feice.mochi.icons.MochiIonicon
+import ui.feice.mochi.list.MochiListDefaults
+import ui.feice.mochi.shape.MochiRoundedRectangle
+import ui.feice.mochi.theme.MochiDefaults
+import ui.feice.mochi.theme.MochiTheme
+
+/**
+ * 「如何发送截图」帮助面板。
+ */
+@Composable
+fun HelpSheet(
+    sheet: MochiSheetState,
+    /** 点「扫码连接」时要做什么：面板会先自己收起来，再把后续交给调用方 */
+    onStartScan: () -> Unit,
+) {
+    MochiSheet(sheet) {
+        MochiSheetHeader(
+            title = "如何发送截图",
+            navigationIcon = {
+                MochiBarIconButton(onClick = { sheet.hide() }) {
+                    MochiIonicon("close", contentDescription = "关闭")
+                }
+            },
+        )
+        // 和设置页一样自己滚一个 ScrollState：MochiSheetContent 内部自己 remember 的那个拿不到，
+        // 上下渐隐就没法跟着滚动位置走
+        val scroll = rememberScrollState()
+        Box(
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .mochiScrollFadeMask(scroll),
+        ) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .verticalScroll(scroll)
+                    // 左右和设置页的卡片外边距一致
+                    .padding(horizontal = 16.dp)
+                    .padding(top = 16.dp, bottom = 52.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+
+                UploadStep(
+                    index = 1,
+                    title = "启动 Nintendo Switch",
+                    note = "也适用于 Lite 和 OLED 型号。\n不适用于 Nintendo Switch 2。",
+                ) {
+                    StepIllustration(R.drawable.illus_help_console)
+                }
+
+                UploadStep(index = 2, title = "打开相册") {
+                    StepIllustration(R.drawable.illus_help_album)
+                }
+
+                UploadStep(index = 3, title = "发送到智能手机") {
+                    StepIllustration(R.drawable.illus_help_send)
+                }
+
+                // 看完说明直接给一颗按钮：收起本面板、走扫码那条路（WLAN / VPN 的判断
+                // 由调用方的 requestScan 统一处理，这里不重复判断）
+                MochiButton(
+                    onClick = {
+                        sheet.hide()
+                        onStartScan()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp),
+                ) {
+                    MochiIonicon("qr-code", size = 20.dp)
+                    Text("扫码连接")
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 一张步骤卡片。
+ *
+ * 结构和截图一致：数字徽标钉在左上角，标题相对**卡片**居中（不是相对徽标右边那块），
+ * 所以标题用一个铺满整行的 Box 居中，再给左右留出徽标的宽度，避免长标题压到数字上。
+ */
+@Composable
+private fun UploadStep(
+    index: Int,
+    title: String,
+    note: String? = null,
+    illustration: @Composable () -> Unit,
+) {
+    val scheme = MochiTheme.colorScheme
+    // 圆角、底色都用列表卡片那一套，和设置页的卡片并排看着是同一个体系
+    val shape = remember { MochiRoundedRectangle(MochiListDefaults.SectionCorner) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(MochiDefaults.groupedContainer())
+            .padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    // 深色主题下是白底黑字、浅色主题下是黑底白字：两个色都从配色里取，不用自己判断明暗
+                    .background(scheme.onSurface),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = index.toString(),
+                    style = MochiTheme.textStyles.subhead.copy(fontWeight = FontWeight.SemiBold),
+                    color = scheme.surface,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    // 必须显式 align：Box 里没写 align 的子项按 contentAlignment（这里是 TopStart）
+                    // 摆放，而标题这一块自己只有一行高（22dp），会贴着顶边站，
+                    // 于是文字比 28dp 的圆球高出去三四个 dp。Centered 之后两边以同一条中线对齐；
+                    // 标题换行变高时，圆球也跟着重新居中
+                    .align(Alignment.Center)
+                    .fillMaxWidth()
+                    // 左右各留出徽标的宽度 + 一点缝，标题永远居中且不会压到数字
+                    .padding(horizontal = 36.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = title,
+                    style = MochiTheme.textStyles.body.copy(fontWeight = FontWeight.SemiBold),
+                    color = scheme.onSurface,
+                )
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        illustration()
+
+        note?.let {
+            // 水平居中：给满宽度 + textAlign.Center，多行时每一行各自居中，不是整块居中
+            Text(
+                text = "◆$it",
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                style = MochiTheme.textStyles.footnote.copy(textAlign = TextAlign.Center),
+                color = scheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** 插图的画布比例（导出的 1536×768，内容是居中的，四周的透明边就是设计留白） */
+private const val IllustrationAspect = 2f
+
+/**
+ * 步骤插图。
+ *
+ * 三张图同宽同比例，所以三张卡片看起来是一样高的；[ContentScale.Fit] 保证任何卡片宽度下都不变形。
+ */
+@Composable
+private fun StepIllustration(res: Int) {
+    Image(
+        painter = painterResource(res),
+        contentDescription = null,
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(IllustrationAspect),
+        contentScale = ContentScale.Fit,
+    )
+}

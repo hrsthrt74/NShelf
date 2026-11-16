@@ -32,6 +32,7 @@ import com.hrsthrt74.nshelf.ui.gallery.GALLERY_OPEN_SOURCE_KEY
 import com.hrsthrt74.nshelf.ui.gallery.GalleryPage
 import com.hrsthrt74.nshelf.ui.gallery.GalleryViewModel
 import com.hrsthrt74.nshelf.ui.gallery.PreviewPage
+import com.hrsthrt74.nshelf.ui.settings.HelpSheet
 import com.hrsthrt74.nshelf.ui.settings.SettingsSheet
 import com.hrsthrt74.nshelf.ui.transfer.LinkPhase
 import com.hrsthrt74.nshelf.ui.transfer.TransferPage
@@ -72,19 +73,12 @@ private const val RoutePreview = "preview"
 private const val PANEL_RETURN_SETTLE_MS = 400L
 
 /**
- * 用户被我们送去系统 WLAN 面板之后，回到 App 时该做的事。
+ * 用户被我们送去系统 WLAN 面板之后，回到 App 时该做什么。
  *
- * 只在这两种「是我们请他去开的」场景下才有值：普通回前台什么都没记，
- * 于是也就不会自动弹面板、自动连 Switch。
+ * 只有「是我们请他去开的」那一次才记着：普通回前台什么都没记，
+ * 于是也就不会自动弹面板、自动连 Switch。现在只剩扫码这一个入口
+ * （手动连接那颗按钮已经换成「帮助」），所以就是一个布尔。
  */
-private enum class PanelReturn {
-    /** 为了扫码去的面板：WLAN 打开了就接着把扫码面板拉起来。 */
-    Scan,
-
-    /** 为了手动连 Switch 热点去的面板：回来探一次，连上了直接接着传。 */
-    Probe,
-}
-
 @Composable
 fun NShelfApp() {
     val context = LocalContext.current
@@ -130,6 +124,11 @@ fun NShelfApp() {
                 detents = listOf(MochiSheetDetent.Large),
                 initial = MochiSheetDetent.Large,
             )
+            // 帮助面板：同样全屏，从传输页底部的「帮助」按钮进来
+            val helpSheet = rememberMochiSheetState(
+                detents = listOf(MochiSheetDetent.Large),
+                initial = MochiSheetDetent.Large,
+            )
             val transfer: TransferViewModel = viewModel()
             val gallery: GalleryViewModel = viewModel()
             var previewIndex by rememberSaveable { mutableIntStateOf(0) }
@@ -170,14 +169,13 @@ fun NShelfApp() {
                 }
             }
 
-            // 这一趟是不是我们主动把用户送去系统 WLAN 面板的，以及回来之后该做什么。
-            // null = 普通回前台（比如从别的 App 切回来）：只读状态，绝不自动连、自动弹东西。
-            var pendingAfterPanel by remember { mutableStateOf<PanelReturn?>(null) }
+            // 这一个是不是我们主动把用户送去系统 WLAN 面板的那一趟。
+            // false = 普通回前台（比如从别的 App 切回来）：只读状态，绝不自动连、自动弹东西。
+            var pendingScanAfterPanel by remember { mutableStateOf(false) }
 
-            // 送用户去系统网络面板。两个入口（传输页的「扫码连接」和扫码面板的「手动连接」）共用，
-            // 「去了设置」这件事只在这里记一次，别让两处各写一遍。
-            val openWifiPanel: (PanelReturn) -> Unit = { returnTo ->
-                pendingAfterPanel = returnTo
+            // 送用户去系统网络面板，并记下「回来要接着扫码」。
+            val openWifiPanel: () -> Unit = {
+                pendingScanAfterPanel = true
                 openWifiSettings(context)
             }
 
@@ -200,7 +198,7 @@ fun NShelfApp() {
                 scope.launch {
                     // 进场弹簧约 0.4s 落位，多等一会儿让它彻底站稳再跳
                     delay(900)
-                    openWifiPanel(PanelReturn.Scan)
+                    openWifiPanel()
                 }
             }
 
@@ -217,28 +215,21 @@ fun NShelfApp() {
             // 回到前台只做「看一眼现状」：WLAN 开关、VPN，一个网络包都不发。
             // 连不连 Switch、什么时候连，全由用户点「扫码连接」决定 ——
             // 以前这里无条件 probe()，等于打开 App 就去戳 192.168.0.1，没权限时还立刻弹失败框。
-            // 唯一的例外是我们刚把用户送去系统 WLAN 面板，见 [pendingAfterPanel]。
+            // 唯一的例外是我们刚把用户送去系统 WLAN 面板，见 [pendingScanAfterPanel]。
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-                when (pendingAfterPanel) {
-                    // 为了扫码才去的面板：WLAN 打开了就接着走一次扫码（照样过 VPN 那道关），
-                    // 省掉「回来再点一次扫码连接」这一步；没打开就安静地留在传输页。
-                    // 等系统面板的退场动画收完再弹，否则 VPN 弹窗会被压在动画底下
-                    PanelReturn.Scan -> if (transfer.syncLocalState()) {
-                        scope.launch {
-                            delay(PANEL_RETURN_SETTLE_MS)
-                            requestScan()
-                        }
+                // 为了扫码才去的面板：WLAN 打开了就接着走一次扫码（照样过 VPN 那道关），
+                // 省掉「回来再点一次扫码连接」这一步；没打开就安静地留在传输页。
+                // 等系统面板的退场动画收完再弹，否则 VPN 弹窗会被压在动画底下
+                if (pendingScanAfterPanel && transfer.syncLocalState()) {
+                    scope.launch {
+                        delay(PANEL_RETURN_SETTLE_MS)
+                        requestScan()
                     }
-
-                    // 为了手动连热点才去的面板：用户可能真连上了，这时候值得探一次
-                    PanelReturn.Probe -> {
-                        transfer.syncLocalState()
-                        transfer.probe()
-                    }
-
-                    null -> transfer.syncLocalState()
+                } else {
+                    // 普通回前台：只看一眼现状，不连、不弹面板
+                    transfer.syncLocalState()
                 }
-                pendingAfterPanel = null
+                pendingScanAfterPanel = false
 
                 // 用户可能在系统设置里把相册权限收走了：设置里的开关跟着回落成关，
                 // 否则图库会停在一个「以为能看到全部、实际什么都读不到」的假状态
@@ -296,7 +287,9 @@ fun NShelfApp() {
                     .fillMaxSize()
                     // 面板拉起来时，后面的页面按 iOS 的卡片堆叠缩小退后
                     .mochiSheetBackdrop(transferSheet)
-                    .mochiSheetBackdrop(settingsSheet),
+                    .mochiSheetBackdrop(settingsSheet)
+                    // 帮助面板也是全屏 sheet，漏掉这一行后面那页就不缩、也没有压暗
+                    .mochiSheetBackdrop(helpSheet),
             ) { route ->
                 when (route) {
                     RouteRoot -> MochiTabScaffold(
@@ -314,6 +307,8 @@ fun NShelfApp() {
                                 // 「看进度」不再过前置判断：面板里已经有内容了，直接开
                                 onOpenSheet = { transferSheet.show() },
                                 onOpenSettings = { settingsSheet.show() },
+                                // 帮助面板压在传输页上面，关掉就落回这里
+                                onOpenHelp = { helpSheet.show() },
                                 onRefresh = { transfer.probe() },
                             )
 
@@ -357,7 +352,7 @@ fun NShelfApp() {
                 state = transfer.state,
                 // 扫到码不再收面板：同一块面板就地换成状态行和本次内容
                 onScanned = transfer::connect,
-                onOpenWifiSettings = { openWifiPanel(PanelReturn.Probe) },
+                onOpenHelp = { helpSheet.show() },
                 onCancelDownload = transfer::cancelDownload,
                 onReconnect = transfer::reconnect,
                 onGoGallery = {
@@ -445,6 +440,13 @@ fun NShelfApp() {
                         else -> mediaPermissionLauncher.launch(MEDIA_READ_PERMISSIONS)
                     }
                 },
+            )
+
+            // 放在设置之后组合，才会画在它上面
+            HelpSheet(
+                helpSheet,
+                // 「扫码连接」走和传输页同一个入口：WLAN 没开、VPN 在跑这些前置判断都在 requestScan 里
+                onStartScan = { requestScan() },
             )
 
             // 提示宿主挂在导航之外，切页时不会重建

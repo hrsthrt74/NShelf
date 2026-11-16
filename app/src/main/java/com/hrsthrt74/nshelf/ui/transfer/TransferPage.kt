@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -67,6 +68,8 @@ fun TransferPage(
     onScan: () -> Unit,
     onOpenSheet: () -> Unit,
     onOpenSettings: () -> Unit,
+    /** 打开「关于上传功能」帮助面板。按钮贴在「设置」左边 */
+    onOpenHelp: () -> Unit,
     onRefresh: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
@@ -144,16 +147,34 @@ fun TransferPage(
                     Text(if (hasActivity) "查看传输进度" else "扫码连接")
                 }
 
-                MochiButton(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                        onOpenSettings()
-                    },
-                    style = MochiButtonStyle.Outlined,
+                // 「帮助」排在「设置」左边，各占一半宽：两颗都是次要按钮，一样大才不会显得谁更重要
+                Row(
                     modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    MochiIonicon("settings", size = 20.dp)
-                    Text("设置")
+                    MochiButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                            onOpenHelp()
+                        },
+                        style = MochiButtonStyle.Outlined,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        MochiIonicon("help-circle", size = 20.dp)
+                        Text("帮助")
+                    }
+
+                    MochiButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                            onOpenSettings()
+                        },
+                        style = MochiButtonStyle.Outlined,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        MochiIonicon("settings", size = 20.dp)
+                        Text("设置")
+                    }
                 }
             }
         }
