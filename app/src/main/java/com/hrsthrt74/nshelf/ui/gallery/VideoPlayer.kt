@@ -24,6 +24,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,6 +34,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -453,6 +456,28 @@ internal fun VideoPlayer(
             // 清掉的话等它真正成为当前页时就再也不会自动播了
             resumeOnReturn = player.playWhenReady
             player.pause()
+        }
+    }
+
+    // ---------- 退到后台：别让录像在兜里继续出声 ----------
+    // 上面那段 active 只管 pager 翻页，管不到 App 切后台：按 Home / 锁屏 / 切应用时这一页
+    // 依然是 active，播放器会一路播下去。桌面不抢音频焦点，handleAudioFocus 也救不了这一下。
+    // 用 Activity 生命周期补上：ON_STOP 暂停并记「是自己按停的」，ON_START 只恢复这一类 ——
+    // 用户手动暂停的、翻页停的，都不该被「回到前台」这件事自作主张地放起来。
+    var resumeAfterBackground by remember(player) { mutableStateOf(false) }
+    // 回调触发时可能已经不是 effect 建立那一帧了，active 读最新的
+    val latestActive by rememberUpdatedState(active)
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        // 只有当前页、真的在播，才记这一笔。非当前页本来就是停的；
+        // 已经被音频焦点按停的（切去了别的播放器）也不记：回来时焦点未必拿得回来，别硬放
+        resumeAfterBackground = latestActive && player.isPlaying
+        if (player.isPlaying) player.pause()
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) {
+        if (resumeAfterBackground) {
+            resumeAfterBackground = false
+            // 极少数情况下回前台时这页已经不是当前页（后台被系统重建），就别放了
+            if (latestActive) player.play()
         }
     }
 
