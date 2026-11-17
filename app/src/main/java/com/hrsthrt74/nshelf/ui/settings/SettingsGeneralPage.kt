@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import com.hrsthrt74.nshelf.data.AppSettings
 import com.hrsthrt74.nshelf.data.DOWNLOAD_THROTTLE_STEPS
 import com.hrsthrt74.nshelf.data.DuplicateCleaner
+import com.hrsthrt74.nshelf.data.GameNameLanguage
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import ui.feice.mochi.basic.MochiSwitch
@@ -40,12 +41,13 @@ internal fun GeneralPage(
     onLoopVideo: (Boolean) -> Unit,
     onAutoPlayVideo: (Boolean) -> Unit,
     onMuteVideo: (Boolean) -> Unit,
+    onGameNameLanguage: (GameNameLanguage) -> Unit,
     onCleanDuplicates: suspend () -> DuplicateCleaner.Result,
 ) {
     SettingsPageColumn {
         ThrottleSection(settings.downloadThrottleBytesPerSecond, onDownloadThrottle)
         VideoSection(settings, onLoopVideo, onAutoPlayVideo, onMuteVideo)
-        GallerySection(settings, onShowHistoricalMedia)
+        GallerySection(settings, onShowHistoricalMedia, onGameNameLanguage)
         CleanupSection(onCleanDuplicates)
         OtherSection(settings, onVpnHintDismissed)
     }
@@ -103,22 +105,39 @@ private fun VideoSection(
 }
 
 /**
- * 图库：把「以前保存的旧文件」也读进来。
+ * 图库：把「以前保存的旧文件」也读进来，以及游戏名显示哪门语言。
  *
- * 这是整个设置页里唯一会**申请权限**的一项，所以单独占一个分组、说明写细一点：
- * 用户基本只在「重装完发现图库空了」的时候才会找过来，得让他一眼看懂发生了什么、
- * 以及为什么需要相册权限。
+ * 「显示以前的图片」是整个设置页里唯一会**申请权限**的一项，所以单独占一个分组、
+ * 说明写细一点：用户基本只在「重装完发现图库空了」的时候才会找过来，得让他一眼看懂
+ * 发生了什么、以及为什么需要相册权限。
  *
  * 文案上没有用「导入」：这里不复制、不移动任何文件，只是把本来就在文件夹里的东西
  * 读出来显示。说「显示」才不会让人以为会多出一份副本。
+ *
+ * 「游戏名语言」放在同一张卡片里：两者都是「图库怎么展示」的问题，
+ * 分成两组反而要多读一行小标题。
  */
 @Composable
-private fun GallerySection(settings: AppSettings, onShowHistoricalMedia: (Boolean) -> Unit) {
+private fun GallerySection(
+    settings: AppSettings,
+    onShowHistoricalMedia: (Boolean) -> Unit,
+    onGameNameLanguage: (GameNameLanguage) -> Unit,
+) {
     SettingsSection(
         title = "图库",
-        footer = "打开后需要授权相册权限。可恢复以前保存在 NShelf 文件夹，但是未在应用图库显示的图片。"
-        ,
+        footer = "打开「显示以前的图片」后需要授权相册权限，可恢复以前保存在 NShelf 文件夹、" +
+            "但未在应用图库显示的图片。游戏名取不到首选语言时会自动回退。",
     ) {
+        SettingToggles(
+            label = "游戏名语言",
+            options = listOf(
+                "繁中" to GameNameLanguage.Chinese,
+                "日文" to GameNameLanguage.Japanese,
+                "英文" to GameNameLanguage.English,
+            ),
+            value = settings.gameNameLanguage,
+            onChange = onGameNameLanguage,
+        )
         MochiListRow(
             title = "显示以前的图片",
             trailing = {

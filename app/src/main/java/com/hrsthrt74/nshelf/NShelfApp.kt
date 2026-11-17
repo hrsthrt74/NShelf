@@ -344,7 +344,13 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                             )
 
                             else -> GalleryPage(
-                                items = gallery.items,
+                                // visibleItems：已按顶栏筛选过滤过的列表，网格和预览都跟它走
+                                items = gallery.visibleItems,
+                                filters = gallery.filters,
+                                activeFilter = gallery.filterKey,
+                                onSelectFilter = gallery::setFilter,
+                                mediaFilter = gallery.mediaFilter,
+                                onSelectMediaFilter = gallery::chooseMediaFilter,
                                 loading = gallery.loading,
                                 columns = gallery.columns,
                                 onStepColumns = gallery::stepColumns,
@@ -357,7 +363,7 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                                     previewIndex = index
                                     // 被点的那一格立刻接管来源 key，再 push：整页（含顶栏）从这一格
                                     // 的位置、圆角放大到整屏，返回时原路缩回去
-                                    previewSourceUri = gallery.items[index].uri.toString()
+                                    previewSourceUri = gallery.visibleItems[index].uri.toString()
                                     nav.push(RoutePreview, from = GALLERY_OPEN_SOURCE_KEY)
                                 },
                             )
@@ -365,7 +371,8 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                     }
 
                     RoutePreview -> PreviewPage(
-                        items = gallery.items,
+                        // 和网格同一份列表：筛选到某个游戏后，预览里翻页也只在这个游戏里翻
+                        items = gallery.visibleItems,
                         startIndex = previewIndex,
                         // 翻页就换「返回要缩回哪一格」
                         onCurrentUriChange = { previewSourceUri = it },
@@ -443,6 +450,10 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                 onLoopVideo = { enabled -> scope.launch { settingsRepo.setLoopVideo(enabled) } },
                 onAutoPlayVideo = { enabled -> scope.launch { settingsRepo.setAutoPlayVideo(enabled) } },
                 onMuteVideo = { enabled -> scope.launch { settingsRepo.setMuteVideo(enabled) } },
+                // 改完图库会自己重新算一遍名字（ViewModel 订阅了语言这一项）
+                onGameNameLanguage = { language ->
+                    scope.launch { settingsRepo.setGameNameLanguage(language) }
+                },
                 // 关于页的「如何发送截图」：直接把帮助面板盖上来，设置面板留在原地，
                 // 关掉帮助就回到刚才那一页
                 onOpenHelp = { helpSheet.show() },

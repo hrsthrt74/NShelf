@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import com.hrsthrt74.nshelf.data.AppIcon
 import com.hrsthrt74.nshelf.data.AppSettings
 import com.hrsthrt74.nshelf.data.DuplicateCleaner
+import com.hrsthrt74.nshelf.data.GameNameLanguage
 import ui.feice.mochi.basic.MochiBarIconButton
 import ui.feice.mochi.basic.MochiSheet
 import ui.feice.mochi.basic.MochiSheetHeader
@@ -99,6 +100,8 @@ fun SettingsSheet(
     onAutoPlayVideo: (Boolean) -> Unit,
     /** 录像默认静音播放 */
     onMuteVideo: (Boolean) -> Unit,
+    /** 游戏名优先显示哪门语言（繁中 / 日文 / 英文） */
+    onGameNameLanguage: (GameNameLanguage) -> Unit,
     /** 关于页里的「如何发送截图」：把帮助面板叫出来 */
     onOpenHelp: () -> Unit,
     /**
@@ -146,6 +149,7 @@ fun SettingsSheet(
                             onLoopVideo = onLoopVideo,
                             onAutoPlayVideo = onAutoPlayVideo,
                             onMuteVideo = onMuteVideo,
+                            onGameNameLanguage = onGameNameLanguage,
                             onCleanDuplicates = onCleanDuplicates,
                         )
 

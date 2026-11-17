@@ -1,26 +1,76 @@
 package com.hrsthrt74.nshelf.ui.gallery
 
 import android.app.Application
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.hrsthrt74.nshelf.data.CaptureId
 import com.hrsthrt74.nshelf.data.DEFAULT_GALLERY_COLUMNS
 import com.hrsthrt74.nshelf.data.GALLERY_COLUMN_RANGE
 import com.hrsthrt74.nshelf.data.GalleryItem
 import com.hrsthrt74.nshelf.data.GalleryRepository
+import com.hrsthrt74.nshelf.data.GameCatalog
+import com.hrsthrt74.nshelf.data.GameNameLanguage
 import com.hrsthrt74.nshelf.data.SettingsRepository
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * 顶栏三点菜单里的媒体类型过滤。
+ *
+ * 和游戏筛选是两个独立维度：游戏筛选按 title id 分组，这个按图片 / 视频分，
+ * 两者是「与」的关系（见 [GalleryViewModel.visibleItems]）。
+ *
+ * 三项在菜单里是**平铺**的，点哪项就是哪项，不是循环切换。
+ * 声明顺序要和顶栏菜单里的顺序一致——菜单项是按 `ordinal` 映射回这里的。
+ */
+enum class MediaFilter { All, Images, Videos }
+
+/**
+ * 图库顶栏筛选菜单的一项。
+ *
+ * [key] 为 null 表示「全部」；[SYSTEM_KEY] 表示「系统」（Switch 系统界面的截图，
+ * 比如 HOME 菜单、相册、Mii 编辑）；[OTHER_KEY] 表示「其他」（文件名对不上、
+ * 或者游戏库里查不到名字的）；其余都是真实的 title id。
+ *
+ * [count] 是**当前媒体过滤之后**这一组的数量，和网格里实际能看到的一致——
+ * 选了「仅显示视频」时，菜单里的数字也要跟着变成视频数，不然点进去会少一大截。
+ */
+data class GameFilter(
+    val key: String?,
+    val label: String,
+    val count: Int,
+)
+
+/**
+ * 「系统」分组的固定 key。
+ *
+ * 系统界面（applet）的截图不属于任何游戏，混在游戏列表里既排不上号也认不出，
+ * 所以整组归到这一项，见 [CaptureId.APPLET_NAMES]。
+ */
+const val SYSTEM_KEY = "system"
+
+/** 「其他」分组的固定 key。真实 title id 是 16 位十六进制，不会撞上。 */
+const val OTHER_KEY = "other"
 
 class GalleryViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = GalleryRepository(application)
     private val settingsRepository = SettingsRepository(application)
 
+    /** 内置游戏名表。懒加载，第一次刷新时才解析 assets。 */
+    private val catalog = GameCatalog(application)
+
+    /** 全量列表（带 gameName），筛选后的列表见 [visibleItems]。 */
     var items: List<GalleryItem> by mutableStateOf(emptyList())
         private set
 
@@ -35,11 +85,66 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     var columns: Int by mutableIntStateOf(DEFAULT_GALLERY_COLUMNS)
         private set
 
+    /** 当前选中的筛选；null = 全部。 */
+    var filterKey: String? by mutableStateOf(null)
+        private set
+
+    /** 当前游戏名的语言偏好（来自设置，改了会重新算一遍名字）。 */
+    var nameLanguage: GameNameLanguage by mutableStateOf(GameNameLanguage.Chinese)
+        private set
+
+    /** 媒体类型过滤，默认全部。三点菜单里平铺选择。 */
+    var mediaFilter: MediaFilter by mutableStateOf(MediaFilter.All)
+        private set
+
+    /**
+     * 只按媒体类型过滤后的列表，游戏筛选还没叠上来。
+     *
+     * 单独抽一层是因为**筛选菜单的数量也得按它算**：选了「仅显示视频」还显示
+     * 「惊奇 11 项」的话，点进去只剩 2 张，数字和画面对不上。
+     */
+    private val mediaFilteredState = derivedStateOf {
+        when (mediaFilter) {
+            MediaFilter.All -> items
+            MediaFilter.Images -> items.filter { !it.isVideo }
+            MediaFilter.Videos -> items.filter { it.isVideo }
+        }
+    }
+
+    /**
+     * 筛选菜单的选项：全部 + 各游戏 + 系统 + 其他。
+     *
+     * 用 derivedStateOf 缓存：菜单只在 [items]、媒体过滤或语言变化时重算，
+     * 而不是每次重组都把几千张图重新分组一次。
+     */
+    private val filterState = derivedStateOf { buildFilters(mediaFilteredState.value) }
+    val filters: List<GameFilter> get() = filterState.value
+
+    /**
+     * 网格实际渲染的列表：游戏筛选 [filterKey] 和媒体类型 [mediaFilter] 两个维度叠加。
+     * 只过滤不改 [items] 本身——预览页也用这一份，翻页范围跟着一起收窄。
+     */
+    private val visibleState = derivedStateOf {
+        val key = filterKey ?: return@derivedStateOf mediaFilteredState.value
+        mediaFilteredState.value.filter { groupKeyOf(it) == key }
+    }
+    val visibleItems: List<GalleryItem> get() = visibleState.value
+
     init {
         // 只取第一个值，不订阅整个 settings 流——主题、VPN 提示那些无关的写入
         // 没必要把列数也跟着重算一遍
         viewModelScope.launch {
             columns = settingsRepository.settings.first().galleryColumns
+        }
+        // 语言要持续订阅：用户在设置里换了语言，图库里的名字要跟着变
+        viewModelScope.launch {
+            settingsRepository.settings
+                .map { it.gameNameLanguage }
+                .distinctUntilChanged()
+                .collect { language ->
+                    nameLanguage = language
+                    if (items.isNotEmpty()) items = withNames(items, language)
+                }
         }
     }
 
@@ -62,6 +167,23 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { settingsRepository.setGalleryColumns(next) }
     }
 
+    /** 选一个筛选；传 null 回到「全部」。 */
+    fun setFilter(key: String?) {
+        filterKey = key
+    }
+
+    /** 三点菜单里直接选媒体类型（平铺的三个选项）。 */
+    fun chooseMediaFilter(filter: MediaFilter) {
+        mediaFilter = filter
+        // 换档后可能整组都没内容了（比如某个游戏只截了图、没录像，切到「仅视频」时
+        // 它的菜单项会消失）。选中的分组一旦不在菜单里，网格就会是空的，
+        // 用户还以为图库坏了——退回「全部」，和 refresh() 里的处理保持一致。
+        val key = filterKey ?: return
+        if (mediaFilteredState.value.none { groupKeyOf(it) == key }) {
+            filterKey = null
+        }
+    }
+
     private var job: Job? = null
 
     /**
@@ -74,7 +196,13 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         job?.cancel()
         job = viewModelScope.launch {
             loading = true
-            items = repository.load()
+            // 名字表要先就位，否则第一屏全是「未知」，再刷新一次才会变
+            catalog.loadIfNeeded()
+            items = withNames(repository.load(), nameLanguage)
+            // 选中的游戏可能被删光了（或者重装后文件换了），这时退回「全部」，
+            // 否则用户会看到一个空网格，还以为图库坏了
+            val stillExists = filterKey == null || filters.any { it.key == filterKey }
+            if (!stillExists) filterKey = null
             loading = false
         }
     }
@@ -90,9 +218,78 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         job?.cancel()
         job = viewModelScope.launch {
             loading = true
+            catalog.loadIfNeeded()
             repository.rescanFolders()
-            items = repository.load()
+            items = withNames(repository.load(), nameLanguage)
+            val stillExists = filterKey == null || filters.any { it.key == filterKey }
+            if (!stillExists) filterKey = null
             loading = false
+        }
+    }
+
+    /**
+     * 给每张图补上展示用的游戏名。
+     *
+     * 放在 Default 线程：几千张图 × 一次 Map 查询，量不大，但没必要占着主线程。
+     * 查不到（游戏表里没有、或者不是 Switch 命名）就留 null，UI 那边显示「未知」。
+     */
+    private suspend fun withNames(
+        source: List<GalleryItem>,
+        language: GameNameLanguage,
+    ): List<GalleryItem> = withContext(Dispatchers.Default) {
+        source.map { item ->
+            item.copy(gameName = item.titleId?.let { catalog.displayName(it, language) })
+        }
+    }
+
+    /**
+     * 一张图属于哪个筛选分组。
+     *
+     * 三档，顺序有讲究：
+     * 1. 文件名没解析出 title id（不是 Switch 的命名、或者解密校验没过）→ 其他
+     * 2. title id 是系统 applet → 系统（整组归一项，不再按 HOME / 相册 / Mii 拆开）
+     * 3. 游戏表里查得到名字 → 用它自己的 title id 单列一项
+     * 4. 查不到名字的新游戏、小众游戏 → 其他
+     *
+     * 第 4 条是刻意的：查不到名字的游戏如果各列一项，菜单里会冒出一串一模一样的
+     * 「未知游戏」，既认不出也点不准，合并到「其他」里反倒清楚。
+     */
+    private fun groupKeyOf(item: GalleryItem): String {
+        val titleId = item.titleId ?: return OTHER_KEY
+        if (CaptureId.isApplet(titleId)) return SYSTEM_KEY
+        return if (item.gameName != null) titleId else OTHER_KEY
+    }
+
+    /**
+     * 把列表分组，生成筛选菜单。
+     *
+     * 排序：数量多的在前 —— 截图最多的通常就是最近在玩的游戏，放最上面最好点。
+     * 「系统」「其他」永远排在所有游戏后面（它们不是某一款游戏），而且系统在
+     * 其他之前：系统截图通常是用户主动在 HOME 界面截的，比认不出来的东西有用。
+     */
+    private fun buildFilters(source: List<GalleryItem>): List<GameFilter> {
+        if (source.isEmpty()) return listOf(GameFilter(null, "全部", 0))
+
+        val groups = source.groupBy(::groupKeyOf)
+        val named = groups
+            .filterKeys { it != SYSTEM_KEY && it != OTHER_KEY }
+            .map { (key, list) ->
+                GameFilter(
+                    key = key,
+                    // gameName 对同一 title id 是同一个值，取第一张的就行
+                    label = list.first().gameName ?: "未知游戏",
+                    count = list.size,
+                )
+            }
+            .sortedWith(compareByDescending<GameFilter> { it.count }.thenBy { it.label })
+
+        val system = groups[SYSTEM_KEY]?.let { GameFilter(SYSTEM_KEY, "系统", it.size) }
+        val other = groups[OTHER_KEY]?.let { GameFilter(OTHER_KEY, "其他", it.size) }
+        return buildList {
+            add(GameFilter(null, "全部", source.size))
+            addAll(named)
+            if (system != null) add(system)
+            if (other != null) add(other)
         }
     }
 }

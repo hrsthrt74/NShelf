@@ -61,6 +61,13 @@ data class AppSettings(
     val autoPlayVideo: Boolean = true,
     /** 录像默认静音播放。默认开：公共场合点开一段录屏，先出画面、不出声最稳。 */
     val muteVideo: Boolean = true,
+    /**
+     * 游戏名优先显示哪门语言。
+     *
+     * 默认繁中（港区官方译名是唯一成体系的中文数据）。取不到时按
+     * [GameNameLanguage.fallbackOrder] 依次回退到日文、英文。
+     */
+    val gameNameLanguage: GameNameLanguage = GameNameLanguage.Chinese,
 )
 
 /** 图库网格列数的可选档位。 */
@@ -128,6 +135,9 @@ class SettingsRepository(private val context: Context) {
                 loopVideo = prefs[Keys.LoopVideo] ?: true,
                 autoPlayVideo = prefs[Keys.AutoPlayVideo] ?: true,
                 muteVideo = prefs[Keys.MuteVideo] ?: true,
+                // 默认繁中：中文用户看官方港版译名最顺眼，日/英作为回退
+                gameNameLanguage = prefs[Keys.GameNameLanguage]
+                    .toEnum(GameNameLanguage.Chinese),
             )
         }
 
@@ -197,6 +207,11 @@ class SettingsRepository(private val context: Context) {
         prefs[Keys.MuteVideo] = enabled
     }
 
+    /** 记住游戏名优先显示哪门语言。改完由 settings 流推回去，图库名字跟着变。 */
+    suspend fun setGameNameLanguage(language: GameNameLanguage) = write { prefs ->
+        prefs[Keys.GameNameLanguage] = language.name
+    }
+
     /** 所有写操作都是「读当前值 → 改一个键 → 写回」，统一走这里，省得每处都写 edit {}。 */
     private suspend fun write(block: (MutablePreferences) -> Unit) {
         context.settingsDataStore.edit { prefs -> block(prefs) }
@@ -216,6 +231,7 @@ class SettingsRepository(private val context: Context) {
         val LoopVideo = booleanPreferencesKey("loop_video")
         val AutoPlayVideo = booleanPreferencesKey("auto_play_video")
         val MuteVideo = booleanPreferencesKey("mute_video")
+        val GameNameLanguage = stringPreferencesKey("game_name_language")
     }
 }
 

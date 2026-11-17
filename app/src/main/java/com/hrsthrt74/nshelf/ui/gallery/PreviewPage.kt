@@ -1215,6 +1215,9 @@ private suspend fun loadMediaDetails(
 
     buildList {
         add("名称" to item.displayName)
+        // 从文件名里的 capture id 解出来的游戏名。放在名称下面：看一张截图时
+        // 「这是哪个游戏」通常比文件大小、分辨率更想先知道
+        item.gameName?.let { add("游戏" to it) }
         add("类型" to (meta.mime ?: if (item.isVideo) "video" else "image"))
         if (meta.width > 0 && meta.height > 0) add("尺寸" to "${meta.width} × ${meta.height}")
         if (meta.size > 0) add("大小" to Formatter.formatShortFileSize(context, meta.size))

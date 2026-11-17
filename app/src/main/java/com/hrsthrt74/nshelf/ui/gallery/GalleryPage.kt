@@ -9,16 +9,26 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -30,6 +40,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -38,13 +50,18 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.hrsthrt74.nshelf.data.GALLERY_COLUMN_RANGE
 import com.hrsthrt74.nshelf.data.GalleryImageCache
 import com.hrsthrt74.nshelf.data.GalleryItem
+import com.hrsthrt74.nshelf.data.GameIconLoader
 import com.hrsthrt74.nshelf.data.decodeUri
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -55,22 +72,38 @@ import ui.feice.mochi.basic.MochiDropdownDefaults
 import ui.feice.mochi.basic.MochiEmptyState
 import ui.feice.mochi.basic.MochiItem
 import ui.feice.mochi.basic.MochiOpenMode
+import ui.feice.mochi.effect.content.MochiBlurCrossfade
+import ui.feice.mochi.effect.content.MochiBlurText
+import ui.feice.mochi.effect.mask.MochiSmoothGradient
+import ui.feice.mochi.icons.MochiIconStyle
 import ui.feice.mochi.icons.MochiIonicon
 import ui.feice.mochi.navigation.MochiScrollEdgeDefaults
 import ui.feice.mochi.navigation.MochiTabReselectHandler
 import ui.feice.mochi.navigation.MochiTabScaffoldDefaults
-import ui.feice.mochi.navigation.MochiTitleBar
 import ui.feice.mochi.navigation.MochiTitleBarDefaults
 import ui.feice.mochi.navigation.mochiNavSource
 import ui.feice.mochi.shape.MochiRoundedRectangle
+import ui.feice.mochi.theme.MochiDefaults
 import ui.feice.mochi.theme.MochiTheme
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
 import kotlin.math.abs
 import kotlin.math.ln
 import kotlin.math.min
 
 @Composable
 fun GalleryPage(
+    /** 已经按 [activeFilter] 过滤过的列表，网格和预览都用这一份 */
     items: List<GalleryItem>,
+    /** 顶栏筛选菜单的选项（全部 + 各游戏 + 其他），由 ViewModel 按 title id 分组算出 */
+    filters: List<GameFilter>,
+    /** 当前筛选；null = 全部。取值和 [GameFilter.key] 一一对应 */
+    activeFilter: String?,
+    onSelectFilter: (String?) -> Unit,
+    /** 媒体类型过滤（全部 / 仅图片 / 仅视频），三点菜单里平铺选择 */
+    mediaFilter: MediaFilter,
+    onSelectMediaFilter: (MediaFilter) -> Unit,
     loading: Boolean,
     columns: Int,
     onStepColumns: (Int) -> Unit,
@@ -88,8 +121,23 @@ fun GalleryPage(
     val scrollState = rememberScrollState()
     val edgeProgress = MochiScrollEdgeDefaults.progress(scrollState)
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
 
     MochiTabReselectHandler { scrollState.animateScrollTo(0) }
+
+    // ---------- 游戏图标预热 ----------
+    // 筛选菜单的每一行都要图标。等用户展开菜单才开始下载就晚了：展开的那一瞬间
+    // 只能看到一排灰色占位块，看起来就像「没有图标」。所以图库一刷新完（filters 变了）
+    // 就把这些游戏的图标并发拉进缓存，菜单打开时直接命中内存 / 磁盘。
+    // 只预热真实游戏：系统 applet 没有图标，其他分组也没有对应的 title id。
+    LaunchedEffect(filters) {
+        GameIconLoader.prefetch(
+            context = context,
+            titleIds = filters.mapNotNull { filter ->
+                filter.key?.takeIf { it != SYSTEM_KEY && it != OTHER_KEY }
+            },
+        )
+    }
 
     // ---------- 列数形变状态 ----------
     // progress：0 = 完全是 columns 列的布局，1 = 完全是目标列数的布局。
@@ -176,24 +224,68 @@ fun GalleryPage(
         }
     }
 
-    Box(
+    BoxWithConstraints(
         Modifier
             .fillMaxSize()
             .then(pinchModifier),
     ) {
+        // 顶栏大标题的日期取「当前滚到顶部的那一项」，得跟着滚动走。
+        // 行高按和 MorphingGrid 相同的公式算（真实宽度来自 BoxWithConstraints），
+        // 于是这里的第一行正好对上网格的第一行。形变中按当前列数估，差半行不影响标题。
+        val density = LocalDensity.current
+        val widthPx = with(density) { maxWidth.toPx() }
+        val padSidePx = with(density) { GRID_SIDE_PADDING.toPx() }
+        val padTopPx = with(density) { (topInset + MochiTitleBarDefaults.Height + 8.dp).toPx() }
+        val spacePx = with(density) { gallerySpacing(columns).toPx() }
+        val usablePx = (widthPx - padSidePx * 2 - spacePx * (columns - 1)).coerceAtLeast(1f)
+        val rowHeightPx = (usablePx / columns / SCREENSHOT_ASPECT + spacePx).coerceAtLeast(1f)
+        // 只在滚过一行（或列数/列表变化）时才重算，滚动的每一像素不会都重组整页
+        val topIndex by remember(columns, rowHeightPx, padTopPx, items.size) {
+            derivedStateOf {
+                val row = ((scrollState.value - padTopPx) / rowHeightPx).toInt().coerceAtLeast(0)
+                (row * columns).coerceIn(0, (items.size - 1).coerceAtLeast(0))
+            }
+        }
+
         if (items.isEmpty()) {
-            // 空状态不走网格：没内容就没有框可以形变
+            // 空状态不走网格：没内容就没有框可以形变。
+            // items 是「游戏筛选 + 媒体类型」两层过滤后的结果，空了不一定是真没内容——
+            // 比如某个游戏有图片但没视频。这里按当前媒体档位说「没有视频 / 没有图片」才准确。
+            val kind = when (mediaFilter) {
+                MediaFilter.Videos -> "视频"
+                MediaFilter.Images -> "图片"
+                MediaFilter.All -> "截图"
+            }
             MochiEmptyState(
-                title = if (loading) "正在读取相册" else "还没有保存的内容",
-                // 空图库最常见的两种原因：一次都没传过 / 重装后旧文件「不归自己」了。
-                // 开关没开时顺手把第二件事说清楚——用户找过来基本就是因为它
+                title = when {
+                    loading -> "正在读取相册"
+                    activeFilter == SYSTEM_KEY -> "还没有系统$kind"
+                    activeFilter == OTHER_KEY -> "这里还没有$kind"
+                    activeFilter != null -> "这个游戏还没有$kind"
+                    // 「全部 + 全部内容」才是真的什么都没有
+                    mediaFilter == MediaFilter.All -> "还没有保存的内容"
+                    else -> "还没有$kind"
+                },
+                // 提示顺序：媒体过滤可能是空的原因（有图没视频 / 有视频没图），先指这条路；
+                // 再是切分组；都没有才说「去传输页拉」这种情况。
                 message = when {
                     loading -> null
+                    mediaFilter != MediaFilter.All -> "切回「全部内容」看看"
+                    activeFilter != null -> "切回「全部」看看别的分组"
                     showHistoricalMedia -> "去「传输」页从 Switch 拉一组回来"
                     else -> "去「传输」页从 Switch 拉一组回来。重装过应用的话，" +
                         "可以在设置里打开「显示以前的图片」找回旧文件。"
                 },
-                icon = { MochiIonicon("images", size = 32.dp) },
+                icon = {
+                    MochiIonicon(
+                        when (mediaFilter) {
+                            MediaFilter.Videos -> "videocam"
+                            MediaFilter.Images -> "image"
+                            MediaFilter.All -> "images"
+                        },
+                        size = 32.dp,
+                    )
+                },
                 modifier = Modifier.padding(
                     top = topInset + MochiTitleBarDefaults.Height + 72.dp,
                     start = 24.dp,
@@ -247,22 +339,102 @@ fun GalleryPage(
             }
         }
 
-        MochiTitleBar(
-            title = "图库",
-            subtitle = if (items.isEmpty()) null else "共 ${items.size} 项",
+        // 标题分两行：没筛选时大标题是「列表顶部那张的日期」，筛选后是游戏名；
+        // 两行的小标题都是数量。mochi 的 MochiTitleBar 标题写死居中、背景是实心，
+        // 这里要居左 + 上不透下透的渐变，所以用自己的顶栏（见 GalleryTitleBar）。
+        val titles = galleryTitles(items, topIndex, filters, activeFilter, loading)
+        GalleryTitleBar(
+            title = titles.first,
+            subtitle = titles.second,
             backgroundProgress = edgeProgress,
             actions = {
                 // 栏按钮的容器色 / 前景色，和 MochiBarIconDropdown 内部用的是同一份
                 val barColors = MochiButtonDefaults.barColors()
+
+                // ---------- 按游戏筛选 ----------
+                // 只有一项（只有「全部」）时没什么可筛的，按钮干脆不出现
+                if (filters.size > 1) {
+                    var filterExpanded by remember { mutableStateOf(false) }
+                    // filters 是 derivedStateOf 算出来的，同一份内容不会变引用，
+                    // 但语言切换之类的重组会重新进来一次，所以用它做 key 缓存菜单项。
+                    // MochiDropdown 要的是 ImmutableList，顺手转过去
+                    val filterItems = remember(filters) {
+                        filters.map { filter ->
+                            val key = filter.key
+                            // 每一行都给图标，否则「全部 / 系统 / 其他」这几行没有图标，
+                            // 文字会比带图标的那几行往左缩进一截，整个菜单看着是歪的。
+                            // 按钮上画的也是这份图标（见下面的按钮内容），选了哪项就长什么样。
+                            MochiItem(label = filter.label, icon = { tint -> FilterIcon(key, tint) })
+                        }.toImmutableList()
+                    }
+                    MochiDropdown(
+                        expanded = filterExpanded,
+                        onExpandedChange = { filterExpanded = it },
+                        items = filterItems,
+                        selectedIndex = filters.indexOfFirst { it.key == activeFilter },
+                        onItemClick = { index -> onSelectFilter(filters[index].key) },
+                        colors = MochiDropdownDefaults.iconDropdownColors(
+                            buttonColor = barColors.container,
+                            buttonContentColor = barColors.content,
+                        ),
+                        behavior = MochiDropdownDefaults.iconBehavior(openMode = MochiOpenMode.Detach),
+                        // 游戏名普遍比「1 列 / 2 列」长得多，用 240dp 让标题基本能整行放下
+                        menuWidth = 240.dp,
+                        buttonPadding = PaddingValues(0.dp),
+                        buttonMinWidth = MochiButtonDefaults.BarItemSize,
+                        buttonMinHeight = MochiButtonDefaults.BarItemSize,
+                    ) {
+                        // 按钮图标 = 当前选中项的图标，一眼看出筛的是哪一组；
+                        // 「全部」没有专属图标，退回最初的漏斗（表示这里能展开筛选）；
+                        // 换选项时和标题一样做模糊替换，不硬切
+                        MochiBlurCrossfade(activeFilter) { key ->
+                            if (key == null) {
+                                MochiIonicon("funnel", size = 22.dp, contentDescription = "按游戏筛选")
+                            } else {
+                                FilterIcon(key, barColors.content)
+                            }
+                        }
+                    }
+                }
+
+                // ---------- 更多（媒体类型 + 列数）----------
                 // 不用 MochiBarIconDropdown 是因为它没暴露 behavior，默认是 Cover（整个按钮变成面板）。
-                // 这里用底层的 MochiDropdown 自己拼，只为把 openMode 换成 Detach
+                // 这里用底层的 MochiDropdown 自己拼，只为把 openMode 换成 Detach。
+                // 菜单分两段：前 3 项媒体类型平铺（全部 / 图片 / 视频），后 3 项是列数。
+                // 一个 dropdown 只有一个打勾位（selectedIndex），留给列数；媒体段的当前档
+                // 用实心图标 + 主题色自己标记，和列数右边的勾不打架。
+                val menuItems = remember(mediaFilter) {
+                    val mediaItems = MEDIA_MENU_ENTRIES.mapIndexed { index, (_, label, iconName) ->
+                        val selected = mediaFilter.ordinal == index
+                        MochiItem(
+                            label = label,
+                            icon = { tint ->
+                                MochiIonicon(
+                                    iconName,
+                                    size = ICON_SIZE,
+                                    // 当前档用实心 + 主题色标出来；颜色在绘制时读，主题切换自然跟上
+                                    tint = if (selected) MochiTheme.colorScheme.primary else tint,
+                                    style = if (selected) MochiIconStyle.Filled else MochiIconStyle.Outline,
+                                )
+                            },
+                        )
+                    }
+                    (mediaItems + COLUMN_MENU_ITEMS).toImmutableList()
+                }
                 MochiDropdown(
                     expanded = menuExpanded,
                     onExpandedChange = { menuExpanded = it },
-                    items = COLUMN_MENU_ITEMS,
-                    // 选中项打勾：Material 布局里勾在右边，不用额外画图标
-                    selectedIndex = columns - 1,
-                    onItemClick = { index -> selectColumns(index + 1) },
+                    items = menuItems,
+                    // 勾打在列数项上：媒体占 index 0..2，第 n 列在 index (n + 2)
+                    selectedIndex = columns + 2,
+                    onItemClick = { index ->
+                        if (index < MEDIA_MENU_ENTRIES.size) {
+                            onSelectMediaFilter(MediaFilter.entries[index])
+                        } else {
+                            // 媒体段占前 3 项，剩下第 0 项是「1 列」→ 列号 = 索引 − 3 + 1
+                            selectColumns(index - MEDIA_MENU_ENTRIES.size + 1)
+                        }
+                    },
                     colors = MochiDropdownDefaults.iconDropdownColors(
                         buttonColor = barColors.container,
                         buttonContentColor = barColors.content,
@@ -274,11 +446,19 @@ fun GalleryPage(
                     buttonMinWidth = MochiButtonDefaults.BarItemSize,
                     buttonMinHeight = MochiButtonDefaults.BarItemSize,
                 ) {
-                    MochiIonicon(
-                        "ellipsis-vertical",
-                        size = 22.dp,
-                        contentDescription = "更多",
-                    )
+                    // 按钮图标跟着媒体过滤走：全是「⋯」，仅图片 / 仅视频换成对应图标，
+                    // 和菜单里实心高亮的那一项呼应；切换时模糊替换，不硬切
+                    MochiBlurCrossfade(mediaFilter) { media ->
+                        MochiIonicon(
+                            when (media) {
+                                MediaFilter.Images -> "image"
+                                MediaFilter.Videos -> "videocam"
+                                MediaFilter.All -> "ellipsis-vertical"
+                            },
+                            size = 22.dp,
+                            contentDescription = "更多设置",
+                        )
+                    }
                 }
             },
         )
@@ -436,6 +616,161 @@ private fun GalleryCell(
 private const val SCREENSHOT_ASPECT = 16f / 9f
 
 /**
+ * 相册页顶栏的两行标题。
+ *
+ * - 大标题（first）：筛选后 = 当前游戏名；没筛选 = 当前滚到顶部的那一项的日期（[topIndex]
+ *   由 [GalleryPage] 按滚动位置算出，列表按加入时间倒序，越靠上越新；今年省略年份）；
+ *   还没读到东西时给空串，让位给正文的空状态。
+ * - 小标题（second）：数量。空列表不显示（空状态里已经说过了）。
+ *
+ * 返回 Pair 而不是 data class：只有两项，就地解构够用，不多造类型。
+ */
+private fun galleryTitles(
+    items: List<GalleryItem>,
+    topIndex: Int,
+    filters: List<GameFilter>,
+    activeFilter: String?,
+    loading: Boolean,
+): Pair<String, String?> {
+    val active = activeFilter?.let { key -> filters.firstOrNull { it.key == key } }
+    val top = items.getOrNull(topIndex)
+    val title = when {
+        active != null -> active.label
+        loading -> "正在读取相册"
+        top != null -> formatGalleryDate(top)
+        else -> ""
+    }
+    val subtitle = if (top == null) null else "${items.size} 项"
+    return title to subtitle
+}
+
+/**
+ * 顶栏大标题上的日期：取当前滚到顶部的那张图的截图时间。
+ *
+ * 优先用 [GalleryItem.capturedAt]（从 Switch 命名里解出的真实截图时间），没有的话退回
+ * [GalleryItem.dateAdded]（媒体库的加入时间，秒 → 毫秒）。只显示到「日」：顶栏地方不大，
+ * 同一次传上来的图本来就挤在同一天，写到日就够认出是哪一批了。今年的图片省略年份
+ * （和 iOS 相册一致），跨年的才带上年份好区分。
+ */
+private fun formatGalleryDate(item: GalleryItem): String {
+    val dateTime: LocalDateTime = item.capturedAt
+        ?: Instant.ofEpochSecond(item.dateAdded).atZone(ZoneId.systemDefault()).toLocalDateTime()
+    val monthDay = "${dateTime.monthValue}月${dateTime.dayOfMonth}日"
+    return if (dateTime.year == LocalDateTime.now().year) {
+        monthDay
+    } else {
+        "${dateTime.year}年$monthDay"
+    }
+}
+
+/** 顶栏渐变里「保持全不透」的顶部占比：再往下才淡出。调大 = 实色往下多延伸一点。 */
+private const val SOLID_TOP_FRACTION = 0.55f
+
+/** 渐变背景在顶栏底下再向下延伸的距离：让淡出尾巴更长，和内容区的交接更柔。 */
+private val GRADIENT_EXTENSION = 24.dp
+
+/**
+ * 相册页专用顶栏：标题左对齐 + 上不透下透的渐变背景。
+ *
+ * 不用 [MochiTitleBar] 的两个原因：它的标题行写死 `Alignment.Center`（标题和副标题都居中），
+ * 背景走 `mochiScrollEdgeFade`（整条实心 + 底部一小段渐隐尾巴）。这里两样都要改，所以照着
+ * mochi 的尺寸规范自己拼一个，尺寸/间距仍复用它的默认值，视觉上和别页保持一致：
+ * - 高度 = 状态栏 + [MochiTitleBarDefaults.Height]，左右留 [MochiButtonDefaults.BarHorizontalPadding]
+ * - 标题字号沿用 `navTitle`（17sp 半粗），副标题沿用原来那档 12sp footnote
+ * - 渐变用 [MochiSmoothGradient] 的色标：顶部 [SOLID_TOP_FRACTION] 一段保持全不透，
+ *   剩下的往下 smoothstep 淡到全透明（两端没有折线），并在顶栏底下再多铺 [GRADIENT_EXTENSION]；
+ *   想让实色再多占一点就调大那个比例，想让淡出更长就调大延伸量。
+ *   alpha 仍跟滚动进度联动，内容停在顶部时不盖住第一行
+ *
+ * @param title 大标题（日期 / 游戏名）
+ * @param subtitle 小标题（数量），null 时不占位置
+ * @param backgroundProgress 背景显现进度，跟随网格滚动
+ * @param actions 右上角按钮，和 mochi 顶栏的 actions 用法一致
+ */
+@Composable
+private fun GalleryTitleBar(
+    title: String,
+    subtitle: String?,
+    backgroundProgress: () -> Float,
+    modifier: Modifier = Modifier,
+    actions: @Composable RowScope.() -> Unit,
+) {
+    val scheme = MochiTheme.colorScheme
+    val background = MochiDefaults.groupedBackground()
+    val extensionPx = with(LocalDensity.current) { GRADIENT_EXTENSION.toPx() }
+
+    Box(modifier.fillMaxWidth()) {
+        // 背景单独一层、比内容高 GRADIENT_EXTENSION：往下多铺的那截是淡出的尾巴，
+        // 内容（标题行）仍贴在顶栏原本的高度上，不会被这 24dp 顶下去。
+        Box(
+            Modifier
+                .matchParentSize()
+                // 背景画在绘制层：alpha 跟着滚动进度走，不触发重组。
+                .drawBehind {
+                    val alpha = backgroundProgress().coerceIn(0f, 1f)
+                    if (alpha > 0f) {
+                        val solid = background.copy(alpha = background.alpha * alpha)
+                        // 内容区的底边（= 背景层底边减去延伸量）就是原本顶栏的落脚点。
+                        // 实色段按「原顶栏高 × 占比」算成 px，保持物理高度不变；总高多了 24dp，
+                        // 于是只有淡出尾巴被拉长，实色段不受影响。
+                        val barBottomPx = size.height - extensionPx
+                        val solidEnd = (barBottomPx * SOLID_TOP_FRACTION) / size.height
+                        val stops = buildList {
+                            add(0f to solid)
+                            MochiSmoothGradient.stops(solid, Color.Transparent).forEach { (t, color) ->
+                                add(solidEnd + (1f - solidEnd) * t to color)
+                            }
+                        }
+                        drawRect(Brush.verticalGradient(*stops.toTypedArray()))
+                    }
+                },
+        )
+
+        // 内容占原本的顶栏高度，底下用 Spacer 把父 Box 撑高，给背景多出的那截留地方
+        Column {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .height(MochiTitleBarDefaults.Height)
+                    .padding(horizontal = MochiButtonDefaults.BarHorizontalPadding),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                // 标题靠左：两行叠在 Column 里，weight 撑满到按钮前的空间，长标题由 Ellipsis 收尾
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp),
+                ) {
+                    MochiBlurText(
+                        title,
+                        style = MochiTheme.textStyles.navTitle,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (subtitle != null) {
+                        MochiBlurText(
+                            subtitle,
+                            style = MochiTheme.textStyles.footnote.copy(fontSize = 12.sp, lineHeight = 14.sp),
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    content = actions,
+                )
+            }
+            Spacer(Modifier.height(GRADIENT_EXTENSION))
+        }
+    }
+}
+
+/**
  * 图库里某一格在导航里的「来源 key」。
  *
  * 预览页从这个 key 对应的格子长出来，返回时缩回同一格（mochi 的「打开应用」式转场）。
@@ -454,6 +789,9 @@ fun gallerySourceKey(item: GalleryItem): String = "gallery:${item.uri}"
 const val GALLERY_OPEN_SOURCE_KEY = "gallery:open"
 
 private val GRID_SIDE_PADDING = 16.dp
+
+/** 筛选菜单里图标的边长：菜单行高 52dp，20dp 的方块和 20sp 的行内文字视觉上齐平。 */
+private val ICON_SIZE = 20.dp
 
 /**
  * 每档列数的格子间距：列越少格子越大，留白也跟着放宽；
@@ -479,8 +817,39 @@ private fun lerpDp(start: Dp, stop: Dp, fraction: Float): Dp =
     Dp(start.value + (stop.value - start.value) * fraction)
 
 /**
- * 顶栏「⋯」菜单的选项，第 n 项就是 n 列（索引 +1 = 列数）。
- * 往下加别的操作时接在后面，注意 selectedIndex 是按「索引 = 列数 − 1」算的
+ * 筛选按钮 / 菜单项的图标：按筛选 key 画。
+ *
+ * 菜单每一行和顶栏按钮共用这一份，所以选了哪一项，按钮上的图标就和菜单里那一行长得一样。
+ * 游戏项是彩色位图（[GameIcon]，不接受 tint），其余三档用图标字体画、跟着传入的 tint 走。
+ */
+@Composable
+private fun FilterIcon(
+    key: String?,
+    tint: Color,
+    size: Dp = ICON_SIZE,
+) {
+    when (key) {
+        null -> MochiIonicon("images", size = size, tint = tint)
+        SYSTEM_KEY -> MochiIonicon("apps", size = size, tint = tint)
+        OTHER_KEY -> MochiIonicon("help-circle", size = size, tint = tint)
+        else -> GameIcon(titleId = key, size = size)
+    }
+}
+
+/**
+ * 顶栏「⋯」菜单里的媒体类型选项，顺序必须和 [MediaFilter] 的声明顺序一致
+ * （用 ordinal 把「第几项」映射回枚举）。每项：标签 + 图标名。
+ */
+private val MEDIA_MENU_ENTRIES = listOf(
+    Triple(MediaFilter.All, "全部内容", "images"),
+    Triple(MediaFilter.Images, "仅显示图片", "image"),
+    Triple(MediaFilter.Videos, "仅显示视频", "videocam"),
+)
+
+/**
+ * 「⋯」菜单里的列数选项，第 n 项就是 n 列。
+ * 前面还有媒体类型三项（见 GalleryPage 里的 menuItems），所以这里的第 0 项落在 index 3，
+ * 第 n 列在 index (3 + n − 1) = 列数 + 2；selectedIndex、点击的列号都按这个偏移算。
  */
 private val COLUMN_MENU_ITEMS = persistentListOf(
     MochiItem("1 列"),

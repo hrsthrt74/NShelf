@@ -12,6 +12,7 @@ import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.time.LocalDateTime
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -20,6 +21,20 @@ data class GalleryItem(
     val displayName: String,
     val dateAdded: Long,
     val isVideo: Boolean,
+    /**
+     * 从文件名里解出来的 game title id（16 位十六进制）。
+     *
+     * 只有 Switch 命名（`yyyyMMddHHmmss00-<32 hex>`）的文件才有；解不出来、
+     * 或者用户手动改过名，就是 null，图库里归到「其他」。
+     */
+    val titleId: String? = null,
+    /** 截图/录像时间，取文件名前 14 位；同样只有 Switch 命名才有。 */
+    val capturedAt: LocalDateTime? = null,
+    /**
+     * 展示用的游戏名，由 [com.hrsthrt74.nshelf.ui.gallery.GalleryViewModel] 按用户的
+     * 语言偏好填进来。Repository 不碰游戏名表，只负责把 [titleId] 解出来。
+     */
+    val gameName: String? = null,
 )
 
 /**
@@ -126,11 +141,17 @@ class GalleryRepository(private val context: Context) {
                     val dateColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_ADDED)
                     while (cursor.moveToNext()) {
                         val id = cursor.getLong(idColumn)
+                        val name = cursor.getString(nameColumn).orEmpty()
+                        // 顺手把文件名里的 title id 解出来：这是图库按游戏分组的唯一依据，
+                        // 解析本身是纯计算（正则 + 一次 AES），几十张图也就几毫秒，不用挪到别处
+                        val capture = CaptureId.parse(name)
                         items += GalleryItem(
                             uri = Uri.withAppendedPath(collection, id.toString()),
-                            displayName = cursor.getString(nameColumn).orEmpty(),
+                            displayName = name,
                             dateAdded = cursor.getLong(dateColumn),
                             isVideo = isVideo,
+                            titleId = capture?.titleId,
+                            capturedAt = capture?.capturedAt,
                         )
                     }
                 }
