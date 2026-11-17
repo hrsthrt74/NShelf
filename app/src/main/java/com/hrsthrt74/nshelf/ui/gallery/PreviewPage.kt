@@ -85,6 +85,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -807,6 +808,8 @@ fun PreviewPage(
                     rows = infoRows,
                     // 顶栏和图片之间的那一段：图片区被 layout 压掉了同样多的高度，两者不重叠
                     height = infoPanelHeight,
+                    // 第一行的游戏封面和标题从当前这张图取
+                    item = currentItem,
                 )
             }
         }
@@ -1084,6 +1087,8 @@ private enum class PreviewPanel { Share, Info }
 private fun InfoPanel(
     navBottom: Dp,
     rows: List<Pair<String, String>>,
+    /** 当前这张图：第一行的游戏封面和标题都从它取 */
+    item: GalleryItem?,
     /** 面板整体高度：顶栏下边缘到底部，两边对齐，看着像一整页信息 */
     height: Dp,
     modifier: Modifier = Modifier,
@@ -1112,25 +1117,66 @@ private fun InfoPanel(
             modifier = Modifier
                 .weight(1f)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            rows.forEach { (label, value) ->
+            // 第一行：游戏封面 + 游戏名。封面走 GameIcon（筛选菜单里同款，按 titleId
+            // 从网络/缓存取），标题用这张图按语言偏好解出来的游戏名。
+            // 解不出游戏名（用户改过名、归到「其他」=未知游戏）就整栏不显示，
+            // 免得摆一张没内容的灰块占位，还白占地方。
+            val gameName = item?.gameName
+            if (gameName != null) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        // 和下面元数据之间多留点空，封面不至于贴着信息行
+                        .padding(bottom = 22.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
+                    val coverSize = 88.dp
+                    val titleId = item.titleId
+                    if (titleId != null) {
+                        // 大封面用更小的圆角（8%），比筛选菜单的小图标方一点、更像封面
+                        GameIcon(titleId = titleId, size = coverSize, cornerRatio = 0.08f)
+                    } else {
+                        // 有游戏名但没 titleId：留同尺寸占位，标题起始位置才不会跳
+                        Box(
+                            Modifier
+                                .size(coverSize)
+                                .clip(RoundedCornerShape(coverSize * 0.08f))
+                                .background(scheme.onSurfaceVariant.copy(alpha = 0.16f)),
+                        )
+                    }
                     Text(
-                        text = label,
-                        style = MochiTheme.textStyles.footnote,
-                        color = scheme.onSurfaceVariant,
-                        modifier = Modifier.width(76.dp),
-                    )
-                    Text(
-                        text = value,
-                        style = MochiTheme.textStyles.footnote,
+                        text = gameName,
+                        style = MochiTheme.textStyles.titleMedium,
                         color = scheme.onSurface,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
+                }
+            }
+
+            // 其余元数据行：名称、类型、尺寸……均分两列排布
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                rows.forEach { (label, value) ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        Text(
+                            text = label,
+                            style = MochiTheme.textStyles.footnote,
+                            color = scheme.onSurfaceVariant,
+                            modifier = Modifier.width(76.dp),
+                        )
+                        Text(
+                            text = value,
+                            style = MochiTheme.textStyles.footnote,
+                            color = scheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
         }
@@ -1215,9 +1261,8 @@ private suspend fun loadMediaDetails(
 
     buildList {
         add("名称" to item.displayName)
-        // 从文件名里的 capture id 解出来的游戏名。放在名称下面：看一张截图时
-        // 「这是哪个游戏」通常比文件大小、分辨率更想先知道
-        item.gameName?.let { add("游戏" to it) }
+        // 游戏名不再单独列一行：它和封面已经提到面板第一行的标题里了，
+        // 避免同一款游戏在面板里出现两次（见 InfoPanel 的首行）
         add("类型" to (meta.mime ?: if (item.isVideo) "video" else "image"))
         if (meta.width > 0 && meta.height > 0) add("尺寸" to "${meta.width} × ${meta.height}")
         if (meta.size > 0) add("大小" to Formatter.formatShortFileSize(context, meta.size))

@@ -37,6 +37,11 @@ fun GameIcon(
     titleId: String,
     modifier: Modifier = Modifier,
     size: Dp = 20.dp,
+    /**
+     * 圆角占边长的比例。筛选菜单里的小图标沿用 22% 贴合 Switch 图标本身；
+     * 信息面板那张大封面想方一点，传更小的值即可，互不影响。
+     */
+    cornerRatio: Float = 0.22f,
 ) {
     val context = LocalContext.current
     // 同一个 title id 的图标只加载一次；titleId 变了 remember(key) 会自动重来
@@ -46,7 +51,7 @@ fun GameIcon(
         bitmap = GameIconLoader.load(context, titleId)
     }
 
-    val shape = RoundedCornerShape(size * 0.22f)
+    val shape = RoundedCornerShape(size * cornerRatio)
     val image = bitmap
     if (image != null) {
         Image(
