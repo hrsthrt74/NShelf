@@ -21,8 +21,10 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -97,6 +99,7 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toPersistentList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.saket.telephoto.zoomable.DoubleClickToZoomListener
@@ -106,7 +109,6 @@ import me.saket.telephoto.zoomable.rememberZoomableState
 import me.saket.telephoto.zoomable.zoomable
 import ui.feice.mochi.basic.MochiAlign
 import ui.feice.mochi.basic.MochiBottomToolbar
-import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.MochiButtonDefaults
 import ui.feice.mochi.basic.MochiConfirmationDialogBox
 import ui.feice.mochi.basic.MochiDialogAction
@@ -124,6 +126,7 @@ import ui.feice.mochi.navigation.MochiTitleBarDefaults
 import ui.feice.mochi.shape.MochiCapsule
 import ui.feice.mochi.theme.MochiDefaults
 import ui.feice.mochi.theme.MochiTheme
+import ui.feice.mochi.utils.rememberMochiHaptics
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import java.io.File
@@ -150,6 +153,14 @@ private val DISMISS_FLING_VELOCITY = 900.dp
 private const val INFO_PANEL_HEIGHT_RATIO = 0.55f
 
 /**
+ * 视频播起来之后多久把控件收掉。
+ *
+ * 3 秒：够看清进度条走到哪儿、时长多长，又不至于一直横在画面上。
+ * 暂停状态不计时 —— 那时候进度条正是用户要看的东西。
+ */
+private const val VIDEO_AUTOHIDE_DELAY_MS = 3_000L
+
+/**
  * 底栏「更多」里的操作。
  *
  * 顺序就是 onItemClick 分派用的索引；视频没有「复制到剪贴板」—— 剪贴板里放图片才有意义，
@@ -174,7 +185,8 @@ private fun rememberMoreMenuItems(isVideo: Boolean): ImmutableList<MochiItem> = 
         }
         add(
             MochiItem(
-                label = "图片信息",
+                // 录像的信息行里有时长、没有「拍摄时间」以外的图片专属项，叫「视频信息」更贴切
+                label = if (isVideo) "视频信息" else "图片信息",
                 icon = { tint -> MochiIonicon("information-circle", size = 20.dp, tint = tint) },
             ),
         )
@@ -191,6 +203,12 @@ fun PreviewPage(
     onDeleted: () -> Unit = {},
     /** 顶部轻提示。宿主挂在导航之外（切页不重建），这里只是把话递上去 */
     onToast: (String) -> Unit = {},
+    /** 录像循环播放（设置项）。只在这一页的播放器被创建时读一次 */
+    loopVideo: Boolean = true,
+    /** 点开录像就自动播（设置项） */
+    autoPlayVideo: Boolean = true,
+    /** 录像默认静音（设置项） */
+    mutedVideo: Boolean = true,
 ) {
     // 删到一张不剩时图库会变空：这页没内容可看了，直接退回图库。
     // 判断放在最前面，是因为下面「空就直接 return」——一旦空了，后面的代码连同 effect 都不会再执行
@@ -199,6 +217,11 @@ fun PreviewPage(
         if (items.isEmpty()) nav?.pop()
     }
     if (items.isEmpty()) return
+
+    // 触感：操作栏那几个按钮点一下给一声轻 click。
+    // 用库里的统一实现，和设置页开关、菜单选项的震动手感一致
+    // （API 33+ 走「组合原语」的短脉冲，老系统退回 performHapticFeedback）
+    val haptics = rememberMochiHaptics()
 
     val pagerState = rememberPagerState(initialPage = startIndex.coerceIn(0, items.lastIndex)) { items.size }
 
@@ -257,6 +280,28 @@ fun PreviewPage(
     val panelShowing by remember { derivedStateOf { progress > 0.02f } }
     LaunchedEffect(panelShowing) {
         if (panelShowing) immersive = false
+    }
+
+    // ---------- 视频页：播起来之后自动收起控件 ----------
+    // 图片页只有「点一下」这一种进出沉浸的方式；视频在播的时候用户手是闲着的，
+    // 几秒后自己把标题栏 / 底栏 / 控制条收掉，画面才干净。想操作点一下画面就都回来了
+    val isVideoPage = currentItem?.isVideo == true
+    // 播放器和控制条之间的那根线：pager 里的 VideoPlayer 往里写，底栏的 VideoControlBar 往外读
+    val videoState = rememberVideoPlaybackState()
+    // 由 VideoPlayer 上报。非当前页一律报 false，翻到图片页时这个计时自然会停
+    var videoPlaying by remember { mutableStateOf(false) }
+    // 手指正按在进度条上：这时候绝不能把控件收走，抢界面是最招人烦的
+    var videoScrubbing by remember { mutableStateOf(false) }
+    // 用户自己点出来的控件不自动收：他点这一下就是为了操作，几秒后抽走等于不给机会。
+    // 换一条视频就重置，新视频从「自动收起」这个默认行为重新开始
+    var controlsTouched by remember(currentItem?.uri) { mutableStateOf(false) }
+    LaunchedEffect(isVideoPage, immersive, videoPlaying, panelShowing, videoScrubbing, controlsTouched) {
+        if (isVideoPage && !immersive && videoPlaying &&
+            !panelShowing && !videoScrubbing && !controlsTouched
+        ) {
+            delay(VIDEO_AUTOHIDE_DELAY_MS)
+            immersive = true
+        }
     }
 
     // ---------- 下滑关闭 ----------
@@ -493,7 +538,31 @@ fun PreviewPage(
                 val item = items[page]
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     if (item.isVideo) {
-                        VideoFallback(item)
+                        VideoPlayer(
+                            item = item,
+                            // 被翻走的那一页会自己暂停，翻回来再接着放（见 VideoPlayer 里的 resumeOnReturn）
+                            active = page == pagerState.currentPage,
+                            state = videoState,
+                            // 点画面只切「界面露不露面」，播放 / 暂停归底部控制条管
+                            onTap = {
+                                immersive = !immersive
+                                // 变成「显示」是用户主动要的，标记一下，别再自动收走
+                                if (!immersive) controlsTouched = true
+                            },
+                            onPlayingChange = { videoPlaying = it },
+                            // 双击中间播放 / 暂停之后把控件叫出来（本来就已经在显示时无感）
+                            onShowControls = {
+                                immersive = false
+                                // 用户主动要的，标记一下，别再自动收走
+                                controlsTouched = true
+                            },
+                            // 双击左右快进 / 倒退的提示，走宿主那套 mochi toast
+                            onToast = onToast,
+                            loop = loopVideo,
+                            autoPlay = autoPlayVideo,
+                            muted = mutedVideo,
+                            modifier = Modifier.fillMaxSize(),
+                        )
                     } else {
                         LocalImage(
                             item = item,
@@ -546,98 +615,84 @@ fun PreviewPage(
             exit = fadeOut(tween(durationMillis = 160)),
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
-            MochiBottomToolbar(
-                // 看图上没有可滚动的内容，不需要栏自带的那条往上渐隐底色
-                edgeColor = Color.Transparent,
-                // 分享面板从底部升起来时整条退场：面板自己有底，两层叠在一起会打架
-                modifier = Modifier.graphicsLayer { alpha = 1f - progress },
+            // 视频页在这条底栏上面再长出一条控制条（播放 / 进度 / 静音）。
+            // 整列的 alpha 跟着面板升降走 —— 分享面板升起来时，控制条也得一起退场，
+            // 否则它会浮在面板上面，看着像穿帮
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer { alpha = 1f - progress },
             ) {
-                Spacer(Modifier.weight(1f))
-                // 图标下面带文字（iOS 相册那种），所以不用固定高度的 MochiBarGroup，
-                // 自己拼一个胶囊：底色仍是栏按钮那套，跟着主题 / 玻璃走
-                Row(
-                    modifier = Modifier
-                        .clip(MochiCapsule)
-                        .background(MochiButtonDefaults.barColors().container)
-                        // 两端多留一点：第一格和最后一格的按压区不贴着胶囊边
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                // 控制条的进出只由「是不是视频页」决定，用展开 / 收起动画。
+                //
+                // 这里**不能**给整列套 animateContentSize：那个东西会把「控制条自己被按住展开」
+                // 也算成一次尺寸变化，然后按住高度不给，内容只能往下溢出去 ——
+                // 表现就是拖进度时操作栏先被挤下去、再被顶回来。上面这一层只管页面切换，
+                // 控制条内部的高度变化让它自己 immediate 地报给父级
+                AnimatedVisibility(
+                    visible = isVideoPage,
+                    enter = fadeIn(tween(durationMillis = 160)) + expandVertically(tween(durationMillis = 200)),
+                    exit = fadeOut(tween(durationMillis = 120)) + shrinkVertically(tween(durationMillis = 160)),
                 ) {
+                    // AnimatedVisibility 的 content 是叠着放的（多个子项会重叠），所以间距
+                    // 用 padding 而不是再塞一个 Spacer —— 底部那 8dp 是它和操作栏之间的那条缝
+                    VideoControlBar(
+                        state = videoState,
+                        onScrubChange = { videoScrubbing = it },
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                    )
+                }
+
+                MochiBottomToolbar(
+                    // 看图上没有可滚动的内容，不需要栏自带的那条往上渐隐底色
+                    edgeColor = Color.Transparent,
+                ) {
+                    Spacer(Modifier.weight(1f))
+                    // 图标下面带文字（iOS 相册那种），所以不用固定高度的 MochiBarGroup，
+                    // 自己拼一个胶囊：底色仍是栏按钮那套，跟着主题 / 玻璃走
+                    Row(
+                        modifier = Modifier
+                            .clip(MochiCapsule)
+                            .background(MochiButtonDefaults.barColors().container)
+                            // 两端多留一点：第一格和最后一格的按压区不贴着胶囊边
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
                     PreviewActionItem(
                         label = "分享",
                         icon = "share",
                         onClick = {
+                            // 只是「按下去了」的确认，不预告任何结果：面板升起是紧接着的视觉回执
+                            haptics.confirm()
                             panelKind = PreviewPanel.Share
                             settleTo(1f)
                         },
                     )
-                    // 「删除」自己不是按钮：点击从这一格长出一列操作确认（iOS 26 那种），
-                    // 危险项标红、取消在最后，点外面就是取消
-                    MochiConfirmationDialogBox(
-                        expanded = deleteMenuExpanded,
+                        // 「删除」自己不是按钮：点击从这一格长出一列操作确认（iOS 26 那种），
+                        // 危险项标红、取消在最后，点外面就是取消
+                        MochiConfirmationDialogBox(
+                            expanded = deleteMenuExpanded,
                         onExpandedChange = { expanded ->
-                            if (expanded) deleteTarget = items.getOrNull(pagerState.currentPage)
+                            if (expanded) {
+                                // 「删除」这一格本身不是 clickable（点击由这个确认列接管），
+                                // 所以震动挂在这里：展开 = 用户刚刚点下去
+                                haptics.confirm()
+                                deleteTarget = items.getOrNull(pagerState.currentPage)
+                            }
                             deleteMenuExpanded = expanded
                         },
-                        actions = persistentListOf(
-                            MochiDialogAction("移到回收站", MochiDialogActionRole.Destructive) {
-                                val target = deleteTarget
-                                deleteTarget = null
-                                if (target != null) moveToTrash(target)
-                            },
-                            MochiDialogAction("取消", MochiDialogActionRole.Cancel) {
-                                deleteTarget = null
-                            },
-                        ),
-                        title = "要移到回收站吗？",
-                        message = "30 天后自动清理，期间可以在系统相册里恢复。",
-                        colors = MochiDropdownDefaults.dropdownColors(
-                            buttonColor = Color.Transparent,
-                            buttonContentColor = MochiButtonDefaults.barColors().content,
-                        ),
-                        behavior = MochiDropdownDefaults.iconBehavior(
-                            openMode = MochiOpenMode.Detach,
-                            align = MochiAlign.Center,
-                        ),
-                        buttonPadding = PaddingValues(0.dp),
-                        buttonMinHeight = 0.dp,
-                    ) {
-                        PreviewActionItem(label = "删除", icon = "trash", onClick = null)
-                    }
-                    // 「更多」自己不是按钮：点击交给 MochiDropdown，面板从这一格长出来。
-                    // 点掉菜单里的项之后先把下拉摘出组合（见 moreMenuMounted）：
-                    // 不摘的话那层窗口级的浮层会一直飘在升起的面板上
-                    if (moreMenuMounted) {
-                        MochiDropdown(
-                            expanded = moreExpanded,
-                            onExpandedChange = { moreExpanded = it },
-                            items = moreItems,
-                            onItemClick = { index ->
-                                val item = currentItem
-                                if (item != null) {
-                                    when {
-                                        index == 0 -> openWithOtherApp(context, item)
-                                        // 视频没有「复制」那一项，索引 1 直接就是「图片信息」
-                                        index == 1 && !item.isVideo -> {
-                                            // 拷完再提示；失败（读不出来 / FileProvider 出问题）就安静地什么都不说
-                                            scope.launch {
-                                                if (copyImageToClipboard(context, item)) onToast("已复制图片")
-                                            }
-                                        }
-
-                                        else -> {
-                                            // 「图片信息」和分享走同一个底部面板，只是内容换成信息行
-                                            moreExpanded = false
-                                            moreMenuMounted = false
-                                            panelKind = PreviewPanel.Info
-                                            // 信息面板比分享面板高得多：先把高度估算改成它的大小，
-                                            // 否则升起的第一帧还按分享面板的高度算，会在屏幕下缘露出一块
-                                            panelPx = infoPanelHeightPx
-                                            settleTo(1f)
-                                        }
-                                    }
-                                }
-                            },
+                            actions = persistentListOf(
+                                MochiDialogAction("移到回收站", MochiDialogActionRole.Destructive) {
+                                    val target = deleteTarget
+                                    deleteTarget = null
+                                    if (target != null) moveToTrash(target)
+                                },
+                                MochiDialogAction("取消", MochiDialogActionRole.Cancel) {
+                                    deleteTarget = null
+                                },
+                            ),
+                            title = "要移到回收站吗？",
+                            message = "30 天后自动清理，期间可以在系统相册里恢复。",
                             colors = MochiDropdownDefaults.dropdownColors(
                                 buttonColor = Color.Transparent,
                                 buttonContentColor = MochiButtonDefaults.barColors().content,
@@ -646,20 +701,73 @@ fun PreviewPage(
                                 openMode = MochiOpenMode.Detach,
                                 align = MochiAlign.Center,
                             ),
-                            menuWidth = 196.dp,
                             buttonPadding = PaddingValues(0.dp),
-                            buttonMinWidth = 0.dp,
                             buttonMinHeight = 0.dp,
                         ) {
+                            PreviewActionItem(label = "删除", icon = "trash", onClick = null)
+                        }
+                        // 「更多」自己不是按钮：点击交给 MochiDropdown，面板从这一格长出来。
+                        // 点掉菜单里的项之后先把下拉摘出组合（见 moreMenuMounted）：
+                        // 不摘的话那层窗口级的浮层会一直飘在升起的面板上
+                        if (moreMenuMounted) {
+                            MochiDropdown(
+                            expanded = moreExpanded,
+                            onExpandedChange = { expanded ->
+                                // 同「删除」：这一格的点击由下拉接管，展开时才震。
+                                // 只震打开那一下，收起来（含点外面关掉）不震
+                                if (expanded) haptics.confirm()
+                                moreExpanded = expanded
+                            },
+                                items = moreItems,
+                                onItemClick = { index ->
+                                    val item = currentItem
+                                    if (item != null) {
+                                        when {
+                                            index == 0 -> openWithOtherApp(context, item)
+                                            // 视频没有「复制」那一项，索引 1 直接就是「视频信息」
+                                            index == 1 && !item.isVideo -> {
+                                                // 拷完再提示；失败（读不出来 / FileProvider 出问题）就安静地什么都不说
+                                                scope.launch {
+                                                    if (copyImageToClipboard(context, item)) onToast("已复制图片")
+                                                }
+                                            }
+
+                                            else -> {
+                                                // 「图片信息」和分享走同一个底部面板，只是内容换成信息行
+                                                moreExpanded = false
+                                                moreMenuMounted = false
+                                                panelKind = PreviewPanel.Info
+                                                // 信息面板比分享面板高得多：先把高度估算改成它的大小，
+                                                // 否则升起的第一帧还按分享面板的高度算，会在屏幕下缘露出一块
+                                                panelPx = infoPanelHeightPx
+                                                settleTo(1f)
+                                            }
+                                        }
+                                    }
+                                },
+                                colors = MochiDropdownDefaults.dropdownColors(
+                                    buttonColor = Color.Transparent,
+                                    buttonContentColor = MochiButtonDefaults.barColors().content,
+                                ),
+                                behavior = MochiDropdownDefaults.iconBehavior(
+                                    openMode = MochiOpenMode.Detach,
+                                    align = MochiAlign.Center,
+                                ),
+                                menuWidth = 196.dp,
+                                buttonPadding = PaddingValues(0.dp),
+                                buttonMinWidth = 0.dp,
+                                buttonMinHeight = 0.dp,
+                            ) {
+                                PreviewActionItem(label = "更多", icon = "ellipsis-horizontal", onClick = null)
+                            }
+                        } else {
+                            // 下拉刚被摘掉、面板还在上面的时候这一格退化成静态格子：
+                            // 尺寸和样式一模一样，胶囊不会忽然少一格
                             PreviewActionItem(label = "更多", icon = "ellipsis-horizontal", onClick = null)
                         }
-                    } else {
-                        // 下拉刚被摘掉、面板还在上面的时候这一格退化成静态格子：
-                        // 尺寸和样式一模一样，胶囊不会忽然少一格
-                        PreviewActionItem(label = "更多", icon = "ellipsis-horizontal", onClick = null)
                     }
+                    Spacer(Modifier.weight(1f))
                 }
-                Spacer(Modifier.weight(1f))
             }
         }
 
@@ -1407,7 +1515,9 @@ private fun shareTo(
     component: String? = null,
 ) {
     val send = Intent(Intent.ACTION_SEND).apply {
-        type = "image/*"
+        // 录像给 video/*，图片给 image/*：写死 image 的话，微信 / QQ 拿到一段 mp4
+        // 会当成非法附件直接吞掉，点了像没反应
+        type = if (item.isVideo) "video/*" else "image/*"
         putExtra(Intent.EXTRA_STREAM, item.uri)
         clipData = ClipData.newRawUri(null, item.uri)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -1431,38 +1541,11 @@ private fun shareTo(
     runCatching { context.startActivity(Intent.createChooser(send, "分享到")) }
 }
 
-@Composable
-private fun VideoFallback(item: GalleryItem) {
-    val context = LocalContext.current
-    val scheme = MochiTheme.colorScheme
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = Modifier.padding(32.dp),
-    ) {
-        MochiIonicon("videocam", size = 44.dp, tint = scheme.onSurfaceVariant)
-        Text(
-            "视频没有内置播放器",
-            style = MochiTheme.textStyles.titleSmall,
-        )
-        Text(
-            item.displayName,
-            style = MochiTheme.textStyles.footnote,
-            color = scheme.onSurfaceVariant,
-        )
-        MochiButton(
-            onClick = { openWithOtherApp(context, item) },
-        ) {
-            Text("用其他应用打开")
-        }
-    }
-}
-
 /**
  * 用别的应用打开这一张：图片给 image 类型，录像给 video 类型。
  *
- * 底栏「更多」和视频占位页共用：两边都只是把 uri 交给系统选择器，
- * 失败（没装能处理的应用）就安静地什么都不做。
+ * 底栏「更多」里的那一项：把 uri 交给系统选择器，失败（没装能处理的应用）就安静地什么都不做。
+ * 视频播不了的时候（编解码不认），这也是唯一的一条退路。
  */
 private fun openWithOtherApp(context: Context, item: GalleryItem) {
     val intent = Intent(Intent.ACTION_VIEW)

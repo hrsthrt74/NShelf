@@ -1,5 +1,6 @@
 package com.hrsthrt74.nshelf.ui.gallery
 
+import android.util.Size
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
@@ -358,7 +359,16 @@ private fun GalleryCell(
     LaunchedEffect(item.uri, targetPx) {
         val decoded = withContext(Dispatchers.IO) {
             runCatching {
-                decodeUri(context.contentResolver, item.uri, targetPx)?.asImageBitmap()
+                if (item.isVideo) {
+                    // 录像不是位图，BitmapFactory 解不出来（以前这里直接失败，格子里只剩一个摄像机图标）。
+                    // 交给系统的缩略图服务抽首帧：它返回的是「补成方图」的版本，
+                    // 但格子是 Crop 着画的，16:9 的画面补边后正好被裁回 16:9，看不到黑边
+                    context.contentResolver
+                        .loadThumbnail(item.uri, Size(targetPx, targetPx), null)
+                        .asImageBitmap()
+                } else {
+                    decodeUri(context.contentResolver, item.uri, targetPx)?.asImageBitmap()
+                }
             }.getOrNull()
         }
         if (decoded != null) {

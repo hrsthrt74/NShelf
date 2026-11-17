@@ -4,6 +4,12 @@
     <!-- 访问 Switch 在本机热点上开的 HTTP 服务 -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!--
+      触感反馈用。normal 权限，装完自动授予，不弹框。
+      mochi 的 MochiHaptics 靠它走 API 33+ 的「组合原语」（厂商调好的短脉冲，清脆）；
+      不声明也能震，但会退回 View.performHapticFeedback，手感是整段马达拖尾、偏闷。
+    -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <!-- 只是为了读「Wi-Fi 开关有没有打开」，normal 权限，装完自动授予 -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <!--

@@ -26,7 +26,8 @@ import ui.feice.mochi.list.MochiListSliderRow
 /**
  * 通用：日常真的会去拨的开关 + 出问题时才用的清理工具。
  *
- * 顺序按「多久用一次」排：限速排最前（调试时天天动），接着是平时几乎不碰的一次性设置，
+ * 顺序按「多久用一次」排：限速排最前（调试时天天动），视频的播放习惯紧跟其后
+ * （装完第一次就会去拨），接着是平时几乎不碰的一次性设置，
  * 清理重复文件跟着它们 —— 它是个动作，会删东西，不适合摆在最上面等人顺手点。
  * VPN 提醒放最后：它更像一句补充说明，收在「其他」里，不挡在前面那些常用项的道。
  */
@@ -36,13 +37,68 @@ internal fun GeneralPage(
     onShowHistoricalMedia: (Boolean) -> Unit,
     onVpnHintDismissed: (Boolean) -> Unit,
     onDownloadThrottle: (Long) -> Unit,
+    onLoopVideo: (Boolean) -> Unit,
+    onAutoPlayVideo: (Boolean) -> Unit,
+    onMuteVideo: (Boolean) -> Unit,
     onCleanDuplicates: suspend () -> DuplicateCleaner.Result,
 ) {
     SettingsPageColumn {
         ThrottleSection(settings.downloadThrottleBytesPerSecond, onDownloadThrottle)
+        VideoSection(settings, onLoopVideo, onAutoPlayVideo, onMuteVideo)
         GallerySection(settings, onShowHistoricalMedia)
         CleanupSection(onCleanDuplicates)
         OtherSection(settings, onVpnHintDismissed)
+    }
+}
+
+/**
+ * 视频：图库里录像的播放习惯。
+ *
+ * 三项都默认开，也都在「录像点开那一刻」读一次 —— 改设置不会打断正在看的那一段，
+ * 关掉这段视频再点开新的一段才生效。这是刻意的：把一个人正在看的片子突然
+ * 循环起来或者掐掉声音，比「这次没赶上」更难受。
+ *
+ * 副标题写成一句人话而不是功能说明：开关本身就是中文，再复述一遍等于没说，
+ * 不如告诉用户「拨了之后会发生什么」。
+ */
+@Composable
+private fun VideoSection(
+    settings: AppSettings,
+    onLoopVideo: (Boolean) -> Unit,
+    onAutoPlayVideo: (Boolean) -> Unit,
+    onMuteVideo: (Boolean) -> Unit,
+) {
+    SettingsSection(
+        title = "视频",
+        footer = "只影响图库里的录像，对图片没有影响。",
+    ) {
+        MochiListRow(
+            title = "自动播放",
+            trailing = {
+                MochiSwitch(
+                    checked = settings.autoPlayVideo,
+                    onCheckedChange = onAutoPlayVideo,
+                )
+            },
+        )
+        MochiListRow(
+            title = "循环播放",
+            trailing = {
+                MochiSwitch(
+                    checked = settings.loopVideo,
+                    onCheckedChange = onLoopVideo,
+                )
+            },
+        )
+        MochiListRow(
+            title = "静音播放",
+            trailing = {
+                MochiSwitch(
+                    checked = settings.muteVideo,
+                    onCheckedChange = onMuteVideo,
+                )
+            },
+        )
     }
 }
 

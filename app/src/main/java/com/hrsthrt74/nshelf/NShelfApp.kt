@@ -374,6 +374,10 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                         onDeleted = { gallery.refresh() },
                         // 预览页在导航里，够不到宿主的 toast state，用回调递出来
                         onToast = { toast.show(it) },
+                        // 录像的三个播放习惯。点开录像那一刻读一次，见 VideoPlayer
+                        loopVideo = settings.loopVideo,
+                        autoPlayVideo = settings.autoPlayVideo,
+                        mutedVideo = settings.muteVideo,
                     )
                 }
             }
@@ -436,6 +440,9 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                 onHdrHighlight = { enabled -> scope.launch { settingsRepo.setHdrHighlight(enabled) } },
                 onVpnHintDismissed = { dismissed -> scope.launch { settingsRepo.setVpnHintDismissed(dismissed) } },
                 onDownloadThrottle = { rate -> scope.launch { settingsRepo.setDownloadThrottle(rate) } },
+                onLoopVideo = { enabled -> scope.launch { settingsRepo.setLoopVideo(enabled) } },
+                onAutoPlayVideo = { enabled -> scope.launch { settingsRepo.setAutoPlayVideo(enabled) } },
+                onMuteVideo = { enabled -> scope.launch { settingsRepo.setMuteVideo(enabled) } },
                 // 关于页的「如何发送截图」：直接把帮助面板盖上来，设置面板留在原地，
                 // 关掉帮助就回到刚才那一页
                 onOpenHelp = { helpSheet.show() },

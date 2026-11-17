@@ -93,6 +93,12 @@ fun SettingsSheet(
     onShowHistoricalMedia: (Boolean) -> Unit,
     /** 下载限速（字节/秒），0 = 不限速。调试用。 */
     onDownloadThrottle: (Long) -> Unit,
+    /** 录像循环播放 */
+    onLoopVideo: (Boolean) -> Unit,
+    /** 打开录像就自动播 */
+    onAutoPlayVideo: (Boolean) -> Unit,
+    /** 录像默认静音播放 */
+    onMuteVideo: (Boolean) -> Unit,
     /** 关于页里的「如何发送截图」：把帮助面板叫出来 */
     onOpenHelp: () -> Unit,
     /**
@@ -137,6 +143,9 @@ fun SettingsSheet(
                             onShowHistoricalMedia = onShowHistoricalMedia,
                             onVpnHintDismissed = onVpnHintDismissed,
                             onDownloadThrottle = onDownloadThrottle,
+                            onLoopVideo = onLoopVideo,
+                            onAutoPlayVideo = onAutoPlayVideo,
+                            onMuteVideo = onMuteVideo,
                             onCleanDuplicates = onCleanDuplicates,
                         )
 

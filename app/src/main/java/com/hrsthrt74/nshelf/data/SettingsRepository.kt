@@ -50,6 +50,17 @@ data class AppSettings(
     val showHistoricalMedia: Boolean = false,
     /** 下载限速，单位字节/秒，0 = 不限速（默认）。调试用，见 [DOWNLOAD_THROTTLE_STEPS]。 */
     val downloadThrottleBytesPerSecond: Long = 0L,
+    /**
+     * 录像循环播放：播完自动从头再来。
+     *
+     * 默认开 —— Switch 录屏普遍只有几秒，看完想再看一遍是最常见的动作，
+     * 循环着比每次去点那个「重播」省事得多。关掉之后播完会停在最后一帧，图标变成重播键。
+     */
+    val loopVideo: Boolean = true,
+    /** 打开录像就自动开始播放。默认开；关掉之后点开是暂停在第一帧，等用户按播放。 */
+    val autoPlayVideo: Boolean = true,
+    /** 录像默认静音播放。默认开：公共场合点开一段录屏，先出画面、不出声最稳。 */
+    val muteVideo: Boolean = true,
 )
 
 /** 图库网格列数的可选档位。 */
@@ -113,6 +124,10 @@ class SettingsRepository(private val context: Context) {
                 // 而不是拿一个拨不到的数去限速（界面上滑块会停在两格之间，看着像坏了）
                 downloadThrottleBytesPerSecond = (prefs[Keys.DownloadThrottle] ?: 0L)
                     .takeIf { it in DOWNLOAD_THROTTLE_STEPS } ?: 0L,
+                // 三个视频偏好默认都开：循环、点开就播、静音播
+                loopVideo = prefs[Keys.LoopVideo] ?: true,
+                autoPlayVideo = prefs[Keys.AutoPlayVideo] ?: true,
+                muteVideo = prefs[Keys.MuteVideo] ?: true,
             )
         }
 
@@ -167,6 +182,21 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
+    /** 循环播放：播完从头再来。 */
+    suspend fun setLoopVideo(enabled: Boolean) = write { prefs ->
+        prefs[Keys.LoopVideo] = enabled
+    }
+
+    /** 打开录像就自动播。 */
+    suspend fun setAutoPlayVideo(enabled: Boolean) = write { prefs ->
+        prefs[Keys.AutoPlayVideo] = enabled
+    }
+
+    /** 录像默认静音播放。 */
+    suspend fun setMuteVideo(enabled: Boolean) = write { prefs ->
+        prefs[Keys.MuteVideo] = enabled
+    }
+
     /** 所有写操作都是「读当前值 → 改一个键 → 写回」，统一走这里，省得每处都写 edit {}。 */
     private suspend fun write(block: (MutablePreferences) -> Unit) {
         context.settingsDataStore.edit { prefs -> block(prefs) }
@@ -183,6 +213,9 @@ class SettingsRepository(private val context: Context) {
         val GalleryColumns = intPreferencesKey("gallery_columns")
         val ShowHistoricalMedia = booleanPreferencesKey("show_historical_media")
         val DownloadThrottle = longPreferencesKey("download_throttle_bytes_per_second")
+        val LoopVideo = booleanPreferencesKey("loop_video")
+        val AutoPlayVideo = booleanPreferencesKey("auto_play_video")
+        val MuteVideo = booleanPreferencesKey("mute_video")
     }
 }
 

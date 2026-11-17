@@ -61,6 +61,9 @@ dependencies {
     // 网络：Switch 的 HTTP 服务一次只吃一个请求，用单一 Dispatcher 串行化
     implementation(libs.okhttp)
 
+    // 播放：图库里的录像。本地 mp4 走系统硬解，控制条自己画（不引 media3-ui）
+    implementation(libs.androidx.media3.exoplayer)
+
     // 预览页手势：双击放大 / 双指缩放 / 拖动（只取核心 zoomable，不含 Coil）
     implementation(libs.telephoto.zoomable)
 
