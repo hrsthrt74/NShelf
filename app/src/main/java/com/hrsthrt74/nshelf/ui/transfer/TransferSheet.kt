@@ -460,16 +460,20 @@ private fun MediaFan(items: List<SwitchMediaItem>) {
                 .height(fanHeight),
             contentAlignment = Alignment.Center,
         ) {
+            // 只有一张时摆正居中：扇形是给多张用的，一张还歪着反而像手抖
+            val single = shown.size == 1
             shown.forEachIndexed { index, item ->
-                val angle = FAN_ANGLES[index]
+                // 单张不倾斜（0 度），多张才按扇形依次歪开
+                val angle = if (single) 0f else FAN_ANGLES[index]
                 Box(
                     Modifier
                         .size(cardWidth, cardHeight)
                         // 先排版，再整体旋转位移：投影跟着照片一起倒，不会留在原地
                         .graphicsLayer {
                             rotationZ = angle
-                            translationX = cardWidth.toPx() * FAN_SHIFTS[index]
-                            // 越歪的越往下压一点，像被手指捏着一角提起来
+                            // 单张不做横向错位，保持居中；多张才依次错开露出每条边
+                            translationX = if (single) 0f else cardWidth.toPx() * FAN_SHIFTS[index]
+                            // 越歪的越往下压一点，像被手指捏着一角提起来；摆正时不下压
                             translationY = (abs(angle) / FAN_ANGLES.last()) * 7.dp.toPx()
                         }
                         .shadow(elevation = 6.dp, shape = shape)
