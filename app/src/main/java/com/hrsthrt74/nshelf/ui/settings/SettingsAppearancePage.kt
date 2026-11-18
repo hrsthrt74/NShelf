@@ -11,6 +11,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.hrsthrt74.nshelf.data.AppAppearance
 import com.hrsthrt74.nshelf.data.AppIcon
 import com.hrsthrt74.nshelf.data.AppSettings
 import kotlinx.collections.immutable.toImmutableList
@@ -41,6 +42,7 @@ import ui.feice.mochi.theme.PaletteStyle
 internal fun AppearancePage(
     settings: AppSettings,
     currentIcon: AppIcon,
+    onAppearance: (AppAppearance) -> Unit,
     onColorSchemeMode: (ColorSchemeMode) -> Unit,
     onPaletteStyle: (PaletteStyle) -> Unit,
     onKeyColor: (Color) -> Unit,
@@ -48,14 +50,17 @@ internal fun AppearancePage(
     onAppIcon: (AppIcon) -> Unit,
 ) {
     SettingsPageColumn {
-        ColorSection(settings, onColorSchemeMode, onPaletteStyle, onKeyColor)
+        ColorSection(settings, onAppearance, onColorSchemeMode, onPaletteStyle, onKeyColor)
         IconSection(currentIcon, onAppIcon)
         ExperimentalSection(settings, onHdrHighlight)
     }
 }
 
 /**
- * 配色：深浅 / 算法 + 主题色（跟随壁纸、种子色板）。
+ * 配色：整体外观 + 深浅 / 算法 + 主题色（跟随壁纸、种子色板）。
+ *
+ * 「外观」放最上面：它决定了下面这些配色项还生不生效 —— iOS 外观用的是系统语义色，
+ * 种子色和算法在它下面不起作用，所以选中 iOS 时那两项直接不显示（而不是留个点了没反应的控件）。
  *
  * mochi 原本把「从壁纸取色」和「深浅」塞在同一个四选一里，选「浅」就意味着不取色，
  * 两件事互相顶掉，所以这里拆成两个开关。
@@ -66,11 +71,14 @@ internal fun AppearancePage(
 @Composable
 private fun ColorSection(
     settings: AppSettings,
+    onAppearance: (AppAppearance) -> Unit,
     onColorSchemeMode: (ColorSchemeMode) -> Unit,
     onPaletteStyle: (PaletteStyle) -> Unit,
     onKeyColor: (Color) -> Unit,
 ) {
     val mode = settings.colorSchemeMode
+    // iOS 外观下自定义主题色不起作用（配色来自 iOS 系统语义色），相关控件整块隐藏
+    val isIos = settings.appearance == AppAppearance.Ios
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val cardWidth = maxWidth
         // 分段控件的最大宽度要按卡片宽度算（标题 + 控件不能挤没），用 Local 传下去
@@ -80,6 +88,16 @@ private fun ColorSection(
                 // 同一分组里的两张卡片，间距比分组之间小一档
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     MochiListCard {
+                        // 外观：只留 Mochi / iOS 两套，布局和动效完全一样，换的是配色
+                        SettingToggles(
+                            label = "外观",
+                            options = listOf(
+                                "Mochi" to AppAppearance.Mochi,
+                                "iOS" to AppAppearance.Ios,
+                            ),
+                            value = settings.appearance,
+                            onChange = onAppearance,
+                        )
                         SettingToggles(
                             label = "模式",
                             options = listOf(
@@ -91,47 +109,53 @@ private fun ColorSection(
                             value = mode.luminance,
                             onChange = { onColorSchemeMode(it.withMonet(mode.monet)) },
                         )
-                        SettingToggles(
-                            label = "算法",
-                            options = listOf(
-                                "Tonal" to PaletteStyle.TonalSpot,
-                                // Expressive 生成的配色太花，先不给选项（库还在，想恢复把这一行注释放开就行）
-                                // "Expressive" to PaletteStyle.Expressive,
-                                "Vibrant" to PaletteStyle.Vibrant,
-                            ),
-                            value = settings.paletteStyle,
-                            onChange = onPaletteStyle,
-                        )
+                        // 算法只影响 Mochi 自己的种子色配色，iOS 外观下没有意义
+                        if (!isIos) {
+                            SettingToggles(
+                                label = "算法",
+                                options = listOf(
+                                    "Tonal" to PaletteStyle.TonalSpot,
+                                    // Expressive 生成的配色太花，先不给选项（库还在，想恢复把这一行注释放开就行）
+                                    // "Expressive" to PaletteStyle.Expressive,
+                                    "Vibrant" to PaletteStyle.Vibrant,
+                                ),
+                                value = settings.paletteStyle,
+                                onChange = onPaletteStyle,
+                            )
+                        }
                     }
-                    MochiListCard {
-                        MochiListRow(
-                            title = "跟随壁纸",
-                            trailing = {
-                                MochiSwitch(
-                                    checked = mode.monet,
-                                    onCheckedChange = { on -> onColorSchemeMode(mode.withMonet(on)) },
-                                )
-                            },
-                        )
-                        // 取色开着时种子色由系统给，色板挑了也看不见，干脆不显示
-                        if (!mode.monet) {
-                            Box(Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) {
-                                MochiSeedPalette(
-                                    selected = settings.keyColor?.let(::Color),
-                                    onSelect = onKeyColor,
-                                    seeds = SeedColors,
-                                    style = settings.paletteStyle,
-                                    swatchSize = 38.dp  // 为了显示两行且不出现bug（？）
-                                )
+                    // 取色和色板同理：iOS 外观的配色来自系统，这两项不生效，整张卡片不画
+                    if (!isIos) {
+                        MochiListCard {
+                            MochiListRow(
+                                title = "跟随壁纸",
+                                trailing = {
+                                    MochiSwitch(
+                                        checked = mode.monet,
+                                        onCheckedChange = { on -> onColorSchemeMode(mode.withMonet(on)) },
+                                    )
+                                },
+                            )
+                            // 取色开着时种子色由系统给，色板挑了也看不见，干脆不显示
+                            if (!mode.monet) {
+                                Box(Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) {
+                                    MochiSeedPalette(
+                                        selected = settings.keyColor?.let(::Color),
+                                        onSelect = onKeyColor,
+                                        seeds = SeedColors,
+                                        style = settings.paletteStyle,
+                                        swatchSize = 38.dp  // 为了显示两行且不出现bug（？）
+                                    )
+                                }
                             }
                         }
                     }
                 }
                 MochiListSectionFooter(
-                    if (mode.monet) {
-                        "已启用 Monet 取色。关闭「跟随壁纸」以自定义配色。"
-                    } else {
-                        "自定义主题色。"
+                    when {
+                        isIos -> "iOS 外观使用 iOS 系统配色，自定义主题色不生效。"
+                        mode.monet -> "已启用 Monet 取色。关闭「跟随壁纸」以自定义配色。"
+                        else -> "自定义主题色。"
                     },
                 )
             }

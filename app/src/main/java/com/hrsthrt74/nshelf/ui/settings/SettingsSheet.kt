@@ -39,6 +39,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.hrsthrt74.nshelf.data.AppAppearance
 import com.hrsthrt74.nshelf.data.AppIcon
 import com.hrsthrt74.nshelf.data.AppSettings
 import com.hrsthrt74.nshelf.data.DuplicateCleaner
@@ -84,6 +85,8 @@ fun SettingsSheet(
     settings: AppSettings,
     /** 当前正在用的桌面图标，由调用方从 PackageManager 读出来传进来 */
     currentIcon: AppIcon,
+    /** 整体外观：Mochi / iOS */
+    onAppearance: (AppAppearance) -> Unit,
     onColorSchemeMode: (ColorSchemeMode) -> Unit,
     onKeyColor: (Color) -> Unit,
     onPaletteStyle: (PaletteStyle) -> Unit,
@@ -156,6 +159,7 @@ fun SettingsSheet(
                         SettingsRoute.Appearance -> AppearancePage(
                             settings = settings,
                             currentIcon = currentIcon,
+                            onAppearance = onAppearance,
                             onColorSchemeMode = onColorSchemeMode,
                             onPaletteStyle = onPaletteStyle,
                             onKeyColor = onKeyColor,

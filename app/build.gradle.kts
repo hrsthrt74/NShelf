@@ -42,6 +42,8 @@ dependencies {
     // UI：mochi（不使用 Material3）
     implementation(libs.mochi.compose)
     implementation(libs.mochi.icons)
+    // iOS 外观：设置里「主题」可以在 Mochi / iOS 之间切，iOS 那套配色来自这个模块
+    implementation(libs.mochi.ios)
 
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.foundation)

@@ -2,8 +2,10 @@ package com.hrsthrt74.nshelf
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
@@ -22,6 +24,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.hrsthrt74.nshelf.data.AppAppearance
 import com.hrsthrt74.nshelf.data.AppSettings
 import com.hrsthrt74.nshelf.data.DuplicateCleaner
 import com.hrsthrt74.nshelf.data.IconManager
@@ -58,10 +61,19 @@ import ui.feice.mochi.navigation.MochiNavHost
 import ui.feice.mochi.navigation.MochiTabScaffold
 import ui.feice.mochi.navigation.rememberMochiNavigator
 import ui.feice.mochi.navigation.rememberMochiTabScaffoldState
+import ui.feice.mochi.ios.IosPalette
+import ui.feice.mochi.ios.LocalIosPalette
+import ui.feice.mochi.ios.iosColorScheme
+import ui.feice.mochi.ios.iosControlPalette
+import ui.feice.mochi.ios.iosMaterials
 import ui.feice.mochi.theme.ColorSchemeMode
+import ui.feice.mochi.theme.LocalMochiControlPalette
 import ui.feice.mochi.theme.MochiHdr
+import ui.feice.mochi.theme.MochiMaterials
 import ui.feice.mochi.theme.MochiTheme
 import ui.feice.mochi.theme.ThemeController
+import ui.feice.mochi.theme.animateMochiColorScheme
+import ui.feice.mochi.theme.isDark
 
 private const val RouteRoot = "root"
 private const val RoutePreview = "preview"
@@ -132,7 +144,10 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
         SwitchApi.throttleBytesPerSecond = settings.downloadThrottleBytesPerSecond
     }
 
-    MochiTheme(controller = controller) {
+    // iOS 外观不收 ThemeController，明暗得自己从同一个设置里算出来：
+    // 「跟随系统」那几档读系统当前值，「浅 / 深」按用户选的来。库里有这个扩展，直接用
+    val iosDark = settings.colorSchemeMode.isDark(isSystemInDarkTheme())
+    AppTheme(appearance = settings.appearance, controller = controller, isDark = iosDark) {
         // 走到这里说明：设置读完了、主题按用户选择装好了。
         // 等这一帧真正画出去之后再放行启动画面 —— 提前放行的话，撤掉 logo 的那一帧
         // 屏幕上可能还只有窗口底色（系统那层），看起来就是「闪一下」。
@@ -429,6 +444,8 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                 sheet = settingsSheet,
                 settings = settings,
                 currentIcon = currentIcon,
+                // 换外观：写进 DataStore，settings 流推回来之后整棵树按新外观重装
+                onAppearance = { appearance -> scope.launch { settingsRepo.setAppearance(appearance) } },
                 onColorSchemeMode = { mode -> scope.launch { settingsRepo.setColorSchemeMode(mode) } },
                 onKeyColor = { color ->
                     scope.launch {
@@ -504,5 +521,69 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
             // 提示宿主挂在导航之外，切页时不会重建
             MochiToastHost(toast)
         }
+    }
+}
+
+/**
+ * 按用户选的外观装主题。
+ *
+ * 两套都是 mochi 的布局、动效和手势，差别只在配色从哪来。
+ *
+ * **这里刻意只保留一个 [MochiTheme] 调用点，用参数区分外观**，而不是 `when` 里分别调
+ * `MochiTheme` / `MochiIosTheme`：调两个不同的组合函数时，切换外观会把整棵子树的结构换掉，
+ * 于是这棵子树里所有 `remember`（面板状态、标签选择、导航栈）都会被丢弃重建 ——
+ * 表现就是点一下「iOS」，设置面板自己收起来了。保持同一个调用点、只换参数，
+ * Compose 会复用同一棵子树，切完面板还开着、滚动位置也在。
+ *
+ * @param appearance 当前外观
+ * @param controller Mochi 外观的配色控制器（种子色 / 算法 / 明暗）
+ * @param isDark iOS 外观用的明暗；它不收 controller，这里由调用方按同一份设置算好
+ */
+@Composable
+private fun AppTheme(
+    appearance: AppAppearance,
+    controller: ThemeController,
+    isDark: Boolean,
+    content: @Composable () -> Unit,
+) {
+    val ios = appearance == AppAppearance.Ios
+
+    // 配色：Mochi 走控制器（和 MochiTheme(controller = …) 内部做的事完全一致，
+    // 420ms 的配色过渡也在这里），iOS 用系统语义色
+    val colors = if (ios) {
+        iosColorScheme(isDark)
+    } else {
+        animateMochiColorScheme(controller.currentColorScheme())
+    }
+
+    // 材质
+    // Mochi：只把顶栏的「滚动边缘」关掉。mochi 0.3.0 照 iOS 27 把顶栏改成了
+    //   「均匀模糊 + 半透明底色 + 下沿一条细线」，细线写死在库的 mochiScrollEdgeFade 里、
+    //   没有单独开关；但它只在「有模糊」时才画。所以这里把 scrollEdge 置 null：
+    //   栏不再模糊，退回实底 + 向下渐隐，那条线也就不存在了。其余材质保持默认的纯色。
+    // iOS：玻璃和模糊都关。
+    //   1）玻璃要有背景来源才看得到背后的内容（rememberMochiBackdrop + mochiBackdropSource），
+    //      本应用没有接，开了只会退化成纯色；
+    //   2）模糊就是上面那条细线的来源，和 Mochi 外观保持一致，也不要。
+    val materials = if (ios) {
+        iosMaterials(glass = false, blur = false)
+    } else {
+        MochiMaterials(scrollEdge = null)
+    }
+
+    // iOS 的控件色（开关、分段选中、选择标记）是单独一套；Mochi 外观下沿用外层的值，
+    // 所以这里「提供当前值」对 Mochi 等于什么都没变
+    val controlPalette = if (ios) iosControlPalette(isDark) else LocalMochiControlPalette.current
+    val iosPalette = if (ios) IosPalette.of(isDark) else LocalIosPalette.current
+
+    CompositionLocalProvider(
+        LocalMochiControlPalette provides controlPalette,
+        LocalIosPalette provides iosPalette,
+    ) {
+        MochiTheme(
+            colors = colors,
+            materials = materials,
+            content = content,
+        )
     }
 }

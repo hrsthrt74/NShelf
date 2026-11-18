@@ -25,6 +25,13 @@ import java.io.IOException
  * 读取方拿到的永远是一份完整的 [AppSettings]，不用关心某个键存不存在。
  */
 data class AppSettings(
+    /**
+     * 整体外观（主题）。
+     *
+     * 只有两套：Mochi 用自己的配色（种子色 / 算法 / 取色都生效），iOS 用 iOS 系统的语义色。
+     * 布局、动效、手势两边完全一样，换的是配色和控件色。
+     */
+    val appearance: AppAppearance = AppAppearance.Mochi,
     /** VPN 提示里勾过「不再提示」，以后不再拦扫码。 */
     val vpnHintDismissed: Boolean = false,
     /** 配色模式：明暗（跟随系统 / 浅 / 深）× 是否从壁纸取色，合起来就是 mochi 的 ColorSchemeMode。 */
@@ -74,6 +81,18 @@ data class AppSettings(
 val GALLERY_COLUMN_RANGE = 1..3
 
 /**
+ * 整体外观。
+ *
+ * 两套都是 mochi 的布局和动效，差别只在配色来源：
+ * - [Mochi]：应用自己的配色，种子色 / 取色算法 / 跟随壁纸都生效
+ * - [Ios]：iOS 的系统语义色，自定义主题色在它下面不起作用
+ */
+enum class AppAppearance {
+    Mochi,
+    Ios,
+}
+
+/**
  * 下载限速的档位（字节/秒），从「不限速」到 2MB/s，呈倍数增长。
  *
  * 做成离散档位而不是连续值：限速是调试手段，真正有用的是「1KB/s 看清每一步」和
@@ -116,6 +135,7 @@ class SettingsRepository(private val context: Context) {
         .catch { error -> if (error is IOException) emit(emptyPreferences()) else throw error }
         .map { prefs ->
             AppSettings(
+                appearance = prefs[Keys.Appearance].toEnum(AppAppearance.Mochi),
                 vpnHintDismissed = prefs[Keys.VpnHintDismissed] ?: false,
                 colorSchemeMode = prefs[Keys.ColorSchemeMode].toEnum(ColorSchemeMode.MonetSystem),
                 keyColor = prefs[Keys.KeyColor],
@@ -144,6 +164,11 @@ class SettingsRepository(private val context: Context) {
     /** 记住「VPN 提示别再弹了」。设置页里的开关也用这个接口，不用另加。 */
     suspend fun setVpnHintDismissed(dismissed: Boolean) = write { prefs ->
         prefs[Keys.VpnHintDismissed] = dismissed
+    }
+
+    /** 换整体外观（Mochi / iOS）。写完设置流推回去，整棵树按新外观重装。 */
+    suspend fun setAppearance(appearance: AppAppearance) = write { prefs ->
+        prefs[Keys.Appearance] = appearance.name
     }
 
     suspend fun setColorSchemeMode(mode: ColorSchemeMode) = write { prefs ->
@@ -219,6 +244,7 @@ class SettingsRepository(private val context: Context) {
 
     /** 存进 DataStore 的键名。改名等于丢用户已存的设置，别随便动。 */
     private object Keys {
+        val Appearance = stringPreferencesKey("appearance")
         val VpnHintDismissed = booleanPreferencesKey("vpn_hint_dismissed")
         val ColorSchemeMode = stringPreferencesKey("color_scheme_mode")
         val KeyColor = intPreferencesKey("key_color")

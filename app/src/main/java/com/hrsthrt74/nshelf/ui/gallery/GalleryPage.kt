@@ -377,7 +377,10 @@ fun GalleryPage(
                             buttonColor = barColors.container,
                             buttonContentColor = barColors.content,
                         ),
-                        behavior = MochiDropdownDefaults.iconBehavior(openMode = MochiOpenMode.Detach),
+                        // Cover = 按钮原地变成面板，菜单把入口包住（iOS 的 ⋯ 菜单那种）。
+                        // 之前用 Detach（面板在按钮外长出来、中间连一段融球颈），
+                        // 会和顶栏按钮排成两坨，看着散；改成包裹式后入口和面板是同一个形状。
+                        behavior = MochiDropdownDefaults.iconBehavior(openMode = MochiOpenMode.Cover),
                         // 游戏名普遍比「1 列 / 2 列」长得多，用 240dp 让标题基本能整行放下
                         menuWidth = 240.dp,
                         buttonPadding = PaddingValues(0.dp),
@@ -398,8 +401,9 @@ fun GalleryPage(
                 }
 
                 // ---------- 更多（媒体类型 + 列数）----------
-                // 不用 MochiBarIconDropdown 是因为它没暴露 behavior，默认是 Cover（整个按钮变成面板）。
-                // 这里用底层的 MochiDropdown 自己拼，只为把 openMode 换成 Detach。
+                // 不用 MochiBarIconDropdown 是因为它只能给一组固定项，这里要自己拼菜单
+                // （媒体类型 + 列数两段、只有一个打勾位、按钮图标跟着媒体过滤走），
+                // 所以用底层的 MochiDropdown。外观尺寸仍按顶栏按钮的规格传。
                 // 菜单分两段：前 3 项媒体类型平铺（全部 / 图片 / 视频），后 3 项是列数。
                 // 一个 dropdown 只有一个打勾位（selectedIndex），留给列数；媒体段的当前档
                 // 用实心图标 + 主题色自己标记，和列数右边的勾不打架。
@@ -439,8 +443,9 @@ fun GalleryPage(
                         buttonColor = barColors.container,
                         buttonContentColor = barColors.content,
                     ),
-                    // 关键：Detach = 面板在按钮外面长出来，按钮留在原位不被盖住（中间连一段融球颈）
-                    behavior = MochiDropdownDefaults.iconBehavior(openMode = MochiOpenMode.Detach),
+                    // Cover = 包裹式：按下后这颗按钮自己张成面板，菜单整个包住入口，
+                    // 不再像 Detach 那样在按钮外侧另起一块（那种会多出一个融球颈、和排边的按钮错位）
+                    behavior = MochiDropdownDefaults.iconBehavior(openMode = MochiOpenMode.Cover),
                     menuWidth = MochiDropdownDefaults.IconMenuWidth,
                     buttonPadding = PaddingValues(0.dp),
                     buttonMinWidth = MochiButtonDefaults.BarItemSize,
@@ -715,9 +720,14 @@ private fun GalleryTitleBar(
                         // 于是只有淡出尾巴被拉长，实色段不受影响。
                         val barBottomPx = size.height - extensionPx
                         val solidEnd = (barBottomPx * SOLID_TOP_FRACTION) / size.height
+                        // 终点必须是「同一颜色 + alpha=0」，不能直接用 Color.Transparent：
+                        // 后者是透明的黑（0x00000000），而 lerp 是在颜色空间里插值 RGB 的，
+                        // 于是浅色模式下会把浅底一路拉向黑，渐隐尾巴看起来是一层灰黑色的雾。
+                        // 自己按 alpha 归零，RGB 不变，只有不透明度衰减，深浅两套主题都干净。
+                        val transparentSameHue = solid.copy(alpha = 0f)
                         val stops = buildList {
                             add(0f to solid)
-                            MochiSmoothGradient.stops(solid, Color.Transparent).forEach { (t, color) ->
+                            MochiSmoothGradient.stops(solid, transparentSameHue).forEach { (t, color) ->
                                 add(solidEnd + (1f - solidEnd) * t to color)
                             }
                         }

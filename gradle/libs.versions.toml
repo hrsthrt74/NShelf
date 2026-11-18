@@ -12,7 +12,7 @@ lifecycleCompose = "2.11.0"
 activityCompose = "1.13.0"
 kotlin = "2.3.10"
 composeBom = "2026.02.01"
-mochi = "0.2.0"
+mochi = "0.3.0"
 datastore = "1.3.0"
 okhttp = "5.5.1"
 # 播放：只取 ExoPlayer 核心，不取 media3-ui（那套控制条是 View 体系的，和 mochi 拼不到一起）
@@ -47,6 +47,8 @@ androidx-datastore-preferences = { group = "androidx.datastore", name = "datasto
 # Mochi（iOS 风格 Compose UI，零 Material3 依赖）
 mochi-compose = { group = "io.github.feice11", name = "mochi-compose", version.ref = "mochi" }
 mochi-icons = { group = "io.github.feice11", name = "mochi-icons", version.ref = "mochi" }
+# 外观模块：iOS 系统语义色（设置里的「主题」在 Mochi / iOS 之间切）
+mochi-ios = { group = "io.github.feice11", name = "mochi-ios", version.ref = "mochi" }
 
 # 图片加载：不用 Coil
 # Switch 的 HTTP 服务一次只处理一个请求，缩略图走自己的串行加载器（复用下载那条客户端），
