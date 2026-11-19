@@ -750,7 +750,9 @@ private fun GalleryTitleBar(
                 Column(
                     Modifier
                         .weight(1f)
-                        .padding(end = 12.dp),
+                        // 左间距 4dp：文字不要紧贴栏边，和栅格的视觉留白对齐。
+                        // 加在 Column 上而不是单个 Text 上，标题和小标题才会一起右移、保持左对齐。
+                        .padding(start = 4.dp, end = 8.dp),
                 ) {
                     MochiBlurText(
                         title,
