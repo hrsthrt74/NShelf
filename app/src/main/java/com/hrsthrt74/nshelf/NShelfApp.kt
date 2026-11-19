@@ -3,7 +3,10 @@ package com.hrsthrt74.nshelf
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -16,10 +19,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -59,6 +66,7 @@ import ui.feice.mochi.icons.MochiIconStyle
 import ui.feice.mochi.icons.MochiIonicon
 import ui.feice.mochi.navigation.MochiNavHost
 import ui.feice.mochi.navigation.MochiTabScaffold
+import ui.feice.mochi.navigation.MochiTabScaffoldDefaults
 import ui.feice.mochi.navigation.rememberMochiNavigator
 import ui.feice.mochi.navigation.rememberMochiTabScaffoldState
 import ui.feice.mochi.ios.IosPalette
@@ -68,6 +76,7 @@ import ui.feice.mochi.ios.iosControlPalette
 import ui.feice.mochi.ios.iosMaterials
 import ui.feice.mochi.theme.ColorSchemeMode
 import ui.feice.mochi.theme.LocalMochiControlPalette
+import ui.feice.mochi.theme.MochiDefaults
 import ui.feice.mochi.theme.MochiHdr
 import ui.feice.mochi.theme.MochiMaterials
 import ui.feice.mochi.theme.MochiTheme
@@ -345,8 +354,11 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                         // 用户点/滑到图库时重读一次
                         onSelect = { index -> if (index == 1) gallery.refresh() },
                     ) { page ->
-                        when (page) {
-                            0 -> TransferPage(
+                        // 每页内容外面套一层 Box，好把「底栏渐变」垫在页面和标签栏之间：
+                        // MochiTabScaffold 里 content 先画、标签栏后画，渐变属于 content，所以自然在标签栏下面。
+                        Box(Modifier.fillMaxSize()) {
+                            when (page) {
+                                0 -> TransferPage(
                                 state = transfer.state,
                                 // 三道前置判断（WLAN、VPN）都在 requestScan 里，页面只管按下去
                                 onScan = requestScan,
@@ -383,7 +395,30 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                                 },
                             )
                         }
+
+                        // 底栏背景渐变：上透下不透，颜色跟顶栏同款（都是页面底色 groupedBackground）。
+                        // MochiTabScaffold 里 content 先画、标签栏后画，渐变写在 content 内，自然落在标签栏下面；
+                        // 内容滚到底栏后面时被这层渐变柔和盖住，不会在胶囊边缘硬切。
+                        val bottomFade = MochiDefaults.groupedBackground()
+                        Box(
+                            Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                // 高度覆盖标签栏那一条，并往上多延伸一截专门做渐隐
+                                .height(MochiTabScaffoldDefaults.contentBottomPadding() + 16.dp)
+                                .drawBehind {
+                                    // 顶部全透明 → 底部实色；只变 alpha、色相恒为页面底色，避免半透明处发灰
+                                    drawRect(
+                                        Brush.verticalGradient(
+                                            colors = listOf(bottomFade.copy(alpha = 0f), bottomFade),
+                                            startY = 0f,
+                                            endY = size.height,
+                                        ),
+                                    )
+                                }
+                        )
                     }
+                }
 
                     RoutePreview -> PreviewPage(
                         // 和网格同一份列表：筛选到某个游戏后，预览里翻页也只在这个游戏里翻
