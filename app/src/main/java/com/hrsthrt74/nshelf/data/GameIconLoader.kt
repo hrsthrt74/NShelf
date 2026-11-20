@@ -146,6 +146,15 @@ object GameIconLoader {
         synchronized(failed) { failed.clear() }
     }
 
+    /**
+     * 内存里已经有的图标，同步取。
+     *
+     * 给 [com.hrsthrt74.nshelf.ui.gallery.GameIcon] 当初始值用：网格里的分组标题、
+     * 筛选菜单都会在滚动时被反复组合，走 [load] 的话第一帧还没图，只能画灰底占位——
+     * 一屏十几个标题一起闪灰就是「闪动」。这里同步命中就不闪了。
+     */
+    fun cached(titleId: String): ImageBitmap? = synchronized(memory) { memory[titleId] }
+
     private fun remember(titleId: String, bitmap: ImageBitmap) {
         synchronized(memory) { memory[titleId] = bitmap }
     }

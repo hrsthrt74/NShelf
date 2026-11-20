@@ -378,6 +378,10 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                                 onSelectFilter = gallery::setFilter,
                                 mediaFilter = gallery.mediaFilter,
                                 onSelectMediaFilter = gallery::chooseMediaFilter,
+                                groupByApp = gallery.groupByApp,
+                                onToggleGroupByApp = gallery::toggleGroupByApp,
+                                // 分组：空列表 = 不分段（没开开关，或者筛到了某一组）
+                                groups = gallery.groups,
                                 loading = gallery.loading,
                                 columns = gallery.columns,
                                 onStepColumns = gallery::stepColumns,

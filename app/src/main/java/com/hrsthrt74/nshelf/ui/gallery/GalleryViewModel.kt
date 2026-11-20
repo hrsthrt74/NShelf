@@ -52,6 +52,23 @@ data class GameFilter(
 )
 
 /**
+ * 网格里的一个分组（按软件分组时每个游戏一段）。
+ *
+ * [start] 是这一组的第一张图在 [GalleryViewModel.visibleItems] 里的下标，[count] 是这一组的张数。
+ * 之所以用「起点 + 数量」而不是直接塞一份图列表：网格要和预览页共用同一个扁平列表，
+ * 按下标翻页、跳转全都是同一套；分组信息只有「第几张到第几张」这一种角色。
+ *
+ * [key] 和筛选菜单的 [GameFilter.key] 是同一套取值（title id / [SYSTEM_KEY] / [OTHER_KEY]），
+ * 标题左边的图标就是按它画的，所以分组的依据和筛选菜单永远一致。
+ */
+data class GalleryGroup(
+    val key: String,
+    val label: String,
+    val start: Int,
+    val count: Int,
+)
+
+/**
  * 「系统」分组的固定 key。
  *
  * 系统界面（applet）的截图不属于任何游戏，混在游戏列表里既排不上号也认不出，
@@ -98,6 +115,15 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         private set
 
     /**
+     * 是否「按软件分组」（三点菜单里的开关）。
+     *
+     * 开着的期间 [visibleItems] 会按分组顺序重排，并给出 [groups]；筛选到某一款游戏时
+     * 这个开关不起作用（只剩一组，再分段没意义），但状态本身保留着，筛回「全部」就恢复。
+     */
+    var groupByApp: Boolean by mutableStateOf(false)
+        private set
+
+    /**
      * 只按媒体类型过滤后的列表，游戏筛选还没叠上来。
      *
      * 单独抽一层是因为**筛选菜单的数量也得按它算**：选了「仅显示视频」还显示
@@ -121,20 +147,32 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     val filters: List<GameFilter> get() = filterState.value
 
     /**
-     * 网格实际渲染的列表：游戏筛选 [filterKey] 和媒体类型 [mediaFilter] 两个维度叠加。
+     * 网格要渲染的东西：一份扁平列表 + 分段信息。
+     *
+     * 两者必须一次算出来：分组模式下列表的顺序就是「一组接一组」，分组只知道自己的
+     * 起点和长度；分开算的话，列表和分组之间任何一个下标错位，标题就会画到别人的图上。
+     */
+    private class GalleryLayout(val items: List<GalleryItem>, val groups: List<GalleryGroup>)
+
+    /**
+     * 网格实际渲染的列表：游戏筛选 [filterKey]、媒体类型 [mediaFilter]、按软件分组三个维度叠加。
      * 只过滤不改 [items] 本身——预览页也用这一份，翻页范围跟着一起收窄。
      */
-    private val visibleState = derivedStateOf {
-        val key = filterKey ?: return@derivedStateOf mediaFilteredState.value
-        mediaFilteredState.value.filter { groupKeyOf(it) == key }
-    }
-    val visibleItems: List<GalleryItem> get() = visibleState.value
+    private val layoutState = derivedStateOf { buildLayout(mediaFilteredState.value) }
+    val visibleItems: List<GalleryItem> get() = layoutState.value.items
+
+    /** 网格里的分组（每个游戏一段）；没开分组、或者筛到了某一组时是空列表。 */
+    val groups: List<GalleryGroup> get() = layoutState.value.groups
 
     init {
         // 只取第一个值，不订阅整个 settings 流——主题、VPN 提示那些无关的写入
         // 没必要把列数也跟着重算一遍
         viewModelScope.launch {
             columns = settingsRepository.settings.first().galleryColumns
+        }
+        // 分组开关同理：只取启动时的那一次，之后以本地状态为准（切完立即生效）
+        viewModelScope.launch {
+            groupByApp = settingsRepository.settings.first().galleryGroupByApp
         }
         // 语言要持续订阅：用户在设置里换了语言，图库里的名字要跟着变
         viewModelScope.launch {
@@ -182,6 +220,14 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         if (mediaFilteredState.value.none { groupKeyOf(it) == key }) {
             filterKey = null
         }
+    }
+
+    /** 三点菜单里切换「按软件分组」。开了只在筛选是「全部」时生效，见 [buildLayout]。 */
+    fun toggleGroupByApp() {
+        val next = !groupByApp
+        // 先改本地再写盘：等 DataStore 落完再动 UI，网格会顿一下
+        groupByApp = next
+        viewModelScope.launch { settingsRepository.setGalleryGroupByApp(next) }
     }
 
     private var job: Job? = null
@@ -269,7 +315,19 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
      */
     private fun buildFilters(source: List<GalleryItem>): List<GameFilter> {
         if (source.isEmpty()) return listOf(GameFilter(null, "全部", 0))
+        return buildList {
+            add(GameFilter(null, "全部", source.size))
+            groupEntries(source).forEach { (filter, _) -> add(filter) }
+        }
+    }
 
+    /**
+     * 排好序的分组：每一项是「菜单里那一行 + 这一组的图」。
+     *
+     * 筛选菜单和网格分段共用这一份，顺序、名字、分组依据三者才不会各算各的
+     * （否则会出现菜单里叫「惊奇」、网格标题却是另一个名字这种事）。
+     */
+    private fun groupEntries(source: List<GalleryItem>): List<Pair<GameFilter, List<GalleryItem>>> {
         val groups = source.groupBy(::groupKeyOf)
         val named = groups
             .filterKeys { it != SYSTEM_KEY && it != OTHER_KEY }
@@ -279,17 +337,51 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                     // gameName 对同一 title id 是同一个值，取第一张的就行
                     label = list.first().gameName ?: "未知游戏",
                     count = list.size,
-                )
+                ) to list
             }
-            .sortedWith(compareByDescending<GameFilter> { it.count }.thenBy { it.label })
+            .sortedWith(
+                compareByDescending<Pair<GameFilter, List<GalleryItem>>> { it.first.count }
+                    .thenBy { it.first.label },
+            )
 
-        val system = groups[SYSTEM_KEY]?.let { GameFilter(SYSTEM_KEY, "系统", it.size) }
-        val other = groups[OTHER_KEY]?.let { GameFilter(OTHER_KEY, "其他", it.size) }
+        val system = groups[SYSTEM_KEY]?.let { GameFilter(SYSTEM_KEY, "系统", it.size) to it }
+        val other = groups[OTHER_KEY]?.let { GameFilter(OTHER_KEY, "其他", it.size) to it }
         return buildList {
-            add(GameFilter(null, "全部", source.size))
             addAll(named)
             if (system != null) add(system)
             if (other != null) add(other)
         }
+    }
+
+    /**
+     * 算出网格要渲染的扁平列表和分段信息。
+     *
+     * 三档：
+     * 1. 筛到了某一组 → 只剩这一组的图，不分段（本来就一组，标题是多余的）
+     * 2. 「全部」+ 开了按软件分组 → 按 [groupEntries] 的顺序一段接一段排，并给出每段起点
+     * 3. 其余 → 原样（时间倒序）
+     *
+     * 第 2 档会改变列表顺序，但预览页拿的是同一份列表，所以翻页 / 返回缩回的那一格
+     * 仍然对得上；段内顺序沿用原来的时间倒序，没有被打乱。
+     */
+    private fun buildLayout(source: List<GalleryItem>): GalleryLayout {
+        val key = filterKey
+        if (key != null) {
+            return GalleryLayout(source.filter { groupKeyOf(it) == key }, emptyList())
+        }
+        if (!groupByApp || source.isEmpty()) return GalleryLayout(source, emptyList())
+
+        val flat = ArrayList<GalleryItem>(source.size)
+        val groups = ArrayList<GalleryGroup>()
+        groupEntries(source).forEach { (filter, list) ->
+            groups += GalleryGroup(
+                key = filter.key!!,
+                label = filter.label,
+                start = flat.size,
+                count = list.size,
+            )
+            flat += list
+        }
+        return GalleryLayout(flat, groups)
     }
 }

@@ -45,6 +45,13 @@ data class AppSettings(
     /** 图库网格列数：双指缩放切换，1（大图）~ 3（密集），默认 2。 */
     val galleryColumns: Int = DEFAULT_GALLERY_COLUMNS,
     /**
+     * 图库是否「按软件分组」：开启后网格里按游戏分段，每段头上带一个标题。
+     *
+     * 只在顶栏筛选是「全部」时生效——筛到某一款游戏时本来就只剩一组，再分段没有意义。
+     * 默认关：分成一段一段的会打断「按时间一路往下翻」的连贯感，想看分组的人自己开。
+     */
+    val galleryGroupByApp: Boolean = false,
+    /**
      * 图库是否连「以前保存的旧文件」一起显示。
      *
      * 默认关：不申请任何相册权限时，Android 只让 App 看见自己写进 MediaStore 的条目，
@@ -145,6 +152,8 @@ class SettingsRepository(private val context: Context) {
                 // 夹一下范围：万一以后改了档位，旧值也不会把网格撑成 0 列或 7 列
                 galleryColumns = (prefs[Keys.GalleryColumns] ?: DEFAULT_GALLERY_COLUMNS)
                     .coerceIn(GALLERY_COLUMN_RANGE),
+                // 默认关：分组会打断按时间浏览，用户自己开
+                galleryGroupByApp = prefs[Keys.GalleryGroupByApp] ?: false,
                 // 默认关：要多申请一次权限，用户自己开
                 showHistoricalMedia = prefs[Keys.ShowHistoricalMedia] ?: false,
                 // 存的必须是现有档位之一：以后删档位时，旧值直接退回「不限速」，
@@ -191,6 +200,11 @@ class SettingsRepository(private val context: Context) {
     /** 记住图库用了几列：双指缩放开一档就写一次，下次冷启动还是这一档。 */
     suspend fun setGalleryColumns(columns: Int) = write { prefs ->
         prefs[Keys.GalleryColumns] = columns.coerceIn(GALLERY_COLUMN_RANGE)
+    }
+
+    /** 记住「图库是否按软件分组」：三点菜单里那一项是开关，改一次写一次。 */
+    suspend fun setGalleryGroupByApp(enabled: Boolean) = write { prefs ->
+        prefs[Keys.GalleryGroupByApp] = enabled
     }
 
     /**
@@ -252,6 +266,7 @@ class SettingsRepository(private val context: Context) {
         // serif_display / predictive_back 两个键已经不用了：留着旧值不读，用户再改一次就自然覆盖
         val HdrHighlight = booleanPreferencesKey("hdr_highlight")
         val GalleryColumns = intPreferencesKey("gallery_columns")
+        val GalleryGroupByApp = booleanPreferencesKey("gallery_group_by_app")
         val ShowHistoricalMedia = booleanPreferencesKey("show_historical_media")
         val DownloadThrottle = longPreferencesKey("download_throttle_bytes_per_second")
         val LoopVideo = booleanPreferencesKey("loop_video")

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -43,15 +44,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -88,6 +91,7 @@ import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.ln
 import kotlin.math.min
 
@@ -103,6 +107,14 @@ fun GalleryPage(
     /** 媒体类型过滤（全部 / 仅图片 / 仅视频），三点菜单里平铺选择 */
     mediaFilter: MediaFilter,
     onSelectMediaFilter: (MediaFilter) -> Unit,
+    /** 三点菜单里的开关：按软件分组（只在筛选是「全部」时真的分段） */
+    groupByApp: Boolean,
+    onToggleGroupByApp: () -> Unit,
+    /**
+     * 网格里的分组；空列表 = 不分段（没开分组，或者筛选到了某一组）。
+     * 每一项的 [GalleryGroup.start] 都是 [items] 里的下标，标题按它插在对应的格子前面。
+     */
+    groups: List<GalleryGroup>,
     loading: Boolean,
     columns: Int,
     onStepColumns: (Int) -> Unit,
@@ -200,6 +212,11 @@ fun GalleryPage(
 
     val pinchModifier = pinchMorphModifier(onPinch = handlePinch, onEnd = handlePinchEnd)
 
+    // 网格只需要「每一段从第几张开始」；顺手转成普通 List，免得每次重组都新建一份。
+    // 分组 → 段首下标 的查表给格子用：只有段首那一格才画标题
+    val groupStarts = remember(groups) { groups.map { it.start } }
+    val headerByStart = remember(groups) { groups.associateBy { it.start } }
+
     // ---------- 顶栏按钮组里当前展开的菜单 ----------
     // 两颗按钮共用一个胶囊（MochiBarGroup），同一时刻只能有一个菜单接管这个胶囊，
     // 所以不用两个独立的 Boolean：开一个就关掉另一个。
@@ -240,11 +257,18 @@ fun GalleryPage(
         val spacePx = with(density) { gallerySpacing(columns).toPx() }
         val usablePx = (widthPx - padSidePx * 2 - spacePx * (columns - 1)).coerceAtLeast(1f)
         val rowHeightPx = (usablePx / columns / SCREENSHOT_ASPECT + spacePx).coerceAtLeast(1f)
-        // 只在滚过一行（或列数/列表变化）时才重算，滚动的每一像素不会都重组整页
-        val topIndex by remember(columns, rowHeightPx, padTopPx, items.size) {
+        val headerPx = with(density) { GALLERY_HEADER_HEIGHT.toPx() }
+        // 只在滚过一行（或列数/列表/分段变化）时才重算，滚动的每一像素不会都重组整页。
+        // 分段时第一行上面还压着若干标题行，y 不再是等差数列，所以换算走另一个分支
+        val topIndex by remember(columns, rowHeightPx, padTopPx, headerPx, items.size, groups) {
             derivedStateOf {
-                val row = ((scrollState.value - padTopPx) / rowHeightPx).toInt().coerceAtLeast(0)
-                (row * columns).coerceIn(0, (items.size - 1).coerceAtLeast(0))
+                val offset = scrollState.value - padTopPx
+                if (groups.isEmpty()) {
+                    val row = (offset / rowHeightPx).toInt().coerceAtLeast(0)
+                    (row * columns).coerceIn(0, (items.size - 1).coerceAtLeast(0))
+                } else {
+                    topIndexInGroups(groups, columns, rowHeightPx, headerPx, offset, items.size)
+                }
             }
         }
 
@@ -311,9 +335,17 @@ fun GalleryPage(
                 spacing = ::gallerySpacing,
                 aspectRatio = SCREENSHOT_ASPECT,
                 modifier = Modifier.fillMaxSize(),
-            ) { index ->
+                // 分段：每段的标题由「段首那一格」自己画（见 GalleryCell 的 header 参数），
+                // 网格只负责给那一格多留一行的高度。标题跟着内容一起滚走，不 sticky
+                sectionStarts = groupStarts,
+                headerHeight = GALLERY_HEADER_HEIGHT,
+            ) { index, imageWidth ->
                 GalleryCell(
                     item = items[index],
+                    // 这一段的第一张：头顶带一行分组标题
+                    header = headerByStart[index],
+                    // 段首那一格是整行宽，图片要靠这个宽度（跟着形变走）收回格子大小
+                    imageWidth = imageWidth,
                     // 预览打开时，当前那张戴 GALLERY_OPEN_SOURCE_KEY（返回时缩到它），
                     // 其余各格用自己的 key。key 由 uri 而不是下标算出来：
                     // 图库刷新会让下标整体位移，同一张图的 uri 不会变
@@ -341,9 +373,20 @@ fun GalleryPage(
         }
 
         // 标题分两行：没筛选时大标题是「列表顶部那张的日期」，筛选后是游戏名；
-        // 两行的小标题都是数量。mochi 的 MochiTitleBar 标题写死居中、背景是实心，
+        // 开了按软件分组时，大标题跟着「滚到顶部的那一组」走（分组把时间轴打散了，
+        // 显示日期没有意义）；两行的小标题都是数量。
+        // mochi 的 MochiTitleBar 标题写死居中、背景是实心，
         // 这里要居左 + 上不透下透的渐变，所以用自己的顶栏（见 GalleryTitleBar）。
-        val titles = galleryTitles(items, topIndex, filters, activeFilter, loading)
+        // topIndex 已经是按分段算出来的下标，这里再折成「它属于哪一组」
+        val activeGroup = remember(topIndex, groups) { groups.lastOrNull { it.start <= topIndex } }
+        val titles = galleryTitles(
+            items = items,
+            topIndex = topIndex,
+            filters = filters,
+            activeFilter = activeFilter,
+            activeGroup = activeGroup,
+            loading = loading,
+        )
         GalleryTitleBar(
             title = titles.first,
             subtitle = titles.second,
@@ -407,14 +450,15 @@ fun GalleryPage(
                         }
                     }
 
-                    // ---------- 更多（媒体类型 + 列数）----------
+                    // ---------- 更多（媒体类型 + 列数 + 分组）----------
                     // 组内这一格用 MochiBarGroupDropdownItem 而不是 MochiBarIconDropdown：
-                    // 后者只能给一组固定项，这里要自己拼两段菜单（媒体类型 + 列数）、
+                    // 后者只能给一组固定项，这里要自己拼三段菜单（媒体类型 + 列数 + 分组开关）、
                     // 只有一个打勾位，按钮图标还得跟着媒体过滤走。
-                    // 菜单分两段：前 3 项媒体类型平铺（全部 / 图片 / 视频），后 3 项是列数。
-                    // 一个 dropdown 只有一个打勾位（selectedIndex），留给列数；媒体段的当前档
-                    // 用实心图标 + 主题色自己标记，和列数右边的勾不打架。
-                    val menuItems = remember(mediaFilter) {
+                    // 菜单分三段：前 3 项媒体类型平铺（全部 / 图片 / 视频），接着 3 项是列数，
+                    // 最后一项是「按软件分组」开关。
+                    // 一个 dropdown 只有一个打勾位（selectedIndex），留给列数；媒体段和分组开关的
+                    // 当前状态用实心图标 + 主题色自己标记，和列数右边的勾不打架。
+                    val menuItems = remember(mediaFilter, groupByApp) {
                         val mediaItems = MEDIA_MENU_ENTRIES.mapIndexed { index, (_, label, iconName) ->
                             val selected = mediaFilter.ordinal == index
                             MochiItem(
@@ -430,7 +474,20 @@ fun GalleryPage(
                                 },
                             )
                         }
-                        (mediaItems + COLUMN_MENU_ITEMS).toImmutableList()
+                        // 开关项：开 = 实心 + 主题色，和媒体那一段是同一套「当前状态」的表达。
+                        // 用文字而不是打勾，是因为打勾位被列数占着（见上面 selectedIndex）
+                        val groupItem = MochiItem(
+                            label = GROUP_BY_APP_LABEL,
+                            icon = { tint ->
+                                MochiIonicon(
+                                    GROUP_BY_APP_ICON,
+                                    size = ICON_SIZE,
+                                    tint = if (groupByApp) MochiTheme.colorScheme.primary else tint,
+                                    style = if (groupByApp) MochiIconStyle.Filled else MochiIconStyle.Outline,
+                                )
+                            },
+                        )
+                        (mediaItems + COLUMN_MENU_ITEMS + groupItem).toImmutableList()
                     }
                     MochiBarGroupDropdownItem(
                         expanded = openBarMenu == GalleryBarMenu.More,
@@ -442,11 +499,16 @@ fun GalleryPage(
                         selectedIndex = columns + 2,
                         onItemClick = { index ->
                             openBarMenu = GalleryBarMenu.None
-                            if (index < MEDIA_MENU_ENTRIES.size) {
-                                onSelectMediaFilter(MediaFilter.entries[index])
-                            } else {
+                            when {
+                                index < MEDIA_MENU_ENTRIES.size ->
+                                    onSelectMediaFilter(MediaFilter.entries[index])
+
                                 // 媒体段占前 3 项，剩下第 0 项是「1 列」→ 列号 = 索引 − 3 + 1
-                                selectColumns(index - MEDIA_MENU_ENTRIES.size + 1)
+                                index < MEDIA_MENU_ENTRIES.size + COLUMN_MENU_ITEMS.size ->
+                                    selectColumns(index - MEDIA_MENU_ENTRIES.size + 1)
+
+                                // 最后那一项是开关
+                                else -> onToggleGroupByApp()
                             }
                         },
                     ) {
@@ -528,6 +590,21 @@ private fun pinchMorphModifier(onPinch: (Float) -> Unit, onEnd: () -> Unit): Mod
 @Composable
 private fun GalleryCell(
     item: GalleryItem,
+    /**
+     * 这一格是不是某一组的段首；不是 null 就在格子上面多画一行分组标题。
+     *
+     * 标题挂在格子里（而不是当成网格里单独的一项）是为了保住组合结构：网格里只有
+     * 「格子」这一种项，滚动时 Compose 才能按 key 把已有的块搬走、格子里的缩略图不会丢，
+     * 见 MorphingGrid 上面的说明。网格量这一格时会多给 [GALLERY_HEADER_HEIGHT] 的高度。
+     */
+    header: GalleryGroup?,
+    /**
+     * 图片这一格的实际宽度。
+     *
+     * 段首那一格会被网格量成**整行宽**（标题要横跨整行），图片得自己收回到格子大小；
+     * 用 lambda 是因为它要跟着列数形变一帧一帧变，在测量阶段读进度才不会和别的格子脱节。
+     */
+    imageWidth: () -> Dp,
     /** 这一格在导航里登记成「打开预览的来源」用的 key，见 [gallerySourceKey] */
     sourceKey: String,
     /** 转场起点 / 终点的圆角，必须等于格子此刻看上去的圆角 */
@@ -539,10 +616,14 @@ private fun GalleryCell(
 ) {
     val context = LocalContext.current
     val scheme = MochiTheme.colorScheme
-    var thumbnail by remember(item.uri) { mutableStateOf<ImageBitmap?>(null) }
+    // 初值直接从内存缓存取：网格按滚动虚拟化，格子滑出去就被销毁、滑回来是新的组合体，
+    // 每次都从 null 开始的话会先闪一帧灰底再解码。缓存里有图就一上来就是图
+    var thumbnail by remember(item.uri) { mutableStateOf(GalleryImageCache.get(item.uri)) }
 
     // targetPx 变了（切到 1 列或切回来）就按新尺寸重解一遍；旧图先留着，不闪白
     LaunchedEffect(item.uri, targetPx) {
+        // 内存里已经是这个尺寸了（典型情况：滚动导致格子被重建），不用再走一次 IO + 解码
+        if (GalleryImageCache.isDecodedAt(item.uri, targetPx)) return@LaunchedEffect
         val decoded = withContext(Dispatchers.IO) {
             runCatching {
                 if (item.isVideo) {
@@ -559,60 +640,80 @@ private fun GalleryCell(
         }
         if (decoded != null) {
             thumbnail = decoded
-            // 顺手留一份给预览页当占位：点开时它先显示这张，大图解码完再换掉
-            GalleryImageCache.put(item.uri, decoded)
+            // 顺手留一份给预览页当占位、也给「本格被重建」留一份，见 GalleryImageCache
+            GalleryImageCache.put(item.uri, decoded, targetPx)
         }
     }
 
-    // 尺寸由网格在测量阶段给定（形变中是连续变化的），这里只负责铺满和裁圆角
-    Box(
-        Modifier
-            // 来源登记：从这一格「打开应用」式地长出预览页，返回时缩回这一格。
-            // 放在最外层，录下来的画面才是整个格子（含圆角裁切和底色）；
-            // 页面打开期间这一格自己不画——视觉上就是它变成了那一页
-            .mochiNavSource(
-                key = sourceKey,
-                cornerRadius = sourceCorner,
-                color = scheme.surfaceContainerHigh,
-            )
-            .fillMaxSize()
-            // 圆角是连续量，Modifier.clip 要组合阶段就给死值，跟不上手；
-            // 放到 graphicsLayer 的 block 里读，只更新这一层，重组和测量都不用重跑。
-            // 形状用 MochiRoundedRectangle（G2 连续曲率，iOS 那种平滑圆角），
-            // RoundedCornerShape 是正圆弧，拐角和直边相接处曲率突然断掉，小半径时看着发"硬"
-            .graphicsLayer {
-                shape = MochiRoundedRectangle(cornerRadius())
-                clip = true
-            }
-            .background(scheme.surfaceContainerHigh)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        val image = thumbnail
-        if (image != null) {
-            Image(
-                bitmap = image,
-                contentDescription = item.displayName,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
+    // 这一段的第一张：标题压在格子上面，标题横跨整行、图片还是格子大小
+    Column(Modifier.fillMaxSize()) {
+        if (header != null) GalleryGroupHeader(header)
+
+        // 尺寸由网格在测量阶段给定（形变中是连续变化的），这里只负责铺满和裁圆角。
+        // 段首那一格拿到的是「整行宽」，图片用下面这个 layout 把自己收回到格子宽度
+        val imageBoxModifier = if (header == null) {
+            Modifier.fillMaxWidth()
         } else {
-            MochiIonicon(
-                if (item.isVideo) "videocam" else "image",
-                size = 24.dp,
-                tint = scheme.onSurfaceVariant,
-            )
+            Modifier.layout { measurable, constraints ->
+                val width = imageWidth().roundToPx().coerceIn(1, constraints.maxWidth)
+                val placeable = measurable.measure(Constraints.fixed(width, constraints.maxHeight))
+                // 只占图片那么宽：剩下的横向空间留给标题用，图片仍然贴着左边
+                layout(width, placeable.height) { placeable.place(0, 0) }
+            }
         }
-        if (item.isVideo) {
-            Box(
-                Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(6.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Color.Black.copy(alpha = 0.45f))
-                    .padding(3.dp),
-            ) {
-                MochiIonicon("videocam", size = 12.dp, tint = Color.White, optical = false)
+
+        Box(
+            imageBoxModifier
+                // 有标题时这一格比图片高一行，用 weight 让图片吃掉剩下的高度，
+                // 于是图片永远和网格的格子严丝合缝地重合
+                .weight(1f)
+                // 来源登记：从这一格「打开应用」式地长出预览页，返回时缩回这一格。
+                // 放在图片这一层，录下来的画面才是图片本身（含圆角裁切和底色），
+                // 不会把头上的分组标题也一起录进去；
+                // 页面打开期间这一格自己不画——视觉上就是它变成了那一页
+                .mochiNavSource(
+                    key = sourceKey,
+                    cornerRadius = sourceCorner,
+                    color = scheme.surfaceContainerHigh,
+                )
+                // 圆角是连续量，Modifier.clip 要组合阶段就给死值，跟不上手；
+                // 放到 graphicsLayer 的 block 里读，只更新这一层，重组和测量都不用重跑。
+                // 形状用 MochiRoundedRectangle（G2 连续曲率，iOS 那种平滑圆角），
+                // RoundedCornerShape 是正圆弧，拐角和直边相接处曲率突然断掉，小半径时看着发"硬"
+                .graphicsLayer {
+                    shape = MochiRoundedRectangle(cornerRadius())
+                    clip = true
+                }
+                .background(scheme.surfaceContainerHigh)
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            val image = thumbnail
+            if (image != null) {
+                Image(
+                    bitmap = image,
+                    contentDescription = item.displayName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                MochiIonicon(
+                    if (item.isVideo) "videocam" else "image",
+                    size = 24.dp,
+                    tint = scheme.onSurfaceVariant,
+                )
+            }
+            if (item.isVideo) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color.Black.copy(alpha = 0.45f))
+                        .padding(3.dp),
+                ) {
+                    MochiIonicon("videocam", size = 12.dp, tint = Color.White, optical = false)
+                }
             }
         }
     }
@@ -624,10 +725,12 @@ private const val SCREENSHOT_ASPECT = 16f / 9f
 /**
  * 相册页顶栏的两行标题。
  *
- * - 大标题（first）：筛选后 = 当前游戏名；没筛选 = 当前滚到顶部的那一项的日期（[topIndex]
- *   由 [GalleryPage] 按滚动位置算出，列表按加入时间倒序，越靠上越新；今年省略年份）；
+ * - 大标题（first）：筛选后 = 当前游戏名；开了按软件分组时 = 当前滚到顶部那一组的名字
+ *   （[activeGroup]，分组把时间轴打散了，显示日期没意义）；否则 = 当前滚到顶部的那一项的日期
+ *   （[topIndex] 由 [GalleryPage] 按滚动位置算出，列表按加入时间倒序，越靠上越新；今年省略年份）；
  *   还没读到东西时给空串，让位给正文的空状态。
- * - 小标题（second）：数量。空列表不显示（空状态里已经说过了）。
+ * - 小标题（second）：数量。分组时写成「本组 / 总数」，一眼能看出这组占多少、整个图库多少；
+ *   不分组的日常视图里两者是一样的，就只写一个总数。空列表不显示（空状态里已经说过了）。
  *
  * 返回 Pair 而不是 data class：只有两项，就地解构够用，不多造类型。
  */
@@ -636,6 +739,7 @@ private fun galleryTitles(
     topIndex: Int,
     filters: List<GameFilter>,
     activeFilter: String?,
+    activeGroup: GalleryGroup?,
     loading: Boolean,
 ): Pair<String, String?> {
     val active = activeFilter?.let { key -> filters.firstOrNull { it.key == key } }
@@ -643,10 +747,17 @@ private fun galleryTitles(
     val title = when {
         active != null -> active.label
         loading -> "正在读取相册"
+        // 分组时标题跟着组走：滚到哪一组就显示哪一组的名字
+        activeGroup != null -> activeGroup.label
         top != null -> formatGalleryDate(top)
         else -> ""
     }
-    val subtitle = if (top == null) null else "${items.size} 项"
+    val subtitle = when {
+        top == null -> null
+        // 分组时把「本组多少项 / 全库多少项」一起给出来
+        activeGroup != null -> "${activeGroup.count} / ${items.size} 项"
+        else -> "${items.size} 项"
+    }
     return title to subtitle
 }
 
@@ -871,12 +982,107 @@ private val MEDIA_MENU_ENTRIES = listOf(
  * 「⋯」菜单里的列数选项，第 n 项就是 n 列。
  * 前面还有媒体类型三项（见 GalleryPage 里的 menuItems），所以这里的第 0 项落在 index 3，
  * 第 n 列在 index (3 + n − 1) = 列数 + 2；selectedIndex、点击的列号都按这个偏移算。
+ *
+ * 这三项没有图标，但菜单是按「有图标」的版式排的（图标 22dp + 12dp 间距），
+ * 空着不填的话文字会顶到最左边、和其它项对不齐，所以塞一个同尺寸的空白占位。
  */
 private val COLUMN_MENU_ITEMS = persistentListOf(
-    MochiItem("1 列"),
-    MochiItem("2 列"),
-    MochiItem("3 列"),
+    MochiItem("1 列", icon = { MenuIconPlaceholder() }),
+    MochiItem("2 列", icon = { MenuIconPlaceholder() }),
+    MochiItem("3 列", icon = { MenuIconPlaceholder() }),
 )
+
+/** 占住图标那一格（尺寸和 [ICON_SIZE] 一致），让不带图标的菜单项文字也对齐。 */
+@Composable
+private fun MenuIconPlaceholder() {
+    Spacer(Modifier.size(ICON_SIZE))
+}
+
+/** 「⋯」菜单里最后那一项「按软件分组」的文案。 */
+private const val GROUP_BY_APP_LABEL = "按软件分组"
+
+/** 分组开关的图标：一排格子，比「清单」更贴近「分组后的网格」。 */
+private const val GROUP_BY_APP_ICON = "grid"
+
+/**
+ * 分组标题行的高度 = 标题行本身（[GALLERY_HEADER_LINE_HEIGHT]）+ 上边距 [GALLERY_HEADER_TOP_GAP]。
+ *
+ * 上边距是给「跟上一组拉开距离」用的：上一组的最后一行图片下面本来只有正常的行间距，
+ * 不加这一截，标题会像是贴着上一组的尾巴。这段高度网格也会算进去（见 MorphingGrid 的 headerHeight），
+ * 所以排版上不会和图片重叠。
+ */
+private val GALLERY_HEADER_TOP_GAP = 16.dp
+
+/** 标题这一行本身的高度：图标和文字在这一段里竖直居中。 */
+private val GALLERY_HEADER_LINE_HEIGHT = 44.dp
+
+/** 网格要给段首那一格多留的总高度。 */
+private val GALLERY_HEADER_HEIGHT = GALLERY_HEADER_LINE_HEIGHT + GALLERY_HEADER_TOP_GAP
+
+/**
+ * 一格分组标题：左边游戏图标、右边分组名。
+ *
+ * 图标复用筛选菜单那一份（[FilterIcon]），所以菜单里叫「惊奇」、图标长什么样，
+ * 网格里的标题就和它一模一样——两处永远对得上。
+ */
+@Composable
+private fun GalleryGroupHeader(group: GalleryGroup) {
+    val scheme = MochiTheme.colorScheme
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(GALLERY_HEADER_HEIGHT)
+            // 上边距把这一组和上一组的最后一行隔开；剩下的部分就是标题行本身
+            .padding(top = GALLERY_HEADER_TOP_GAP, start = 2.dp, end = 2.dp),
+        // 竖直居中：图标和文字在这一行里对齐同一条中线，上下留白自然对称。
+        // 贴底对齐会让图标压在文字基线上、整行看着往下坠（文字本身还带着下沿的降部）
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        // 图标比文字稍大一点、颜色调淡：它是「认一眼是哪款游戏」的锚点，
+        // 但别抢过标题本身的份量
+        FilterIcon(group.key, tint = scheme.onSurfaceVariant, size = 22.dp)
+        MochiBlurText(
+            group.label,
+            style = MochiTheme.textStyles.subhead.copy(fontWeight = FontWeight.SemiBold),
+            color = scheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
+ * 分段时顶栏大标题取的那张图的下标。
+ *
+ * 分段后每一段前面都多一行标题，y 不再是「行号 × 行高」，得一段一段往下累加，
+ * 找到滚动位置落在哪一段、再在这一段里折算成第几行。
+ * 只用第一套（当前列数）的几何：这里的 y 只是给顶栏标题取个近似值，
+ * 行高跟网格同一个公式，误差最多半行。
+ */
+private fun topIndexInGroups(
+    groups: List<GalleryGroup>,
+    columns: Int,
+    rowHeightPx: Float,
+    headerPx: Float,
+    offset: Float,
+    itemCount: Int,
+): Int {
+    var y = 0f
+    groups.forEachIndexed { index, group ->
+        val rows = ceil(group.count / columns.toFloat()).toInt()
+        val blockHeight = headerPx + rows * rowHeightPx
+        // 落在这一段里（或者是最后一段：滚过头了也归到它）
+        if (offset < y + blockHeight || index == groups.lastIndex) {
+            val inGroup = offset - y - headerPx
+            val row = (inGroup / rowHeightPx).toInt().coerceAtLeast(0)
+            return (group.start + row * columns)
+                .coerceIn(group.start, group.start + group.count - 1)
+        }
+        y += blockHeight
+    }
+    return (itemCount - 1).coerceAtLeast(0)
+}
 
 /** 手指张开到这么多倍，正好走完一整档列数切换。 */
 private const val PINCH_STEP = 1.5f

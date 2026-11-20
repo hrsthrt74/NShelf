@@ -72,10 +72,13 @@ fun GameIcon(
         return
     }
 
-    // 同一个 title id 的图标只加载一次；titleId 变了 remember(key) 会自动重来
-    var bitmap by remember(titleId) { mutableStateOf<ImageBitmap?>(null) }
+    // 同一个 title id 的图标只加载一次；titleId 变了 remember(key) 会自动重来。
+    // 初值同步取内存缓存：分组标题、筛选菜单会随滚动反复组合，缓存命中时不该先闪一帧灰底
+    var bitmap by remember(titleId) { mutableStateOf(GameIconLoader.cached(titleId)) }
 
     LaunchedEffect(titleId) {
+        // 内存里已经有就不用再走一遍（重建时最常见的情况）
+        if (bitmap != null) return@LaunchedEffect
         bitmap = GameIconLoader.load(context, titleId)
     }
 
