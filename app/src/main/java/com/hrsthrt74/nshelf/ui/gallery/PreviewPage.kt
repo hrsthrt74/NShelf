@@ -31,7 +31,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -60,6 +59,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -119,6 +119,8 @@ import ui.feice.mochi.basic.MochiDropdownDefaults
 import ui.feice.mochi.basic.MochiItem
 import ui.feice.mochi.basic.MochiOpenMode
 import ui.feice.mochi.basic.Text
+import ui.feice.mochi.effect.content.MochiBlurCrossfade
+import ui.feice.mochi.effect.content.MochiBlurTransitions
 import ui.feice.mochi.icons.MochiIonicon
 import ui.feice.mochi.navigation.MochiBackButton
 import ui.feice.mochi.navigation.MochiNavigator
@@ -405,11 +407,12 @@ fun PreviewPage(
 
     // 「更多」菜单展开状态
     var moreExpanded by remember { mutableStateOf(false) }
-    // 信息面板的行：面板打开着、或者翻到另一张时，按当前这张重新查一遍
+    // 信息面板的行：面板打开着、或者翻到另一张时，按当前这张重新查一遍。
+    // 查新行的这段时间先留着旧行，别先清空 —— 那会硬闪一下；
+    // 真正变了的那些行会由面板里的 MochiBlurCrossfade 自己糊切过去
     var infoRows by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
     LaunchedEffect(panelKind, currentItem?.uri) {
         if (panelKind != PreviewPanel.Info) return@LaunchedEffect
-        infoRows = emptyList()
         infoRows = currentItem?.let { loadMediaDetails(context, it) }.orEmpty()
     }
 
@@ -484,8 +487,11 @@ fun PreviewPage(
                     if (!claimed) return@awaitEachGesture
                     // 松手吸附：往上甩时过 30% 就展开，往下甩时要过 70% 才留着，收手不用那么费劲
                     val shouldOpen = if (dy < 0f) progress > 0.3f else progress > 0.7f
-                    // 上滑这个手势只叫分享面板：上一次看的是信息，不能让手势顺手又把它拉起来
-                    if (shouldOpen) panelKind = PreviewPanel.Share
+                    // 只有从「收起」状态上滑叫起面板时，手势才固定打开分享面板。
+                    // 信息面板已经展开后，同一次手势里先下滑一点再上滑（全程不松手）也属于
+                    // opening = false：这是在调整当前面板，不是重新叫起面板。此时即便最终
+                    // 仍是展开状态，也保留 Info，不能把内容突然换成 Share。
+                    if (opening && shouldOpen) panelKind = PreviewPanel.Share
                     settleTo(if (shouldOpen) 1f else 0f)
                 }
             },
@@ -546,9 +552,13 @@ fun PreviewPage(
                             state = videoState,
                             // 点画面只切「界面露不露面」，播放 / 暂停归底部控制条管
                             onTap = {
-                                immersive = !immersive
-                                // 变成「显示」是用户主动要的，标记一下，别再自动收走
-                                if (!immersive) controlsTouched = true
+                                // 面板展开时点画面什么都不做：收面板只认下滑和返回键，
+                                // 也不能把顶栏 / 控制条切成沉浸
+                                if (!panelOpen) {
+                                    immersive = !immersive
+                                    // 变成「显示」是用户主动要的，标记一下，别再自动收走
+                                    if (!immersive) controlsTouched = true
+                                }
                             },
                             onPlayingChange = { videoPlaying = it },
                             // 双击中间播放 / 暂停之后把控件叫出来（本来就已经在显示时无感）
@@ -571,25 +581,17 @@ fun PreviewPage(
                             // 被翻走的一瞬间把缩放还原，翻回来是正常大小
                             isActive = page == pagerState.currentPage,
                             // 单击 = 切换沉浸；双击缩放由 Telephoto 自己认，
-                            // 它会等过双击窗口才把单击交出来，所以不会和缩放打架
-                            onClick = { immersive = !immersive },
+                            // 它会等过双击窗口才把单击交出来，所以不会和缩放打架。
+                            // 面板展开时点画面什么都不做，别把顶栏和底栏切成沉浸
+                            onClick = { if (!panelOpen) immersive = !immersive },
                         )
                     }
                 }
             }
         }
 
-        // 面板展开后，点画面上任意位置收面板（透明层，放在标题栏下面，返回按钮照常能点）
-        if (panelOpen) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                    ) { settleTo(0f) },
-            )
-        }
+        // 面板展开时不铺全屏点击遮罩：那层会连按下事件一起吃掉，横滑就传不到 HorizontalPager。
+        // 收面板只认两种操作：面板上的下滑手势、返回键。点图片空白处什么都不做。
 
         // 沉浸时整条栏淡出。用 AnimatedVisibility 而不是把 alpha 调成 0：
         // 淡出后它连同里面的返回按钮一起移出组合，不再吃点击，
@@ -1122,60 +1124,82 @@ private fun InfoPanel(
             // 从网络/缓存取），标题用这张图按语言偏好解出来的游戏名。
             // 解不出游戏名（用户改过名、归到「其他」=未知游戏）就整栏不显示，
             // 免得摆一张没内容的灰块占位，还白占地方。
-            val gameName = item?.gameName
-            if (gameName != null) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        // 和下面元数据之间多留点空，封面不至于贴着信息行
-                        .padding(bottom = 22.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    val coverSize = 88.dp
-                    val titleId = item.titleId
-                    if (titleId != null) {
-                        // 大封面用更小的圆角（8%），比筛选菜单的小图标方一点、更像封面
-                        GameIcon(titleId = titleId, size = coverSize, cornerRatio = 0.08f)
-                    } else {
-                        // 有游戏名但没 titleId：留同尺寸占位，标题起始位置才不会跳
-                        Box(
-                            Modifier
-                                .size(coverSize)
-                                .clip(RoundedCornerShape(coverSize * 0.08f))
-                                .background(scheme.onSurfaceVariant.copy(alpha = 0.16f)),
+            //
+            // 只按游戏本身做模糊替换：横滑到同一游戏的另一张截图时 key 不变，封面和标题纹丝不动；
+            // 换了游戏才由 Mochi 糊一下交叉过去。targetState 存的是值本身，退场的旧槽位
+            // 拿到的是旧值，不会被下一张图中途改掉
+            MochiBlurCrossfade(
+                targetState = item?.titleId to item?.gameName,
+                modifier = Modifier.fillMaxWidth(),
+                transition = MochiBlurTransitions.Subtle,
+                contentAlignment = Alignment.CenterStart,
+            ) { (titleId, gameName) ->
+                if (gameName != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            // 和下面元数据之间多留点空，封面不至于贴着信息行
+                            .padding(bottom = 22.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        val coverSize = 88.dp
+                        if (titleId != null) {
+                            // 大封面用更小的圆角（8%），比筛选菜单的小图标方一点、更像封面
+                            GameIcon(titleId = titleId, size = coverSize, cornerRatio = 0.08f)
+                        } else {
+                            // 有游戏名但没 titleId：留同尺寸占位，标题起始位置才不会跳
+                            Box(
+                                Modifier
+                                    .size(coverSize)
+                                    .clip(RoundedCornerShape(coverSize * 0.08f))
+                                    .background(scheme.onSurfaceVariant.copy(alpha = 0.16f)),
+                            )
+                        }
+                        Text(
+                            text = gameName,
+                            style = MochiTheme.textStyles.titleMedium,
+                            color = scheme.onSurface,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
                         )
                     }
-                    Text(
-                        text = gameName,
-                        style = MochiTheme.textStyles.titleMedium,
-                        color = scheme.onSurface,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
                 }
             }
 
-            // 其余元数据行：名称、类型、尺寸……均分两列排布
+            // 其余元数据行：名称、类型、尺寸……均分两列排布。
+            // 标签固定不动，只有这一项的值真的变了才做模糊替换：
+            // 同一游戏里横滑，名称、类型、尺寸这些多数都一样，就只有时间/大小那几行轻轻过渡，
+            // 整块面板和没变的行都保持清晰
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 rows.forEach { (label, value) ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
-                        Text(
-                            text = label,
-                            style = MochiTheme.textStyles.footnote,
-                            color = scheme.onSurfaceVariant,
-                            modifier = Modifier.width(76.dp),
-                        )
-                        Text(
-                            text = value,
-                            style = MochiTheme.textStyles.footnote,
-                            color = scheme.onSurface,
-                            modifier = Modifier.weight(1f),
-                        )
+                    // 用标签做身份：视频比图片多一行「时长」时，插入那一行不会把后面的值串到别人身上
+                    key(label) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            Text(
+                                text = label,
+                                style = MochiTheme.textStyles.footnote,
+                                color = scheme.onSurfaceVariant,
+                                modifier = Modifier.width(76.dp),
+                            )
+                            MochiBlurCrossfade(
+                                targetState = value,
+                                modifier = Modifier.weight(1f),
+                                transition = MochiBlurTransitions.Subtle,
+                                contentAlignment = Alignment.CenterStart,
+                            ) { text ->
+                                Text(
+                                    text = text,
+                                    style = MochiTheme.textStyles.footnote,
+                                    color = scheme.onSurface,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
                     }
                 }
             }
