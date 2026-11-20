@@ -71,11 +71,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
@@ -121,6 +125,7 @@ import ui.feice.mochi.basic.MochiOpenMode
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.effect.content.MochiBlurCrossfade
 import ui.feice.mochi.effect.content.MochiBlurTransitions
+import ui.feice.mochi.effect.mask.mochiScrollFadeMask
 import ui.feice.mochi.icons.MochiIonicon
 import ui.feice.mochi.navigation.MochiBackButton
 import ui.feice.mochi.navigation.MochiNavigator
@@ -410,10 +415,10 @@ fun PreviewPage(
     // 信息面板的行：面板打开着、或者翻到另一张时，按当前这张重新查一遍。
     // 查新行的这段时间先留着旧行，别先清空 —— 那会硬闪一下；
     // 真正变了的那些行会由面板里的 MochiBlurCrossfade 自己糊切过去
-    var infoRows by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    var infoDetails by remember { mutableStateOf(MediaDetails()) }
     LaunchedEffect(panelKind, currentItem?.uri) {
         if (panelKind != PreviewPanel.Info) return@LaunchedEffect
-        infoRows = currentItem?.let { loadMediaDetails(context, it) }.orEmpty()
+        infoDetails = currentItem?.let { loadMediaDetails(context, it) } ?: MediaDetails()
     }
 
     fun settleTo(target: Float) {
@@ -807,11 +812,25 @@ fun PreviewPage(
 
                 PreviewPanel.Info -> InfoPanel(
                     navBottom = navBottom,
-                    rows = infoRows,
+                    // 一打开就能看见的那几行
+                    rows = infoDetails.primary,
+                    // 点了「更多信息」才展开的技术向字段
+                    extraRows = infoDetails.extra,
+                    // 同样收在「更多信息」里的文件路径（主色、可点复制）
+                    path = infoDetails.path,
+                    // 复制成功给一句提示，和上面「已复制图片」是同一个提示条
+                    onToast = onToast,
                     // 顶栏和图片之间的那一段：图片区被 layout 压掉了同样多的高度，两者不重叠
                     height = infoPanelHeight,
                     // 第一行的游戏封面和标题从当前这张图取
                     item = currentItem,
+                    // 面板里往下拖：位移换算成收起进度。换算用的 panelPx 还是 0 时先不管，
+                    // 免得除出个 NaN 把进度弄坏
+                    onDismissDrag = { dyPx ->
+                        if (panelPx > 0f) progress = (progress - dyPx / panelPx).coerceIn(0f, 1f)
+                    },
+                    // 松手和从空白处拖是同一套吸附：过 70% 就收，否则弹回去
+                    onDismissDragEnd = { settleTo(if (progress > 0.7f) 1f else 0f) },
                 )
             }
         }
@@ -1071,6 +1090,35 @@ private tailrec fun Context.findActivityOrNull(): Activity? = when (this) {
 }
 
 /**
+ * 面板顶部那条小横杆（纯视觉，跟 mochi 的 [ui.feice.mochi.basic.MochiSheet] 同款）。
+ *
+ * 规格对齐 mochi：宽 36dp、高 5dp、两端半圆、离面板顶边 6dp、居中；
+ * 颜色取 `onSurfaceVariant` 35% —— 有形状但不抢内容，暗示「这块可以往下拖」。
+ *
+ * 为什么是「画」而不是摆一个 Box：摆进布局就要占 5dp 加上下边距，
+ * 分享面板的标题、信息面板的首行会被整体推下去，本来正好卡在圆角里的排版就散了。
+ * 画在所有内容之上、不参与测量，位置固定；内容的 content padding 里本来就留了这一段空白。
+ *
+ * 只管长相，手势还是外面那一份（见 PreviewContent 的 pointerInput 和 InfoPanel 里的下滑判定）。
+ */
+@Composable
+private fun Modifier.panelGrabber(): Modifier {
+    // 颜色在组合期取好：draw 阶段读不到 MochiTheme
+    val color = MochiTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+    return drawWithContent {
+        drawContent()
+        val width = 36.dp.toPx()
+        val height = 5.dp.toPx()
+        drawRoundRect(
+            color = color,
+            topLeft = Offset((size.width - width) / 2f, 6.dp.toPx()),
+            size = Size(width, height),
+            cornerRadius = CornerRadius(height / 2f),
+        )
+    }
+}
+
+/**
  * 预览页底部面板装什么。
  *
  * 两种内容共用同一块面板：同一个升起进度、同一套上滑手势、同一个收起动画，
@@ -1083,42 +1131,107 @@ private enum class PreviewPanel { Share, Info }
  * 从屏幕底部一直到顶栏下边缘（顶层那个 `maxHeight - 状态栏 - 顶栏` 传进来），
  * 撑满中间这一整块，内容多了在里面滚。
  *
- * 行数由 [loadMediaDetails] 决定，现在把能拿到的都列了出来，之后再挑着删。
+ * 没有标题栏：内容直接铺满，滚动视口就是整块面板，边距只用 content padding；
+ * 滚到边上由 mochi 的列表渐隐收住，不靠一条硬边切开。
+ *
+ * 行数由 [loadMediaDetails] 决定：常用的直接列出来，技术向的（类型、尺寸、修改时间）收在
+ * 「更多信息」后面，点一下才展开，免得一打开就是一整页数字。
  */
 @Composable
 private fun InfoPanel(
     navBottom: Dp,
     rows: List<Pair<String, String>>,
+    /** 收在「更多信息」后面的那几行；空的话那条入口就不显示 */
+    extraRows: List<Pair<String, String>>,
+    /** 文件路径：也收在「更多信息」里，单独渲染成可点复制的一行；null 就不显示 */
+    path: String?,
+    /** 复制完给一句提示（「已复制路径」） */
+    onToast: (String) -> Unit,
     /** 当前这张图：第一行的游戏封面和标题都从它取 */
     item: GalleryItem?,
     /** 面板整体高度：顶栏下边缘到底部，两边对齐，看着像一整页信息 */
     height: Dp,
+    /** 面板内往下拖：位移交给上层换算成收起进度 */
+    onDismissDrag: (dyPx: Float) -> Unit,
+    /** 松手：由上层按当前进度决定收起还是弹回去 */
+    onDismissDragEnd: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MochiTheme.colorScheme
-    Column(
+    // 面板的圆角形状：底色的形状和内容的裁剪共用同一份，圆角处不会露出方角
+    val shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    // 滚动状态自己拿着：渐隐那层要读它的位置来算每条边的深浅
+    val scroll = rememberScrollState()
+    // 「更多信息」有没有展开。面板本身关掉再开就重置了，不跨图记忆 ——
+    // 大多数人要看的还是上面那几行
+    var extraExpanded by remember { mutableStateOf(false) }
+
+    // 面板本身只负责底色：内容区铺满整块面板（上下都到边），
+    // 边距交给滚动内容自己的 padding —— 不再用一个内缩的视口把内容硬切在一条边上
+    Box(
         modifier
             .fillMaxWidth()
             .height(height)
-            .background(
-                color = scheme.surfaceContainerHigh,
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-            )
-            .padding(start = 24.dp, end = 24.dp, top = 18.dp, bottom = navBottom + 16.dp),
-    ) {
-        Text(
-            text = "信息",
-            style = MochiTheme.textStyles.titleSmall,
-            color = scheme.onSurface,
-        )
-        Spacer(Modifier.height(14.dp))
+            .background(color = scheme.surfaceContainerHigh, shape = shape)
+            // 顶部小横杆：画在内容之上，不占布局
+            .panelGrabber()
+            // 面板里的下滑收面板。内容区现在铺满了整块面板，纵向拖动全被里面的列表接走，
+            // 最外层那个手势收不到了，所以在这里补一份：
+            // 放在 Initial 里先看一眼（在列表之前拿到事件），
+            // 列表已经滚到顶、手指还在往下拖 → 这一下算收面板，把事件吃掉；
+            // 其余情况原样放行，列表照常滚
+            .pointerInput(scroll) {
+                val slop = viewConfiguration.touchSlop
+                awaitEachGesture {
+                    // 按下也在 Initial 里拿：后面每一帧都读 Initial，前后保持在同一个 pass 里判断
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    var dy = 0f
+                    var claimed = false
+                    do {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (!claimed) {
+                            // 上层已经处理过了，或者列表没在顶部：都不归面板管
+                            if (event.changes.any { it.isConsumed } || scroll.value > 0) {
+                                return@awaitEachGesture
+                            }
+                            dy += event.calculatePan().y
+                            when {
+                                // 往上拖 = 继续看下面的内容，放给列表
+                                dy < -slop -> return@awaitEachGesture
+                                // 过了触摸阈值还在往下拖：从现在起归面板，列表不许跟着动
+                                dy > slop -> {
+                                    claimed = true
+                                    event.changes.forEach { it.consume() }
+                                    onDismissDrag(dy)
+                                }
+                            }
+                        } else {
+                            val pan = event.calculatePan().y
+                            dy += pan
+                            event.changes.forEach { it.consume() }
+                            onDismissDrag(pan)
+                        }
+                    } while (event.changes.any { it.pressed })
 
-        // 剩下的高度全给列表：面板已经撑满，行数多就在里面滚。
-        // 拖动会被这里吃掉，外层那个「下滑收面板」看到已消费就不会跟着动
+                    // 只有真的拖动过才吸附：点一下列表（比如点「更多信息」）不能被当成收面板
+                    if (claimed) onDismissDragEnd()
+                }
+            },
+    ) {
+        // 滚动视口 = 整块面板。拖动会被这里吃掉，外层那个「下滑收面板」看到已消费就不会跟着动
         Column(
             modifier = Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState()),
+                .fillMaxSize()
+                // 按面板圆角裁一下：滚上来的内容不会从圆角外面露出来
+                .clip(shape)
+                // mochi 的列表渐隐：还能往那边滚，那一边就渐隐；滚到头那一边就是实的
+                .mochiScrollFadeMask(scroll)
+                // 视口先铺满，再滚；padding 写在 verticalScroll 后面，
+                // 相当于 LazyColumn 的 contentPadding —— 跟着内容一起滚，而不是切一刀
+                .verticalScroll(scroll)
+                // 四边用同一个 24dp：上下和左右一致，滚到底 / 滚到顶的时候，
+                // 内容离边的距离和左右两边看起来一样远（底边还要再加系统导航栏那一段）
+                .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = navBottom + 24.dp),
         ) {
             // 第一行：游戏封面 + 游戏名。封面走 GameIcon（筛选菜单里同款，按 titleId
             // 从网络/缓存取），标题用这张图按语言偏好解出来的游戏名。
@@ -1168,40 +1281,129 @@ private fun InfoPanel(
                 }
             }
 
-            // 其余元数据行：名称、类型、尺寸……均分两列排布。
+            // 其余元数据行：主信息里剩下的都在这儿，均分两列排布。
             // 标签固定不动，只有这一项的值真的变了才做模糊替换：
-            // 同一游戏里横滑，名称、类型、尺寸这些多数都一样，就只有时间/大小那几行轻轻过渡，
+            // 同一游戏里横滑，名称、大小这些多数都一样，就只有时间/大小那几行轻轻过渡，
             // 整块面板和没变的行都保持清晰
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                rows.forEach { (label, value) ->
-                    // 用标签做身份：视频比图片多一行「时长」时，插入那一行不会把后面的值串到别人身上
-                    key(label) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        ) {
-                            Text(
-                                text = label,
-                                style = MochiTheme.textStyles.footnote,
-                                color = scheme.onSurfaceVariant,
-                                modifier = Modifier.width(76.dp),
-                            )
-                            MochiBlurCrossfade(
-                                targetState = value,
-                                modifier = Modifier.weight(1f),
-                                transition = MochiBlurTransitions.Subtle,
-                                contentAlignment = Alignment.CenterStart,
-                            ) { text ->
-                                Text(
-                                    text = text,
-                                    style = MochiTheme.textStyles.footnote,
-                                    color = scheme.onSurface,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
-                        }
+                rows.forEach { (label, value) -> InfoRow(label = label, value = value) }
+            }
+
+            // ---------- 更多信息 ----------
+            // 技术向的字段（类型、尺寸、修改时间）平时收起来：一打开就是满满一页数字，
+            // 没几个人看得下去。要查的时候点一下「更多信息」再展开
+            if (extraRows.isNotEmpty() || path != null) {
+                // 整块高度在长 / 在收，不是同一帧里硬闪出来
+                AnimatedVisibility(
+                    visible = extraExpanded,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut(),
+                ) {
+                    Column(
+                        // 上间距放在这一块里面：收起来时跟着一起消失，不会留一条空档
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(top = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        extraRows.forEach { (label, value) -> InfoRow(label = label, value = value) }
+                        // 路径排最后：字多、换行，放中间会把别的行挤散
+                        if (path != null) InfoPathRow(path = path, onToast = onToast)
                     }
                 }
+                Text(
+                    text = if (extraExpanded) "收起" else "更多信息",
+                    style = MochiTheme.textStyles.footnote,
+                    color = scheme.primary,
+                    modifier = Modifier
+                        // 自己带上间距：上面那块展开 / 收起时高矮变化，这条的位置跟着挪，间距不变
+                        .padding(top = 12.dp)
+                        // 点击区上下各扩 6dp，手指好戳；圆角只为了让涟漪不方
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { extraExpanded = !extraExpanded }
+                        .padding(vertical = 6.dp),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 「更多信息」里的文件路径行。
+ *
+ * 和普通行长得不一样：值用主色（一眼看出这是能操作的东西），整行可点，点一下把完整路径
+ * 塞进剪贴板 —— 排查问题、发给别人「这张图在哪」的时候要的就是这一串。
+ *
+ * 路径比较长，允许换行，不省略：省略成 `…/NShelf/2026…jpg` 就白给了。
+ */
+@Composable
+private fun InfoPathRow(path: String, onToast: (String) -> Unit) {
+    val scheme = MochiTheme.colorScheme
+    val context = LocalContext.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            // 整行都能点，不用非得戳中那一长串字；圆角只为了让涟漪不方
+            .clip(RoundedCornerShape(8.dp))
+            .clickable {
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                val copied = clipboard != null && runCatching {
+                    clipboard.setPrimaryClip(ClipData.newPlainText("文件路径", path))
+                }.isSuccess
+                if (copied) onToast("已复制路径")
+            }
+            // 点击区上下各扩 4dp：文字换行后行高本来就不小，再大就散了
+            .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text(
+            text = "路径",
+            style = MochiTheme.textStyles.footnote,
+            color = scheme.onSurfaceVariant,
+            modifier = Modifier.width(76.dp),
+        )
+        Text(
+            text = path,
+            style = MochiTheme.textStyles.footnote,
+            color = scheme.primary,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+/**
+ * 信息面板里的一行：左边固定宽度的标签，右边是值。
+ *
+ * 值用 [MochiBlurCrossfade] 包着：横滑到同一游戏的另一张图时，多数行都一样、
+ * 保持清晰，只有真的变了的那几行糊切过去。
+ */
+@Composable
+private fun InfoRow(label: String, value: String) {
+    val scheme = MochiTheme.colorScheme
+    // 用标签做身份：视频比图片多一行「时长」时，插入那一行不会把后面的值串到别人身上
+    key(label) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text(
+                text = label,
+                style = MochiTheme.textStyles.footnote,
+                color = scheme.onSurfaceVariant,
+                modifier = Modifier.width(76.dp),
+            )
+            MochiBlurCrossfade(
+                targetState = value,
+                modifier = Modifier.weight(1f),
+                transition = MochiBlurTransitions.Subtle,
+                contentAlignment = Alignment.CenterStart,
+            ) { text ->
+                Text(
+                    text = text,
+                    style = MochiTheme.textStyles.footnote,
+                    color = scheme.onSurface,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
     }
@@ -1231,6 +1433,27 @@ private class MediaMeta(
     val dateTaken: Long = 0,
     val dateModified: Long = 0,
     val duration: Long = 0,
+    /** 绝对路径（DATA 列）；部分机型 / 权限状态下会是 null */
+    val data: String? = null,
+    /** `Pictures/NShelf/` 这种相对目录，末尾带斜杠 */
+    val relativePath: String? = null,
+)
+
+/**
+ * 信息面板要显示的内容，按「要不要点开才给看」分两撮：
+ * - [primary]：一打开就摆出来的，多数时候人想知道的就这几行
+ * - [extra]：技术向 / 少用的字段，收在「更多信息」后面，点了才展开
+ */
+private class MediaDetails(
+    val primary: List<Pair<String, String>> = emptyList(),
+    val extra: List<Pair<String, String>> = emptyList(),
+    /**
+     * 文件在手机上的路径。
+     *
+     * 不放进 [extra] 里：它要单独渲染（主色、整行可点复制），不是普通的「标签 → 值」。
+     * 拿不到（查询失败、列被裁掉）就是 null，面板少这一行。
+     */
+    val path: String? = null,
 )
 
 /**
@@ -1240,10 +1463,13 @@ private class MediaMeta(
  * 只有视频才有的列（时长）按类型分开查，免得在 Images 表上找不到 DURATION 直接抛异常。
  * 查询失败就只剩最基本的两三条（名称、加入时间、URI），面板不至于空着。
  */
+// DATA 列在 API 29 起标了废弃，但它是唯一能直接拿到绝对路径的办法，
+// 替代方案（按 volume 自己拼）反而更容易和系统登记的路径不一致
+@Suppress("DEPRECATION")
 private suspend fun loadMediaDetails(
     context: Context,
     item: GalleryItem,
-): List<Pair<String, String>> = withContext(Dispatchers.IO) {
+): MediaDetails = withContext(Dispatchers.IO) {
     val resolver = context.contentResolver
     val columns = mutableListOf(
         MediaStore.MediaColumns.MIME_TYPE,
@@ -1252,6 +1478,10 @@ private suspend fun loadMediaDetails(
         MediaStore.MediaColumns.HEIGHT,
         MediaStore.MediaColumns.DATE_MODIFIED,
         MediaStore.MediaColumns.DATE_TAKEN,
+        // 拼文件路径用：DATA 是绝对路径（已废弃但 MediaStore 里仍然有值），
+        // RELATIVE_PATH 是退路（拿不到 DATA 时至少能给出「Pictures/NShelf/xxx.jpg」）
+        MediaStore.MediaColumns.DATA,
+        MediaStore.MediaColumns.RELATIVE_PATH,
     )
     if (item.isVideo) columns += MediaStore.MediaColumns.DURATION
 
@@ -1279,23 +1509,42 @@ private suspend fun loadMediaDetails(
                 dateTaken = number(MediaStore.MediaColumns.DATE_TAKEN),
                 dateModified = number(MediaStore.MediaColumns.DATE_MODIFIED),
                 duration = number(MediaStore.MediaColumns.DURATION),
+                data = text(MediaStore.MediaColumns.DATA),
+                relativePath = text(MediaStore.MediaColumns.RELATIVE_PATH),
             )
         }
     }.getOrNull() ?: MediaMeta()
 
-    buildList {
+    // 一打开就看得见的那几行：名称、大小、时长、拍摄时间、加入相册
+    val primary = buildList {
         add("名称" to item.displayName)
         // 游戏名不再单独列一行：它和封面已经提到面板第一行的标题里了，
         // 避免同一款游戏在面板里出现两次（见 InfoPanel 的首行）
-        add("类型" to (meta.mime ?: if (item.isVideo) "video" else "image"))
-        if (meta.width > 0 && meta.height > 0) add("尺寸" to "${meta.width} × ${meta.height}")
         if (meta.size > 0) add("大小" to Formatter.formatShortFileSize(context, meta.size))
         if (meta.duration > 0) add("时长" to formatDuration(meta.duration))
         // DATE_TAKEN 只有相机拍 / 部分来源会写，没有就不显示
         if (meta.dateTaken > 0) add("拍摄时间" to formatFullTime(context, meta.dateTaken))
+        // 加入相册留着：「这张图什么时候到我手机上的」下载 / 接收来的图只有它说得清，
+        // 而且拍摄时间缺失时（截图、转发图）它就是唯一的时间线索。它比修改时间有用得多
         add("加入相册" to formatFullTime(context, item.dateAdded * 1000L))
+    }
+
+    // 收在「更多信息」后面的：类型、尺寸都是技术字段，日常看图的没人关心；
+    // 修改时间更没用 —— 没编辑过的图，它就等于文件落盘时间，和上面两行基本重复，
+    // 真改过的图又极少，为它常驻一行不值
+    val extra = buildList {
+        add("类型" to (meta.mime ?: if (item.isVideo) "video" else "image"))
+        if (meta.width > 0 && meta.height > 0) add("尺寸" to "${meta.width} × ${meta.height}")
         if (meta.dateModified > 0) add("修改时间" to formatFullTime(context, meta.dateModified * 1000L))
     }
+
+    // 文件路径（单独渲染，主色 + 可点复制）：优先 DATA 的绝对路径；
+    // 拿不到就退成「Pictures/NShelf/xxx.jpg」这种相对路径，至少还能看出在哪个相册文件夹里
+    val path = meta.data?.takeIf { it.isNotBlank() }
+        ?: meta.relativePath?.takeIf { it.isNotBlank() }?.let { "$it${item.displayName}" }
+
+    // withContext 的最后一个表达式就是返回值，这里不能写 return
+    MediaDetails(primary = primary, extra = extra, path = path)
 }
 
 /**
@@ -1322,6 +1571,8 @@ private fun SharePanel(
                 color = scheme.surfaceContainerHigh,
                 shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             )
+            // 顶部小横杆：和分享面板、信息面板同一条，画出来不占布局
+            .panelGrabber()
             .padding(start = 24.dp, end = 24.dp, top = 18.dp, bottom = navBottom + 16.dp),
     ) {
         Text(

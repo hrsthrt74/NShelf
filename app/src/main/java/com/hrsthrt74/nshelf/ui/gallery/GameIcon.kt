@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
@@ -19,12 +20,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hrsthrt74.nshelf.data.GameIconLoader
+import ui.feice.mochi.icons.MochiIonicon
 import ui.feice.mochi.theme.MochiTheme
 
 /**
  * 一款游戏的方形小图标（筛选菜单里用的那种）。
  *
  * 图标是联网拿的（见 [GameIconLoader]），所以这里一定是「先占位、加载完再出现」。
+ *
+ * 例外是系统 applet：它们没有可下的图标，走 [AppletIcons] 那张表，画 mochi 的图标顶上。
  *
  * 占位画成一块**看得见的灰底方块**而不是透明空白 —— 透明的空位在菜单里看起来
  * 就跟「这一项本来就没有图标」一样，用户会以为是功能坏了。
@@ -44,6 +48,30 @@ fun GameIcon(
     cornerRatio: Float = 0.22f,
 ) {
     val context = LocalContext.current
+    val shape = RoundedCornerShape(size * cornerRatio)
+
+    // 系统 applet（HOME 菜单、相册、系统设置……）：没有游戏图标可下，
+    // 先用 mochi 的图标顶上。不联网、不用等，直接画一个浅色圆角块 + 居中一个图标
+    AppletIcons.iconName(titleId)?.let { iconName ->
+        Box(
+            modifier = modifier
+                .size(size)
+                .clip(shape)
+                .background(MochiTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.12f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            MochiIonicon(
+                name = iconName,
+                // 比底板小一圈，四周留白，看着才像个图标而不是贴满的色块
+                size = size * 0.6f,
+                tint = MochiTheme.colorScheme.onSurfaceVariant,
+                // 下面一般就有名字，读屏读文字即可
+                contentDescription = null,
+            )
+        }
+        return
+    }
+
     // 同一个 title id 的图标只加载一次；titleId 变了 remember(key) 会自动重来
     var bitmap by remember(titleId) { mutableStateOf<ImageBitmap?>(null) }
 
@@ -51,7 +79,6 @@ fun GameIcon(
         bitmap = GameIconLoader.load(context, titleId)
     }
 
-    val shape = RoundedCornerShape(size * cornerRatio)
     val image = bitmap
     if (image != null) {
         Image(
