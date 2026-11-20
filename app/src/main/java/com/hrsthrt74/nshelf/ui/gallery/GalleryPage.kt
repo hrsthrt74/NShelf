@@ -66,12 +66,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import ui.feice.mochi.basic.MochiBarGroup
+import ui.feice.mochi.basic.MochiBarGroupDropdownItem
 import ui.feice.mochi.basic.MochiButtonDefaults
-import ui.feice.mochi.basic.MochiDropdown
-import ui.feice.mochi.basic.MochiDropdownDefaults
 import ui.feice.mochi.basic.MochiEmptyState
 import ui.feice.mochi.basic.MochiItem
-import ui.feice.mochi.basic.MochiOpenMode
 import ui.feice.mochi.effect.content.MochiBlurCrossfade
 import ui.feice.mochi.effect.content.MochiBlurText
 import ui.feice.mochi.effect.mask.MochiSmoothGradient
@@ -201,8 +200,10 @@ fun GalleryPage(
 
     val pinchModifier = pinchMorphModifier(onPinch = handlePinch, onEnd = handlePinchEnd)
 
-    // ---------- 顶栏「⋯」菜单 ----------
-    var menuExpanded by remember { mutableStateOf(false) }
+    // ---------- 顶栏按钮组里当前展开的菜单 ----------
+    // 两颗按钮共用一个胶囊（MochiBarGroup），同一时刻只能有一个菜单接管这个胶囊，
+    // 所以不用两个独立的 Boolean：开一个就关掉另一个。
+    var openBarMenu by remember { mutableStateOf(GalleryBarMenu.None) }
 
     // 菜单里直接选档位：和双指走同一套形变，只是进度由动画推着走，
     // 而且可以从 1 列一路演到 3 列（跨两档），所以不经过 direction
@@ -348,121 +349,121 @@ fun GalleryPage(
             subtitle = titles.second,
             backgroundProgress = edgeProgress,
             actions = {
-                // 栏按钮的容器色 / 前景色，和 MochiBarIconDropdown 内部用的是同一份
+                // 栏按钮的前景色：组本身用 mochi 默认的胶囊配色（玻璃/纯色由主题决定），
+                // 但游戏图标是彩色位图以外的图标字体，得显式跟着前景色走，切换主题才不会掉色
                 val barColors = MochiButtonDefaults.barColors()
 
-                // ---------- 按游戏筛选 ----------
-                // 只有一项（只有「全部」）时没什么可筛的，按钮干脆不出现
-                if (filters.size > 1) {
-                    var filterExpanded by remember { mutableStateOf(false) }
-                    // filters 是 derivedStateOf 算出来的，同一份内容不会变引用，
-                    // 但语言切换之类的重组会重新进来一次，所以用它做 key 缓存菜单项。
-                    // MochiDropdown 要的是 ImmutableList，顺手转过去
-                    val filterItems = remember(filters) {
-                        filters.map { filter ->
-                            val key = filter.key
-                            // 每一行都给图标，否则「全部 / 系统 / 其他」这几行没有图标，
-                            // 文字会比带图标的那几行往左缩进一截，整个菜单看着是歪的。
-                            // 按钮上画的也是这份图标（见下面的按钮内容），选了哪项就长什么样。
-                            MochiItem(label = filter.label, icon = { tint -> FilterIcon(key, tint) })
-                        }.toImmutableList()
-                    }
-                    MochiDropdown(
-                        expanded = filterExpanded,
-                        onExpandedChange = { filterExpanded = it },
-                        items = filterItems,
-                        selectedIndex = filters.indexOfFirst { it.key == activeFilter },
-                        onItemClick = { index -> onSelectFilter(filters[index].key) },
-                        colors = MochiDropdownDefaults.iconDropdownColors(
-                            buttonColor = barColors.container,
-                            buttonContentColor = barColors.content,
-                        ),
-                        // Cover = 按钮原地变成面板，菜单把入口包住（iOS 的 ⋯ 菜单那种）。
-                        // 之前用 Detach（面板在按钮外长出来、中间连一段融球颈），
-                        // 会和顶栏按钮排成两坨，看着散；改成包裹式后入口和面板是同一个形状。
-                        behavior = MochiDropdownDefaults.iconBehavior(openMode = MochiOpenMode.Cover),
-                        // 游戏名普遍比「1 列 / 2 列」长得多，用 240dp 让标题基本能整行放下
-                        menuWidth = 240.dp,
-                        buttonPadding = PaddingValues(0.dp),
-                        buttonMinWidth = MochiButtonDefaults.BarItemSize,
-                        buttonMinHeight = MochiButtonDefaults.BarItemSize,
-                    ) {
-                        // 按钮图标 = 当前选中项的图标，一眼看出筛的是哪一组；
-                        // 「全部」没有专属图标，退回最初的漏斗（表示这里能展开筛选）；
-                        // 换选项时和标题一样做模糊替换，不硬切
-                        MochiBlurCrossfade(activeFilter) { key ->
-                            if (key == null) {
-                                MochiIonicon("funnel", size = 22.dp, contentDescription = "按游戏筛选")
-                            } else {
-                                FilterIcon(key, barColors.content)
+                // 两颗按钮改成共用一个胶囊（mochi demo 的「导航 → 共享顶栏按钮 → 收件箱 →
+                // 顶栏 → 分享/菜单按钮」里 ShareMoreGroup 那一档）：组内每项占一格，
+                // 按任意一格整块胶囊一起发光、跟手形变，菜单也从整块胶囊长出来。
+                MochiBarGroup {
+                    // ---------- 按游戏筛选 ----------
+                    // 只有一项（只有「全部」）时没什么可筛的，这一格干脆不出现，
+                    // 组里就只剩「更多」一格
+                    if (filters.size > 1) {
+                        // filters 是 derivedStateOf 算出来的，同一份内容不会变引用，
+                        // 但语言切换之类的重组会重新进来一次，所以用它做 key 缓存菜单项。
+                        // 组内菜单项要的是 ImmutableList，顺手转过去
+                        val filterItems = remember(filters) {
+                            filters.map { filter ->
+                                val key = filter.key
+                                // 每一行都给图标，否则「全部 / 系统 / 其他」这几行没有图标，
+                                // 文字会比带图标的那几行往左缩进一截，整个菜单看着是歪的。
+                                // 按钮上画的也是这份图标（见下面的按钮内容），选了哪项就长什么样。
+                                MochiItem(label = filter.label, icon = { tint -> FilterIcon(key, tint) })
+                            }.toImmutableList()
+                        }
+                        MochiBarGroupDropdownItem(
+                            // 两个菜单共用一份状态：展开一个时另一个必须收起，
+                            // 否则它们会同时抢着把同一个胶囊变成面板
+                            expanded = openBarMenu == GalleryBarMenu.Filter,
+                            onExpandedChange = { expanded ->
+                                openBarMenu = if (expanded) GalleryBarMenu.Filter else GalleryBarMenu.None
+                            },
+                            items = filterItems,
+                            selectedIndex = filters.indexOfFirst { it.key == activeFilter },
+                            onItemClick = { index ->
+                                openBarMenu = GalleryBarMenu.None
+                                onSelectFilter(filters[index].key)
+                            },
+                        ) {
+                            // 按钮图标 = 当前选中项的图标，一眼看出筛的是哪一组；
+                            // 「全部」没有专属图标，退回最初的漏斗（表示这里能展开筛选）；
+                            // 换选项时和标题一样做模糊替换，不硬切。
+                            // 注意组内菜单的宽度由 mochi 固定成 IconMenuWidth（220dp），
+                            // 不再单独给筛选菜单设 240dp，过长的游戏名会由菜单自己省略
+                            MochiBlurCrossfade(activeFilter) { key ->
+                                if (key == null) {
+                                    MochiIonicon(
+                                        "funnel",
+                                        size = 22.dp,
+                                        tint = barColors.content,
+                                        contentDescription = "按游戏筛选",
+                                    )
+                                } else {
+                                    FilterIcon(key, barColors.content)
+                                }
                             }
                         }
                     }
-                }
 
-                // ---------- 更多（媒体类型 + 列数）----------
-                // 不用 MochiBarIconDropdown 是因为它只能给一组固定项，这里要自己拼菜单
-                // （媒体类型 + 列数两段、只有一个打勾位、按钮图标跟着媒体过滤走），
-                // 所以用底层的 MochiDropdown。外观尺寸仍按顶栏按钮的规格传。
-                // 菜单分两段：前 3 项媒体类型平铺（全部 / 图片 / 视频），后 3 项是列数。
-                // 一个 dropdown 只有一个打勾位（selectedIndex），留给列数；媒体段的当前档
-                // 用实心图标 + 主题色自己标记，和列数右边的勾不打架。
-                val menuItems = remember(mediaFilter) {
-                    val mediaItems = MEDIA_MENU_ENTRIES.mapIndexed { index, (_, label, iconName) ->
-                        val selected = mediaFilter.ordinal == index
-                        MochiItem(
-                            label = label,
-                            icon = { tint ->
-                                MochiIonicon(
-                                    iconName,
-                                    size = ICON_SIZE,
-                                    // 当前档用实心 + 主题色标出来；颜色在绘制时读，主题切换自然跟上
-                                    tint = if (selected) MochiTheme.colorScheme.primary else tint,
-                                    style = if (selected) MochiIconStyle.Filled else MochiIconStyle.Outline,
-                                )
-                            },
-                        )
-                    }
-                    (mediaItems + COLUMN_MENU_ITEMS).toImmutableList()
-                }
-                MochiDropdown(
-                    expanded = menuExpanded,
-                    onExpandedChange = { menuExpanded = it },
-                    items = menuItems,
-                    // 勾打在列数项上：媒体占 index 0..2，第 n 列在 index (n + 2)
-                    selectedIndex = columns + 2,
-                    onItemClick = { index ->
-                        if (index < MEDIA_MENU_ENTRIES.size) {
-                            onSelectMediaFilter(MediaFilter.entries[index])
-                        } else {
-                            // 媒体段占前 3 项，剩下第 0 项是「1 列」→ 列号 = 索引 − 3 + 1
-                            selectColumns(index - MEDIA_MENU_ENTRIES.size + 1)
+                    // ---------- 更多（媒体类型 + 列数）----------
+                    // 组内这一格用 MochiBarGroupDropdownItem 而不是 MochiBarIconDropdown：
+                    // 后者只能给一组固定项，这里要自己拼两段菜单（媒体类型 + 列数）、
+                    // 只有一个打勾位，按钮图标还得跟着媒体过滤走。
+                    // 菜单分两段：前 3 项媒体类型平铺（全部 / 图片 / 视频），后 3 项是列数。
+                    // 一个 dropdown 只有一个打勾位（selectedIndex），留给列数；媒体段的当前档
+                    // 用实心图标 + 主题色自己标记，和列数右边的勾不打架。
+                    val menuItems = remember(mediaFilter) {
+                        val mediaItems = MEDIA_MENU_ENTRIES.mapIndexed { index, (_, label, iconName) ->
+                            val selected = mediaFilter.ordinal == index
+                            MochiItem(
+                                label = label,
+                                icon = { tint ->
+                                    MochiIonicon(
+                                        iconName,
+                                        size = ICON_SIZE,
+                                        // 当前档用实心 + 主题色标出来；颜色在绘制时读，主题切换自然跟上
+                                        tint = if (selected) MochiTheme.colorScheme.primary else tint,
+                                        style = if (selected) MochiIconStyle.Filled else MochiIconStyle.Outline,
+                                    )
+                                },
+                            )
                         }
-                    },
-                    colors = MochiDropdownDefaults.iconDropdownColors(
-                        buttonColor = barColors.container,
-                        buttonContentColor = barColors.content,
-                    ),
-                    // Cover = 包裹式：按下后这颗按钮自己张成面板，菜单整个包住入口，
-                    // 不再像 Detach 那样在按钮外侧另起一块（那种会多出一个融球颈、和排边的按钮错位）
-                    behavior = MochiDropdownDefaults.iconBehavior(openMode = MochiOpenMode.Cover),
-                    menuWidth = MochiDropdownDefaults.IconMenuWidth,
-                    buttonPadding = PaddingValues(0.dp),
-                    buttonMinWidth = MochiButtonDefaults.BarItemSize,
-                    buttonMinHeight = MochiButtonDefaults.BarItemSize,
-                ) {
-                    // 按钮图标跟着媒体过滤走：全是「⋯」，仅图片 / 仅视频换成对应图标，
-                    // 和菜单里实心高亮的那一项呼应；切换时模糊替换，不硬切
-                    MochiBlurCrossfade(mediaFilter) { media ->
-                        MochiIonicon(
-                            when (media) {
-                                MediaFilter.Images -> "image"
-                                MediaFilter.Videos -> "videocam"
-                                MediaFilter.All -> "ellipsis-vertical"
-                            },
-                            size = 22.dp,
-                            contentDescription = "更多设置",
-                        )
+                        (mediaItems + COLUMN_MENU_ITEMS).toImmutableList()
+                    }
+                    MochiBarGroupDropdownItem(
+                        expanded = openBarMenu == GalleryBarMenu.More,
+                        onExpandedChange = { expanded ->
+                            openBarMenu = if (expanded) GalleryBarMenu.More else GalleryBarMenu.None
+                        },
+                        items = menuItems,
+                        // 勾打在列数项上：媒体占 index 0..2，第 n 列在 index (n + 2)
+                        selectedIndex = columns + 2,
+                        onItemClick = { index ->
+                            openBarMenu = GalleryBarMenu.None
+                            if (index < MEDIA_MENU_ENTRIES.size) {
+                                onSelectMediaFilter(MediaFilter.entries[index])
+                            } else {
+                                // 媒体段占前 3 项，剩下第 0 项是「1 列」→ 列号 = 索引 − 3 + 1
+                                selectColumns(index - MEDIA_MENU_ENTRIES.size + 1)
+                            }
+                        },
+                    ) {
+                        // 按钮图标跟着媒体过滤走：全是「⋯」，仅图片 / 仅视频换成对应图标，
+                        // 和菜单里实心高亮的那一项呼应；切换时模糊替换，不硬切
+                        MochiBlurCrossfade(mediaFilter) { media ->
+                            MochiIonicon(
+                                when (media) {
+                                    MediaFilter.Images -> "image"
+                                    MediaFilter.Videos -> "videocam"
+                                    MediaFilter.All -> "ellipsis-vertical"
+                                },
+                                size = 22.dp,
+                                tint = barColors.content,
+                                contentDescription = "更多设置",
+                            )
+                        }
                     }
                 }
             },
@@ -667,6 +668,14 @@ private fun formatGalleryDate(item: GalleryItem): String {
         "${dateTime.year}年$monthDay"
     }
 }
+
+/**
+ * 相册顶栏那一组按钮里当前展开的是哪个菜单。
+ *
+ * 两颗按钮共用一个 MochiBarGroup 胶囊，展开菜单时整个胶囊会被菜单接管，
+ * 所以同一时刻只允许一个菜单展开；用 enum 而不是两个 Boolean，省得两边同时为 true。
+ */
+private enum class GalleryBarMenu { None, Filter, More }
 
 /** 顶栏渐变里「保持全不透」的顶部占比：再往下才淡出。调大 = 实色往下多延伸一点。 */
 private const val SOLID_TOP_FRACTION = 0.55f
