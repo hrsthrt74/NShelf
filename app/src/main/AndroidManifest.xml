@@ -116,9 +116,17 @@
           入口 Activity 挂启动画面主题：进程一起来就由系统画出「logo + 纯底色」，
           撤不撤由 MainActivity 里的 setKeepOnScreenCondition 决定（见 MainActivity）。
           换成正式主题靠启动主题里的 postSplashScreenTheme，不用在这里再写一份。
+
+          configChanges 里放的是「转屏幕」这一类变更：图片预览页可以手动把屏幕转过去
+          （顶栏那个旋转按钮），不接管的话每转一次 Activity 都要销毁重建一遍 ——
+          正在看的那张要重新解码、播放中的录像会断、面板高度得重量、转场动画也会被打断。
+          接管之后 Compose 直接按新尺寸重排，LocalConfiguration / WindowInsets 都会跟着更新，
+          ScreenCorners 这些按 orientation 取值的逻辑照样能收到通知。
+          只接管朝向相关的这几项，明暗模式（uiMode）仍然走重建：那一路本来就该重来一遍。
         -->
         <activity
             android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:exported="true"
             android:label="@string/app_name"
             android:theme="@style/Theme.NShelf.Splash"

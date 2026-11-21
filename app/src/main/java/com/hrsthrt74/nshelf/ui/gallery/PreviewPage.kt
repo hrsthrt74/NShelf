@@ -8,6 +8,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.content.res.Configuration
 import android.provider.MediaStore
 import android.text.format.DateUtils
 import android.text.format.Formatter
@@ -86,6 +87,7 @@ import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -96,6 +98,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.core.graphics.drawable.toBitmap
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.hrsthrt74.nshelf.data.GalleryImageCache
 import com.hrsthrt74.nshelf.data.GalleryItem
 import com.hrsthrt74.nshelf.data.decodeUri
@@ -113,6 +117,10 @@ import me.saket.telephoto.zoomable.ZoomableContentLocation
 import me.saket.telephoto.zoomable.rememberZoomableState
 import me.saket.telephoto.zoomable.zoomable
 import ui.feice.mochi.basic.MochiAlign
+import ui.feice.mochi.basic.MochiBarGroup
+import ui.feice.mochi.basic.MochiBarGroupDropdownItem
+import ui.feice.mochi.basic.MochiBarGroupItem
+import ui.feice.mochi.basic.MochiBarIconButton
 import ui.feice.mochi.basic.MochiBottomToolbar
 import ui.feice.mochi.basic.MochiButtonDefaults
 import ui.feice.mochi.basic.MochiConfirmationDialogBox
@@ -156,6 +164,18 @@ private val DISMISS_DRAG_THRESHOLD = 140.dp
 
 /** 下滑关闭：或者往下甩过这个速度（dp/s）。 */
 private val DISMISS_FLING_VELOCITY = 900.dp
+
+/**
+ * 横屏时顶栏离屏幕上边缘留的那一点空。
+ *
+ * 竖屏时这条空档由状态栏提供（[MochiTitleBar] 内部就是 `statusBarsPadding()`）；
+ * 横屏把状态栏收起来之后（见 [LandscapeStatusBar]）那个 padding 变成 0，
+ * 整条栏就贴到屏幕边上了 —— 44dp 的圆按钮上半圈看着像被切掉一块。
+ *
+ * 直接取和左右边距同一个值（[MochiButtonDefaults.BarHorizontalPadding]）：栏里的内容离四个边一样远，
+ * 看着才是「一整条栏」，而不是左右有余量、上下贴边。mochi 哪天调了这个值，这里也跟着走。
+ */
+private val LANDSCAPE_TOP_GAP = MochiButtonDefaults.BarHorizontalPadding
 
 /** 信息面板占「顶栏以下」空间的比例：剩下的留给图片，三段各占各的位置。 */
 private const val INFO_PANEL_HEIGHT_RATIO = 0.55f
@@ -242,9 +262,54 @@ fun PreviewPage(
 
     val context = LocalContext.current
     val density = LocalDensity.current
+    // 横屏：宽比高长。这里读系统配置的朝向 —— 和下面 BoxWithConstraints 量出来的尺寸同源，
+    // 但状态栏的隐藏必须在布局之前就定下来（它会改变顶栏拿到的高度），所以得在这儿就算出来
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     // 信息面板要从顶栏下边缘铺到底，得知道顶栏占了多少（状态栏 + 栏本身）
     val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+
+    // ---------- 旋转屏幕 ----------
+    // 系统那个「自动旋转」开关决定按钮画成什么样子（一把锁，还是带动画方向的手机），
+    // 它不在本进程里，也不会有回调送上门，只能自己盯着（见 rememberSystemAutoRotate）
+    val systemAutoRotate = rememberSystemAutoRotate()
+    // 本页临时决定的方向。用 remember 而不是 rememberSaveable，是故意的：
+    // - Manifest 里给 MainActivity 配了 configChanges，转屏幕不会重建这一页，remember 就够留住它；
+    // - 记住它反而会出错：离开这一页时会把方向还给系统（见下面的 DisposableEffect），
+    //   页面的可保存状态却还留着上一轮的「强制横屏」—— 再进来时图标说横屏、屏幕却是竖的
+    var rotation by remember { mutableStateOf(PreviewRotation.FollowSystem) }
+    // 方向只能通过 Activity 的 requestedOrientation 施加：Compose 里没有第二个入口
+    val hostActivity = remember(context) { context.findActivityOrNull() }
+
+    // 系统那边动了「自动旋转」，本页原先的临时决定就该跟着作废 —— 否则会卡在一个谁都说不清的状态里：
+    //   - 系统放开了自由转，本页却还强制着横屏：用户转手机没反应，图标还一直指着反方向；
+    //   - 系统把方向钉住了，本页再「临时锁」一遍：同一件事做两次，图标却显示成另一个意思。
+    // 两种情况都退回「跟随系统」。这里必须真的写回 Activity，只改状态的话屏幕还钉在原处，图标就和实际对不上了
+    LaunchedEffect(systemAutoRotate) {
+        val forced = rotation == PreviewRotation.ForcedPortrait || rotation == PreviewRotation.ForcedLandscape
+        if ((systemAutoRotate && forced) || (!systemAutoRotate && rotation == PreviewRotation.Locked)) {
+            rotation = PreviewRotation.FollowSystem
+            hostActivity?.applyPreviewRotation(PreviewRotation.FollowSystem)
+        }
+    }
+
+    // 离开这一页就把方向还给系统：不然退回图库 / 设置时整个 App 还钉在横屏，
+    // 网格横着铺一屏，缩略图全变形。
+    //
+    // 时机放在 onDispose，而不是「按下返回的那一刻」：mochi 的 pop 转场是整页缩回来源格子，
+    // 转场跑到一半改屏幕方向，那一整套缩放和位移会按新尺寸重排，动画要跳一下。
+    // 等这一页真正移出组合再还原，代价只是退回图库后头一帧左右还按横屏铺着
+    //
+    // 先看 isChangingConfigurations：Manifest 里那条 configChanges 决定了现在转屏幕不会重建这一页，
+    // 但万一以后有人把它去掉，转屏幕就成了「销毁重建」，onDispose 也会跑一次 —— 那不是离开，
+    // 新起来的 Activity 还要接着用这个方向，还原等于自己把自己转回去
+    DisposableEffect(hostActivity) {
+        onDispose {
+            if (hostActivity?.isChangingConfigurations != true) {
+                hostActivity?.applyPreviewRotation(PreviewRotation.FollowSystem)
+            }
+        }
+    }
     // 面板高度由内容决定（一级和二级菜单条目数不同），量出来再回填。
     // 收起动画、手势换算、图片上推量都用这个值，所以一开始先给个偏大的估算
     var panelPx by remember {
@@ -450,6 +515,8 @@ fun PreviewPage(
     )
     // 背景变黑后系统栏那一排图标得跟着换浅色，否则浅色主题下直接看不见
     ImmersiveSystemBars(dark = immersive)
+    // 横屏时状态栏整个收起来：横屏最缺的就是高度，那一条正好是白送的
+    LandscapeStatusBar(hide = isLandscape)
 
     BoxWithConstraints(
         Modifier
@@ -503,12 +570,103 @@ fun PreviewPage(
     ) {
         // 页面可用高度先存下来：更深的 lambda 里接收者会被内层 Box 抢走，那时候读不到 maxHeight
         val availableHeight = maxHeight
+        // 顶栏整体占多高：状态栏 + 栏本身 + 横屏时补的那点上边距。
+        // 横屏把状态栏收起来了，topInset 是 0，那 8dp 得自己算进来 —— 不然图片区和信息面板
+        // 都会以为顶栏比实际矮，升起来的时候正好压住顶栏的下沿
+        val titleBarSpace = topInset + MochiTitleBarDefaults.Height +
+            (if (isLandscape) LANDSCAPE_TOP_GAP else 0.dp)
         // 三段式里中间那段的信息面板高度：顶栏以下的空间分给它 55%，剩下的留给图片
-        val infoPanelHeight = ((availableHeight - topInset - MochiTitleBarDefaults.Height) * INFO_PANEL_HEIGHT_RATIO)
+        val infoPanelHeight = ((availableHeight - titleBarSpace) * INFO_PANEL_HEIGHT_RATIO)
             .coerceAtLeast(0.dp)
         val infoPanelHeightPx = with(density) { infoPanelHeight.toPx() }
-        // 顶栏整体占的高度（状态栏 + 栏本身）：图片区收缩时要让开这一段
-        val topBarHeightPx = with(density) { (topInset + MochiTitleBarDefaults.Height).toPx() }
+        // 图片区收缩时要让开的就是上面那一段
+        val topBarHeightPx = with(density) { titleBarSpace.toPx() }
+
+        // ---------- 顶栏 / 底栏共用的那几个操作 ----------
+        // 分享、删除、更多：竖屏排在底栏的胶囊里，横屏搬进顶栏的按钮组。位置和长相都不一样，
+        // 但按下去之后干的事必须完全一样，所以动作先在这里做成一份，两边各自摆自己的样子
+        val onShareAction: () -> Unit = {
+            // 只是「按下去了」的确认，不预告任何结果：面板升起是紧接着的视觉回执
+            haptics.confirm()
+            panelKind = PreviewPanel.Share
+            settleTo(1f)
+        }
+        val onDeleteExpandedChange: (Boolean) -> Unit = { expanded ->
+            if (expanded) {
+                // 「删除」那一格本身不是 clickable（点击由确认列接管），所以震动挂在这里：
+                // 展开 = 用户刚刚点下去
+                haptics.confirm()
+                deleteTarget = items.getOrNull(pagerState.currentPage)
+            }
+            deleteMenuExpanded = expanded
+        }
+        val onMoreExpandedChange: (Boolean) -> Unit = { expanded ->
+            // 同「删除」：这一格的点击由下拉接管，展开时才震，收起来（含点外面关掉）不震
+            if (expanded) haptics.confirm()
+            moreExpanded = expanded
+        }
+        val onMoreItemClick: (Int) -> Unit = { index ->
+            val item = currentItem
+            if (item != null) {
+                when {
+                    index == 0 -> openWithOtherApp(context, item)
+                    // 视频没有「复制」那一项，索引 1 直接就是「视频信息」
+                    index == 1 && !item.isVideo -> {
+                        // 拷完再提示；失败（读不出来 / FileProvider 出问题）就安静地什么都不说
+                        scope.launch {
+                            if (copyImageToClipboard(context, item)) onToast("已复制图片")
+                        }
+                    }
+
+                    else -> {
+                        // 「图片信息」和分享走同一个底部面板，只是内容换成信息行
+                        moreExpanded = false
+                        moreMenuMounted = false
+                        panelKind = PreviewPanel.Info
+                        // 信息面板比分享面板高得多：先把高度估算改成它的大小，
+                        // 否则升起的第一帧还按分享面板的高度算，会在屏幕下缘露出一块
+                        panelPx = infoPanelHeightPx
+                        settleTo(1f)
+                    }
+                }
+            }
+        }
+        // 删除的确认列：「移到回收站 / 取消」这两项横竖两处共用，
+        // 每次重组重建这个小列表不影响什么（MochiConfirmationDialogBox 内部照菜单项逐个比）
+        val deleteActions = persistentListOf(
+            MochiDialogAction("移到回收站", MochiDialogActionRole.Destructive) {
+                val target = deleteTarget
+                deleteTarget = null
+                if (target != null) moveToTrash(target)
+            },
+            MochiDialogAction("取消", MochiDialogActionRole.Cancel) {
+                deleteTarget = null
+            },
+        )
+
+        // 旋转按钮此刻的样子：图标和文案都取决于「现在是什么状态」，点一下走到下一个状态。
+        // onRotate 里读 isLandscape / rotation，每次重组都是新的 lambda，不会拿到上一帧的旧值
+        val rotationIcon = rotation.iconFor(systemAutoRotate)
+        val rotationLabel = rotation.labelFor(isLandscape, systemAutoRotate)
+        val onRotate: () -> Unit = {
+            val activity = hostActivity
+            // 拿不到 Activity 就没法真的转（正常情况下不会）：那就连图标都不该变，
+            // 否则会出现「按钮说已经锁上了、屏幕却还能随便转」这种对不上的状态
+            if (activity != null) {
+                // 和底栏那几个按钮同一套触感
+                haptics.confirm()
+                val previous = rotation
+                val nextRotation = rotation.next(isLandscape, systemAutoRotate)
+                rotation = nextRotation
+                activity.applyPreviewRotation(nextRotation)
+                // 锁定 / 解锁要说一声：屏幕上没有任何东西能表示「方向被按住了」，
+                // 全靠图标那一把锁，嘴上再确认一句更踏实。转向不提示 —— 屏幕转过去本身就是最清楚的反馈
+                when {
+                    nextRotation == PreviewRotation.Locked -> onToast("方向已锁定")
+                    previous == PreviewRotation.Locked -> onToast("方向锁定已解除")
+                }
+            }
+        }
 
         // ---------- 图片区 ----------
         // 分享面板升起时把图片整体上推（上推半个面板高，视觉上像被面板托起来），尺寸不变；
@@ -608,9 +766,53 @@ fun PreviewPage(
         ) {
             MochiTitleBar(
                 title = "${pagerState.currentPage + 1} / ${items.size}",
+                // 横屏时把栏的内容往下推一点：mochi 的栏内边距全靠 statusBarsPadding，
+                // 状态栏一收就归零了，整条栏会贴在屏幕边上（见 LANDSCAPE_TOP_GAP）。
+                //
+                // 底色必须写在 padding **前面**：背景按修饰符链从外往内画，写在前面的
+                // 画的是「含 padding 的整块」，于是从屏幕顶边一路铺到栏底，
+                // 不会在顶上留出一条透出图片的缝。竖屏不给，那段由状态栏自己占
+                modifier = if (isLandscape) {
+                    Modifier
+                        .background(MochiDefaults.groupedBackground())
+                        .padding(top = LANDSCAPE_TOP_GAP)
+                } else {
+                    Modifier
+                },
                 // 副标题不要文件名了，改成这张图的完整时间：文件名在「信息」面板里看得更清楚
                 subtitle = currentItem?.let { formatFullTime(context, it.dateAdded * 1000L) },
                 navigationIcon = { MochiBackButton(history = { "图库" }) },
+                actions = {
+                    // 旋转按钮自己站一颗：竖屏时右边就它一个，横屏时它和下面那组操作分开 ——
+                    // 它管的是「这块画面怎么摆」，分享 / 删除 / 更多管的是「拿这张图做什么」，
+                    // 混进同一枚胶囊会让人以为它们是一套东西
+                    MochiBarIconButton(
+                        onClick = onRotate,
+                        // 拿不到宿主 Activity 就没法转（正常情况下不会），别让按钮点了没反应
+                        enabled = hostActivity != null,
+                    ) {
+                        MochiIonicon(
+                            name = rotationIcon,
+                            size = 22.dp,
+                            contentDescription = rotationLabel,
+                        )
+                    }
+                    if (isLandscape) {
+                        // 横屏：底栏那一条没地方待了（屏幕本来就矮），整组搬进顶栏 ——
+                        // 三格共用一枚胶囊，贴屏幕右边缘收尾，和左边的返回按钮一左一右撑住顶栏
+                        PreviewActionGroup(
+                            onShare = onShareAction,
+                            deleteExpanded = deleteMenuExpanded,
+                            onDeleteExpandedChange = onDeleteExpandedChange,
+                            deleteActions = deleteActions,
+                            moreExpanded = moreExpanded,
+                            onMoreExpandedChange = onMoreExpandedChange,
+                            moreItems = moreItems,
+                            onMoreItemClick = onMoreItemClick,
+                            moreMounted = moreMenuMounted,
+                        )
+                    }
+                },
                 backgroundProgress = { 1f },
             )
         }
@@ -643,138 +845,84 @@ fun PreviewPage(
                     exit = fadeOut(tween(durationMillis = 120)) + shrinkVertically(tween(durationMillis = 160)),
                 ) {
                     // AnimatedVisibility 的 content 是叠着放的（多个子项会重叠），所以间距
-                    // 用 padding 而不是再塞一个 Spacer —— 底部那 8dp 是它和操作栏之间的那条缝
+                    // 用 padding 而不是再塞一个 Spacer —— 底部那 8dp 是它和操作栏之间的那条缝。
+                    //
+                    // 横屏没有操作栏兜底，底边直接就是屏幕：系统导航栏那一段得自己补回来，
+                    // 否则手势条会压在进度条上（竖屏时这段由下面的 MochiBottomToolbar 给）
                     VideoControlBar(
                         state = videoState,
                         onScrubChange = { videoScrubbing = it },
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                        modifier = Modifier.padding(
+                            start = 16.dp,
+                            end = 16.dp,
+                            bottom = if (isLandscape) navBottom + 8.dp else 8.dp,
+                        ),
                     )
                 }
 
-                MochiBottomToolbar(
-                    // 看图上没有可滚动的内容，不需要栏自带的那条往上渐隐底色
-                    edgeColor = Color.Transparent,
-                ) {
-                    Spacer(Modifier.weight(1f))
-                    // 图标下面带文字（iOS 相册那种），所以不用固定高度的 MochiBarGroup，
-                    // 自己拼一个胶囊：底色仍是栏按钮那套，跟着主题 / 玻璃走
-                    Row(
-                        modifier = Modifier
-                            .clip(MochiCapsule)
-                            .background(MochiButtonDefaults.barColors().container)
-                            // 两端多留一点：第一格和最后一格的按压区不贴着胶囊边
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                // 横屏时这一条整个让出来：操作栏已经搬进顶栏（见 MochiTitleBar 的 actions）。
+                // 屏幕本来就不高，省下这一条画面能多露一截；图片页在横屏下于是没有任何底栏，
+                // 画面一直铺到屏幕下缘
+                if (!isLandscape) {
+                    MochiBottomToolbar(
+                        // 看图上没有可滚动的内容，不需要栏自带的那条往上渐隐底色
+                        edgeColor = Color.Transparent,
                     ) {
-                    PreviewActionItem(
-                        label = "分享",
-                        icon = "share",
-                        onClick = {
-                            // 只是「按下去了」的确认，不预告任何结果：面板升起是紧接着的视觉回执
-                            haptics.confirm()
-                            panelKind = PreviewPanel.Share
-                            settleTo(1f)
-                        },
-                    )
-                        // 「删除」自己不是按钮：点击从这一格长出一列操作确认（iOS 26 那种），
-                        // 危险项标红、取消在最后，点外面就是取消
-                        MochiConfirmationDialogBox(
-                            expanded = deleteMenuExpanded,
-                        onExpandedChange = { expanded ->
-                            if (expanded) {
-                                // 「删除」这一格本身不是 clickable（点击由这个确认列接管），
-                                // 所以震动挂在这里：展开 = 用户刚刚点下去
-                                haptics.confirm()
-                                deleteTarget = items.getOrNull(pagerState.currentPage)
-                            }
-                            deleteMenuExpanded = expanded
-                        },
-                            actions = persistentListOf(
-                                MochiDialogAction("移到回收站", MochiDialogActionRole.Destructive) {
-                                    val target = deleteTarget
-                                    deleteTarget = null
-                                    if (target != null) moveToTrash(target)
-                                },
-                                MochiDialogAction("取消", MochiDialogActionRole.Cancel) {
-                                    deleteTarget = null
-                                },
-                            ),
-                            title = "要移到回收站吗？",
-                            message = "30 天后自动清理，期间可以在系统相册里恢复。",
-                            colors = MochiDropdownDefaults.dropdownColors(
-                                buttonColor = Color.Transparent,
-                                buttonContentColor = MochiButtonDefaults.barColors().content,
-                            ),
-                            behavior = MochiDropdownDefaults.iconBehavior(
-                                openMode = MochiOpenMode.Detach,
-                                align = MochiAlign.Center,
-                            ),
-                            buttonPadding = PaddingValues(0.dp),
-                            buttonMinHeight = 0.dp,
+                        Spacer(Modifier.weight(1f))
+                        // 图标下面带文字（iOS 相册那种），所以不用固定高度的 MochiBarGroup，
+                        // 自己拼一个胶囊：底色仍是栏按钮那套，跟着主题 / 玻璃走
+                        Row(
+                            modifier = Modifier
+                                .clip(MochiCapsule)
+                                .background(MochiButtonDefaults.barColors().container)
+                                // 两端多留一点：第一格和最后一格的按压区不贴着胶囊边
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            PreviewActionItem(label = "删除", icon = "trash", onClick = null)
-                        }
-                        // 「更多」自己不是按钮：点击交给 MochiDropdown，面板从这一格长出来。
-                        // 点掉菜单里的项之后先把下拉摘出组合（见 moreMenuMounted）：
-                        // 不摘的话那层窗口级的浮层会一直飘在升起的面板上
-                        if (moreMenuMounted) {
-                            MochiDropdown(
-                            expanded = moreExpanded,
-                            onExpandedChange = { expanded ->
-                                // 同「删除」：这一格的点击由下拉接管，展开时才震。
-                                // 只震打开那一下，收起来（含点外面关掉）不震
-                                if (expanded) haptics.confirm()
-                                moreExpanded = expanded
-                            },
-                                items = moreItems,
-                                onItemClick = { index ->
-                                    val item = currentItem
-                                    if (item != null) {
-                                        when {
-                                            index == 0 -> openWithOtherApp(context, item)
-                                            // 视频没有「复制」那一项，索引 1 直接就是「视频信息」
-                                            index == 1 && !item.isVideo -> {
-                                                // 拷完再提示；失败（读不出来 / FileProvider 出问题）就安静地什么都不说
-                                                scope.launch {
-                                                    if (copyImageToClipboard(context, item)) onToast("已复制图片")
-                                                }
-                                            }
-
-                                            else -> {
-                                                // 「图片信息」和分享走同一个底部面板，只是内容换成信息行
-                                                moreExpanded = false
-                                                moreMenuMounted = false
-                                                panelKind = PreviewPanel.Info
-                                                // 信息面板比分享面板高得多：先把高度估算改成它的大小，
-                                                // 否则升起的第一帧还按分享面板的高度算，会在屏幕下缘露出一块
-                                                panelPx = infoPanelHeightPx
-                                                settleTo(1f)
-                                            }
-                                        }
-                                    }
-                                },
-                                colors = MochiDropdownDefaults.dropdownColors(
-                                    buttonColor = Color.Transparent,
-                                    buttonContentColor = MochiButtonDefaults.barColors().content,
-                                ),
-                                behavior = MochiDropdownDefaults.iconBehavior(
-                                    openMode = MochiOpenMode.Detach,
-                                    align = MochiAlign.Center,
-                                ),
-                                menuWidth = 196.dp,
-                                buttonPadding = PaddingValues(0.dp),
-                                buttonMinWidth = 0.dp,
+                            PreviewActionItem(
+                                label = "分享",
+                                icon = "share",
+                                onClick = onShareAction,
+                            )
+                            // 「删除」自己不是按钮：点击从这一格长出一列操作确认（iOS 26 那种），
+                            // 危险项标红、取消在最后，点外面就是取消
+                            DeleteActionSlot(
+                                expanded = deleteMenuExpanded,
+                                onExpandedChange = onDeleteExpandedChange,
+                                actions = deleteActions,
+                                // 底栏这一格的高度由内容自己撑开（图标 + 一行字），不要按钮的最小高度
                                 buttonMinHeight = 0.dp,
                             ) {
-                                PreviewActionItem(label = "更多", icon = "ellipsis-horizontal", onClick = null)
+                                PreviewActionItem(label = "删除", icon = "trash", onClick = null)
                             }
-                        } else {
-                            // 下拉刚被摘掉、面板还在上面的时候这一格退化成静态格子：
-                            // 尺寸和样式一模一样，胶囊不会忽然少一格
-                            PreviewActionItem(label = "更多", icon = "ellipsis-horizontal", onClick = null)
+                            // 「更多」自己不是按钮：点击交给下拉，面板从这一格长出来。
+                            // 点掉菜单里的项之后先把下拉摘出组合（见 moreMenuMounted）：
+                            // 不摘的话那层窗口级的浮层会一直飘在升起的面板上
+                            if (moreMenuMounted) {
+                                MoreActionSlot(
+                                    expanded = moreExpanded,
+                                    onExpandedChange = onMoreExpandedChange,
+                                    items = moreItems,
+                                    onItemClick = onMoreItemClick,
+                                ) {
+                                    PreviewActionItem(
+                                        label = "更多",
+                                        icon = "ellipsis-horizontal",
+                                        onClick = null,
+                                    )
+                                }
+                            } else {
+                                // 下拉刚被摘掉、面板还在上面的时候这一格退化成静态格子：
+                                // 尺寸和样式一模一样，胶囊不会忽然少一格
+                                PreviewActionItem(
+                                    label = "更多",
+                                    icon = "ellipsis-horizontal",
+                                    onClick = null,
+                                )
+                            }
                         }
+                        Spacer(Modifier.weight(1f))
                     }
-                    Spacer(Modifier.weight(1f))
                 }
             }
         }
@@ -1007,6 +1155,38 @@ private fun dismissDragModifier(
 }
 
 /**
+ * 横屏时把状态栏收起来。
+ *
+ * 横屏本来就是「想把画面看大一点」，而横屏最缺的正是高度 —— 状态栏那一条是白送的。
+ * 收起来之后不用再补偿任何东西：[MochiTitleBar] 内部的 `statusBarsPadding()` 读的就是这个 inset，
+ * 系统不报状态栏的高度了，顶栏自己就贴到屏幕顶部；下面图片区、信息面板用的 [topInset] 同理。
+ *
+ * 没有把系统栏设成「永久隐藏」（`BEHAVIOR_SHOW_BARS_BY_SWIPE` 那种）：看时间、看电量还是偶尔要做的事，
+ * 手指从顶边往下划一下能临时叫出来，过一会儿自己再缩回去，这个分寸刚好。
+ *
+ * 转回竖屏、或者离开这一页时必须把状态栏叫回来 —— 否则图库页顶上会光秃秃的。
+ */
+@Composable
+private fun LandscapeStatusBar(hide: Boolean) {
+    val view = LocalView.current
+    DisposableEffect(view, hide) {
+        val controller = view.context.findActivityOrNull()
+            ?.window
+            ?.let { WindowCompat.getInsetsController(it, view) }
+        if (hide && controller != null) {
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.statusBars())
+        }
+        onDispose {
+            // 新建的组合一挂上就会先 dispose 掉旧的：hide 从 true 变成 false 时，
+            // 这里是「先叫回来」再按新状态什么都不做，同一帧里完成，看不到闪
+            controller?.show(WindowInsetsCompat.Type.statusBars())
+        }
+    }
+}
+
+/**
  * 沉浸看图时把状态栏 / 导航栏的图标换成浅色。
  *
  * 背景一旦变成纯黑，主题里那套「浅色主题用深色图标」就看不见了，所以这里临时接管一次：
@@ -1087,6 +1267,160 @@ private tailrec fun Context.findActivityOrNull(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivityOrNull()
     else -> null
+}
+
+/**
+ * 横屏时顶栏右侧那一组操作：分享 / 删除 / 更多。
+ *
+ * 转过方向之后底栏那一条没地方待了（横屏本来就矮），这三格搬进顶栏、共用一枚胶囊
+ * （[MochiBarGroup] 的规矩：几格挨在一起，底色只画一份），贴在屏幕右边缘收尾，
+ * 和左边的返回按钮一左一右把顶栏撑住。
+ *
+ * 旋转按钮不在这里 —— 它是单独一颗，见 MochiTitleBar 的 actions。
+ *
+ * @param moreMounted 「更多」的下拉还挂不挂着：点掉菜单里任何一项之后它会暂时被摘出组合
+ *   （见 PreviewPage 里的 moreMenuMounted），那段时间这一格退化成静态图标，胶囊不会忽然少一格
+ */
+@Composable
+private fun PreviewActionGroup(
+    onShare: () -> Unit,
+    deleteExpanded: Boolean,
+    onDeleteExpandedChange: (expanded: Boolean) -> Unit,
+    deleteActions: ImmutableList<MochiDialogAction>,
+    moreExpanded: Boolean,
+    onMoreExpandedChange: (expanded: Boolean) -> Unit,
+    moreItems: ImmutableList<MochiItem>,
+    onMoreItemClick: (index: Int) -> Unit,
+    moreMounted: Boolean,
+) {
+    MochiBarGroup {
+        MochiBarGroupItem(onClick = onShare) {
+            MochiIonicon(name = "share", size = 22.dp, contentDescription = "分享")
+        }
+        // 删除：外面套一列确认，和底栏那份是同一套
+        DeleteActionSlot(
+            expanded = deleteExpanded,
+            onExpandedChange = onDeleteExpandedChange,
+            actions = deleteActions,
+            // 和旁边几格一样高：栏按钮那个 44dp，矮一截会让胶囊看着缺角
+            buttonMinHeight = MochiButtonDefaults.BarItemSize,
+        ) {
+            BarIconCell(icon = "trash", label = "删除")
+        }
+        // 更多：用组里的下拉，菜单展开时整枚胶囊会变形成菜单（组自动让位）
+        if (moreMounted) {
+            MochiBarGroupDropdownItem(
+                expanded = moreExpanded,
+                onExpandedChange = onMoreExpandedChange,
+                items = moreItems,
+                onItemClick = onMoreItemClick,
+            ) {
+                MochiIonicon(name = "ellipsis-horizontal", size = 22.dp, contentDescription = "更多")
+            }
+        } else {
+            // 下拉被摘掉、面板正在升起的那一小会儿：画成静态格子，组的宽度不跳
+            BarIconCell(icon = "ellipsis-horizontal", label = "更多")
+        }
+    }
+}
+
+/**
+ * 「删除」那一格：点一下从格子上方长出一列确认（iOS 26 那种），危险项标红、取消在最后，
+ * 点外面就是取消。
+ *
+ * 横屏时这一格在顶栏、竖屏时在底栏。长出来的确认列、背后真正干的活（移到回收站）必须一模一样，
+ * 所以整套包在这里，只有「这一格长什么样」交给调用方（[content]）。
+ *
+ * @param buttonMinHeight 这一格的最小高度：底栏的格子由内容自己撑开（0dp），
+ *   顶栏的要和 44dp 的栏按钮对齐
+ */
+@Composable
+private fun DeleteActionSlot(
+    expanded: Boolean,
+    onExpandedChange: (expanded: Boolean) -> Unit,
+    actions: ImmutableList<MochiDialogAction>,
+    buttonMinHeight: Dp,
+    content: @Composable () -> Unit,
+) {
+    MochiConfirmationDialogBox(
+        expanded = expanded,
+        onExpandedChange = onExpandedChange,
+        actions = actions,
+        title = "要移到回收站吗？",
+        message = "30 天后自动清理，期间可以在系统相册里恢复。",
+        // 这一格自己不画底色：底栏那枚胶囊 / 顶栏那枚按钮组已经是底了
+        colors = MochiDropdownDefaults.dropdownColors(
+            buttonColor = Color.Transparent,
+            buttonContentColor = MochiButtonDefaults.barColors().content,
+        ),
+        // Detach：确认列在格子外面长出来，格子本身留在原位不被盖住
+        behavior = MochiDropdownDefaults.iconBehavior(
+            openMode = MochiOpenMode.Detach,
+            align = MochiAlign.Center,
+        ),
+        buttonPadding = PaddingValues(0.dp),
+        buttonMinHeight = buttonMinHeight,
+    ) {
+        content()
+    }
+}
+
+/**
+ * 「更多」那一格：点一下从格子上方长出一列菜单（用其他应用打开 / 复制到剪贴板 / 信息）。
+ *
+ * 和 [DeleteActionSlot] 同一套思路 —— 横竖两处共用这一份，只有格子的长相不同。
+ * 顶栏那边没用它：组里的下拉要用 [MochiBarGroupDropdownItem]，菜单展开时整组才能变形成菜单。
+ */
+@Composable
+private fun MoreActionSlot(
+    expanded: Boolean,
+    onExpandedChange: (expanded: Boolean) -> Unit,
+    items: ImmutableList<MochiItem>,
+    onItemClick: (index: Int) -> Unit,
+    content: @Composable () -> Unit,
+) {
+    MochiDropdown(
+        expanded = expanded,
+        onExpandedChange = onExpandedChange,
+        items = items,
+        onItemClick = onItemClick,
+        // 格子自己不画底色（底栏的胶囊已经是底），图标色跟栏按钮走
+        colors = MochiDropdownDefaults.dropdownColors(
+            buttonColor = Color.Transparent,
+            buttonContentColor = MochiButtonDefaults.barColors().content,
+        ),
+        behavior = MochiDropdownDefaults.iconBehavior(
+            openMode = MochiOpenMode.Detach,
+            align = MochiAlign.Center,
+        ),
+        menuWidth = 196.dp,
+        buttonPadding = PaddingValues(0.dp),
+        buttonMinWidth = 0.dp,
+        buttonMinHeight = 0.dp,
+    ) {
+        content()
+    }
+}
+
+/**
+ * 顶栏按钮组里的一格纯图标（横屏时「删除」「更多」退化成静态格子的那种情况也用它）。
+ *
+ * 尺寸严格对齐 [MochiBarGroupItem] 的 44dp 见方：组里混着下拉格的时候，
+ * 它不能比旁边几格瘦一圈，否则胶囊里的图标疏密不匀。
+ */
+@Composable
+private fun BarIconCell(icon: String, label: String) {
+    Box(
+        Modifier.size(MochiButtonDefaults.BarItemSize),
+        contentAlignment = Alignment.Center,
+    ) {
+        MochiIonicon(
+            name = icon,
+            size = 22.dp,
+            // 一格只有图标没有文字，读屏得靠这个描述
+            contentDescription = label,
+        )
+    }
 }
 
 /**
