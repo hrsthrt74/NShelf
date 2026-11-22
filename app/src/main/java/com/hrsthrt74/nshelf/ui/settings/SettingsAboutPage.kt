@@ -1,27 +1,82 @@
 package com.hrsthrt74.nshelf.ui.settings
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import com.hrsthrt74.nshelf.R
+import com.hrsthrt74.nshelf.data.AppIcon
+import ui.feice.mochi.basic.Text
 import ui.feice.mochi.list.MochiListRow
+import ui.feice.mochi.theme.MochiTheme
+import ui.feice.mochi.theme.prominent
 
 /**
  * 设置 → 关于页。
  *
- * 单独一个文件，虽然现在只有两行：这一页是以后「加东西」的地方——开源许可、反馈渠道、
+ * 单独一个文件，虽然内容不多：这一页是以后「加东西」的地方——开源许可、反馈渠道、
  * 检查更新之类都会往这里塞。放在外壳文件里的话，SettingsSheet.kt 会随着它一起长回去，
  * 拆分就白做了。
  */
 
 /**
- * 关于：版本 + 帮助入口。
+ * 关于页顶部那颗图标的边长。
+ *
+ * 比色卡里的 48dp 大一圈：这一页只有它一个视觉重心，太小会显得空。
+ */
+private val AboutIconSize = 72.dp
+
+/**
+ * 顶部图标的圆角。
+ *
+ * 跟着边长按比例走，和色卡那条曲率是同一个数：
+ *   13dp（48dp 图标）× 72 / 48 = 19.5dp
+ * 以后改 [AboutIconSize] 要一起重算，否则同一套图标在两页会显出两种圆角。
+ */
+private val AboutIconCorner = 19.5.dp
+
+/** 图标和名字之间：留出一道呼吸，别让名字贴着图标底边 */
+private val IconNameGap = 14.dp
+
+/** 名字和版本号之间：这两行是一句话，贴紧一点才读成一组 */
+private val NameVersionGap = 3.dp
+
+/**
+ * 封面卡片里上下的留白。
+ *
+ * 比列表行的 15dp 松一档：这张卡里放的是图标这种大块内容，按行高留白会显得内容快顶破卡片。
+ */
+private val AboutHeaderVerticalPadding = 20.dp
+
+/**
+ * 关于：图标 + 应用名 + 版本，下面接帮助入口。
+ *
+ * 顶部这一块是这一页的「封面」：一张**不带小标题**的分组卡片，里面居中竖排
+ * 图标 / 应用名 / 版本三行。以前是「关于」分组里一行「版本」——小标题、卡片框、
+ * 左边标题右边值，三样东西都在说同一件事，反而看不清这是个应用介绍。
+ *
+ * 图标用的是当前**已选中**的那套（[currentIcon]，由调用方从 PackageManager 读出来），
+ * 画法和「个性化」里的色卡共用 [AppIconFace]：用户刚在那儿选完，切回这一页看到的必须是同一张脸。
  *
  * 版本号每次进面板现读一次（`getPackageInfo` 走 binder，放在 remember 里只读一次）。
  * 帮助那一行不再另开一张帮助面板，而是让调用方在设置面板里推进一页
  * （内容仍是 `HelpSheet.kt` 里的 `HelpContent`，和传输页那颗「帮助」是同一份）。
  */
 @Composable
-internal fun AboutPage(onOpenHelp: () -> Unit) {
+internal fun AboutPage(
+    /** 当前正在用的桌面图标，和「个性化」页色卡里选中的是同一套 */
+    currentIcon: AppIcon,
+    onOpenHelp: () -> Unit,
+) {
     val context = LocalContext.current
     val version = remember(context) {
         runCatching {
@@ -30,11 +85,12 @@ internal fun AboutPage(onOpenHelp: () -> Unit) {
     }
 
     SettingsPageColumn {
-        SettingsSection(
-            title = "关于",
-        ) {
-            MochiListRow(title = "版本", value = version.ifEmpty { "—" })
+        // 封面卡片：不挂小标题（「关于」两个字已经在顶栏上了，再写一遍是重复的），
+        // 卡片本身留着——它和其它设置页用同一套容器，翻页、滚动时的节奏才对得上
+        SettingsSection(title = null) {
+            AboutHeader(icon = currentIcon, version = version)
         }
+
         SettingsSection(title = "帮助") {
             MochiListRow(
                 title = "如何发送截图？",
@@ -42,5 +98,46 @@ internal fun AboutPage(onOpenHelp: () -> Unit) {
                 chevron = true,
             )
         }
+    }
+}
+
+/**
+ * 关于页的封面：图标、应用名、「v1.0」竖排居中。
+ *
+ * 上下留得比列表行松（[AboutHeaderVerticalPadding]）：这一块里没有可点的东西，
+ * 按行高留白会显得卡片被内容顶满。
+ */
+@Composable
+private fun AboutHeader(icon: AppIcon, version: String) {
+    val cs = MochiTheme.colorScheme
+    val ts = MochiTheme.textStyles
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = AboutHeaderVerticalPadding),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        // 和色卡同一个画法，只是尺寸和圆角更大；不传底色/前景色就用枚举里那套
+        AppIconFace(
+            icon = icon,
+            modifier = Modifier.size(AboutIconSize),
+            corner = AboutIconCorner,
+        )
+        Spacer(Modifier.height(IconNameGap))
+        // 应用名：标题里字号最大的一档再压粗，和图标配起来才像「这是一个应用」
+        Text(
+            text = stringResource(R.string.app_name),
+            style = ts.titleLarge.prominent(),
+            color = cs.onSurface,
+        )
+        Spacer(Modifier.height(NameVersionGap))
+        // 版本：小字次要色，读起来是名字的注解而不是第二个标题。
+        // 前缀 v 恒带，版本号读不到时只留一个「—」，不显示成光秃秃的 v
+        Text(
+            text = "v" + version.ifEmpty { "—" },
+            style = ts.footnote,
+            color = cs.onSurfaceVariant,
+        )
     }
 }

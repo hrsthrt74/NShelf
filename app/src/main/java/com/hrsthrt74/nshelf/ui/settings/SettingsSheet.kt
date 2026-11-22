@@ -69,8 +69,9 @@ import ui.feice.mochi.theme.PaletteStyle
  * - 通用 → `SettingsGeneralPage.kt`
  * - 个性化 → `SettingsAppearancePage.kt`（配色 / 实验性）+ `SettingsIconSection.kt`（图标色卡）
  * - 使用统计 → `SettingsUsagePage.kt`（目前只有一张「省下的时间」卡片）
- * - 关于 → `SettingsAboutPage.kt`（里面的「如何发送截图」推进本面板内的帮助页，
- *   内容与传输页那张帮助面板共用 `HelpSheet.kt` 的 `HelpContent`）
+ * - 关于 → `SettingsAboutPage.kt`（顶部是当前图标 + 应用名 + 版本，不留分组标题；
+ *   里面的「如何发送截图」推进本面板内的帮助页，内容与传输页那张帮助面板共用
+ *   `HelpSheet.kt` 的 `HelpContent`）
  * - 公共件 → `SettingsCommon.kt`（分组容器、行尾分段控件）
  *
  * 这里只留「不管哪一页都要走一遍」的东西，所以改一页内容时基本不用打开这个文件。
@@ -176,6 +177,9 @@ fun SettingsSheet(
                         SettingsRoute.Usage -> UsagePage(transferCount = settings.transferCount)
 
                         SettingsRoute.About -> AboutPage(
+                            // 顶部那颗图标要和「个性化」色卡里选中的一致，
+                            // 所以把同一个 currentIcon 传进去（画法也共用 AppIconFace）
+                            currentIcon = currentIcon,
                             // 「如何发送截图？」不再另开一张帮助面板，就在设置面板里推进一页：
                             // 顶栏的关闭按钮就地变成返回，用户退一步还回到关于页
                             onOpenHelp = { nav.push(SettingsRoute.Help) },

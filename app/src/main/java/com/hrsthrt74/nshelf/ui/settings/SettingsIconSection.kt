@@ -43,6 +43,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hrsthrt74.nshelf.R
 import com.hrsthrt74.nshelf.data.AppIcon
@@ -60,6 +61,9 @@ import ui.feice.mochi.theme.MochiTheme
  *
  * 单独一个文件：它是一整套自洽的组件（滚动色卡 + 选中环 + 深浅切换），还带一组
  * 互相绑定的尺寸常量，混在页面文件里会把「这页怎么排」淹掉。
+ *
+ * 图标本体怎么画（[AppIconFace]）也放在这里：关于页顶部那颗图标和色卡里的是同一个东西，
+ * 只能有一份画法，否则两处一旦改漏就会长得不一样。
  */
 
 /**
@@ -96,12 +100,8 @@ private const val IconSelectedScale = 0.9f
  * 结构是「默认」永远钉在最前面，它不参与深浅切换（红底白图只有一套）；
  * 后面用一条竖线隔开五个色相，最后是多姿。所以一屏最多看到 7 个，不会把卡片撑爆。
  *
- * 这里画的是**假预览**，不是真的加载 adaptive-icon——`AdaptiveIconDrawable` 是 API 26 的
- * 运行时对象，`painterResource` 解析不了 `<adaptive-icon>` 这种 XML，硬加载会抛异常。
- * 所以预览用「背景色块 + 前景 vector」自己拼：好处是任何尺寸都清晰，
- * 加一套新图标也不用额外准备预览图，只要在 [AppIcon] 里补一行就行。
- *
- * 唯一的例外是多彩：它是位图（渐变画不出来），直接铺图。
+ * 图标本体交给 [AppIconFace] 画（关于页用的也是它），这里只多套一层选中环和下面的名字。
+ * 加一套新图标不用动这个文件 —— 只要在 [AppIcon] 里补一行。
  */
 @Composable
 internal fun IconSection(current: AppIcon, onSelect: (AppIcon) -> Unit) {
@@ -227,8 +227,6 @@ private fun IconSwatch(icon: AppIcon, selected: Boolean, onClick: () -> Unit) {
     val ink = MochiTheme.colorScheme.onSurface
     // 选中环用主题主色，和 MochiSeedSwatch 一致
     val ring = MochiTheme.colorScheme.primary
-    // 图标本体的圆角，和桌面上的 squircle 观感接近
-    val iconShape = MochiRoundedRectangle(IconShapeRadius)
 
     // 切换深浅时，同一个槽位的 icon 从 WhiteXxx 换成 BlackXxx，
     // 背景和前景各自插值，看起来就是「白底沉成黑底、图形同时提亮」，而不是硬切。
@@ -290,63 +288,22 @@ private fun IconSwatch(icon: AppIcon, selected: Boolean, onClick: () -> Unit) {
                         shape = MochiRoundedRectangle(IconRingRadius),
                     ),
             )
-            Box(
+            // 图标本体：底色 + 图形，和关于页顶部那颗是同一份画法（[AppIconFace]）。
+            // 选中的时候色块缩一点，让外环和它之间露出缝。
+            // 用 scale 而不是改 size：只走图层，不触发布局，动画期间不抖。
+            // 缩放量走 [IconSelectedScale]，和外环圆角那条公式是绑定的，改一个要改两个。
+            AppIconFace(
+                icon = icon,
                 modifier = Modifier
                     .size(IconSize)
-                    // 选中的时候色块缩一点，让外环和它之间露出缝。
-                    // 用 scale 而不是改 size：只走图层，不触发布局，动画期间不抖。
-                    // 缩放量走 [IconSelectedScale]，和外环圆角那条公式是绑定的，改一个要改两个。
-                    .scale(1f + (IconSelectedScale - 1f) * sel)
-                    .clip(iconShape)
-                    .background(bg)
-                    // 未选中时给一圈很淡的边：白底图标放在浅色卡片上本来就没边界，
-                    // 不描一下会糊成一片。选中时不画，避免和外环叠成双层框
-                    .then(
-                        if (selected) Modifier
-                        else Modifier.border(1.dp, ink.copy(alpha = 0.12f), iconShape),
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (icon.fgArgb == null) {
-                    // 多彩是整张位图，没法用 tint 上色，所以让白底版和黑底版互相淡入淡出。
-                    // 两张图都是不透明铺满的，交叉淡化时背景看起来就是白→黑的渐变。
-                    //
-                    // scale(1.5f) 不能省：位图里图形同样只占画布 43.7%，跟矢量一样要放大到 65%
-                    // 才和别的图标等大；放大的那部分是把白底/黑底撑出边界，反正外面有 clip 裁着，
-                    // 露出来的正好是色块本身。
-                    Crossfade(
-                        targetState = icon,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .scale(1.5f),
-                        // 和上面 animateColorAsState 用同一套时长 + 缓动，两条动画才会同时起步、
-                        // 同时收尾。Crossfade 默认是 300ms 线性，比 spring 慢，不同步很明显。
-                        animationSpec = tween(durationMillis = IconFadeMillis, easing = FastOutSlowInEasing),
-                        label = "iconBitmap",
-                    ) { target ->
-                        Image(
-                            painter = painterResource(bitmapRes(target)),
-                            contentDescription = null,
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Crop,
-                        )
-                    }
-                } else {
-                    // 所有单色前景共用 ic_fg_white 这一份白色图形，颜色交给 tint 给。
-                    // 好处是同一槽位换色时 tint 能连续插值；若每色一个 drawable，
-                    // 换的时候是整张图替换，只能硬切，做不出渐变。
-                    Image(
-                        painter = painterResource(R.drawable.ic_fg_white),
-                        contentDescription = null,
-                        // vector 里的图形只占画布 43.7%，而桌面上看到的是「图形 47dp / 可见区 72dp」≈ 65%，
-                        // 所以这里乘 1.5 让预览占比和真实图标一致，不然预览会显得比桌面上的小
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .scale(1.5f),
-                        colorFilter = ColorFilter.tint(fg),
-                    )
-                }
-            }
+                    .scale(1f + (IconSelectedScale - 1f) * sel),
+                corner = IconShapeRadius,
+                bg = bg,
+                fg = fg,
+                // 未选中时给一圈很淡的边：白底图标放在浅色卡片上本来就没边界，
+                // 不描一下会糊成一片。选中时不画，避免和外环叠成双层框
+                outline = if (selected) null else ink.copy(alpha = 0.12f),
+            )
         }
         Spacer(Modifier.height(6.dp))
         Text(
@@ -354,6 +311,87 @@ private fun IconSwatch(icon: AppIcon, selected: Boolean, onClick: () -> Unit) {
             style = MochiTheme.textStyles.footnote,
             color = ink.copy(alpha = if (selected) 1f else 0.55f),
         )
+    }
+}
+
+/**
+ * 应用图标的样子：圆角底色 + 居中放的图形。不带选中环、不带名字。
+ *
+ * 两个地方用它，而且是**故意共用**的：
+ * - 「个性化」里的色卡（[IconSwatch]）——用户在这里选图标
+ * - 「关于」页顶部——用户在这里确认「我现在用的是这个」
+ * 两处必须长得一模一样，所以缩图比例、位图淡入淡出这些细节只能在这里写一次。
+ *
+ * 画的仍然是**假预览**，不是真去加载 adaptive-icon：`AdaptiveIconDrawable` 是运行时对象，
+ * `painterResource` 解析不了 `<adaptive-icon>` 这种 XML，硬加载会抛异常。
+ * 所以用「背景色块 + 前景 vector」自己拼：任何尺寸都清晰，加一套新图标也不用准备预览图。
+ * 唯一的例外是多彩：它是位图（渐变画不出来），只能直接铺图。
+ *
+ * @param corner 圆角，由调用方按自己的尺寸给（曲率要跟着边长走，见 [IconShapeRadius] 那条注释）
+ * @param bg 底色。传动画值进来时，换图标会自己做颜色过渡
+ * @param fg 图形色。[AppIcon.Colorful] / [AppIcon.ColorfulDark] 是位图，用不到它
+ * @param outline 未选中时那圈很淡的描边色，null 表示不画
+ */
+@Composable
+internal fun AppIconFace(
+    icon: AppIcon,
+    modifier: Modifier = Modifier,
+    corner: Dp = IconShapeRadius,
+    bg: Color = Color(icon.bgArgb),
+    fg: Color = Color(icon.fgArgb ?: 0xFFFFFFFF),
+    outline: Color? = null,
+) {
+    // 圆角用 [MochiRoundedRectangle]（Kyant0/Capsule 的 G2 连续曲率），不是 `RoundedCornerShape`：
+    // 后者是普通圆弧，摆在 mochi 的其它控件旁边一眼就能看出曲率不一样
+    val shape = MochiRoundedRectangle(corner)
+
+    Box(
+        // 顺序不能换：先裁形状，再铺底色，最后描边（描边要压在底色上面才看得见）
+        modifier = modifier
+            .clip(shape)
+            .background(bg)
+            .then(if (outline == null) Modifier else Modifier.border(1.dp, outline, shape)),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (icon.fgArgb == null) {
+            // 多彩是整张位图，没法用 tint 上色，所以让白底版和黑底版互相淡入淡出。
+            // 两张图都是不透明铺满的，交叉淡化时背景看起来就是白→黑的渐变。
+            //
+            // scale(1.5f) 不能省：位图里图形同样只占画布 43.7%，跟矢量一样要放大到 65%
+            // 才和别的图标等大；放大的那部分是把白底/黑底撑出边界，反正外面有 clip 裁着，
+            // 露出来的正好是色块本身。
+            Crossfade(
+                targetState = icon,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .scale(1.5f),
+                // 和调用方的 animateColorAsState 用同一套时长 + 缓动，两条动画才会同时起步、
+                // 同时收尾。Crossfade 默认是 300ms 线性，比颜色那路慢，不同步很明显。
+                animationSpec = tween(durationMillis = IconFadeMillis, easing = FastOutSlowInEasing),
+                label = "iconBitmap",
+            ) { target ->
+                Image(
+                    painter = painterResource(bitmapRes(target)),
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
+            }
+        } else {
+            // 所有单色前景共用 ic_fg_white 这一份白色图形，颜色交给 tint 给。
+            // 好处是同一槽位换色时 tint 能连续插值；若每色一个 drawable，
+            // 换的时候是整张图替换，只能硬切，做不出渐变。
+            Image(
+                painter = painterResource(R.drawable.ic_fg_white),
+                contentDescription = null,
+                // vector 里的图形只占画布 43.7%，而桌面上看到的是「图形 47dp / 可见区 72dp」≈ 65%，
+                // 所以这里乘 1.5 让预览占比和真实图标一致，不然预览会显得比桌面上的小
+                modifier = Modifier
+                    .fillMaxSize()
+                    .scale(1.5f),
+                colorFilter = ColorFilter.tint(fg),
+            )
+        }
     }
 }
 
