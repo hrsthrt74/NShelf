@@ -47,10 +47,11 @@ import com.hrsthrt74.nshelf.ui.gallery.PreviewPage
 import com.hrsthrt74.nshelf.ui.settings.HelpSheet
 import com.hrsthrt74.nshelf.ui.settings.SettingsSheet
 import com.hrsthrt74.nshelf.ui.transfer.LinkPhase
+import com.hrsthrt74.nshelf.ui.transfer.ScanRisk
+import com.hrsthrt74.nshelf.ui.transfer.ScanRiskDialog
 import com.hrsthrt74.nshelf.ui.transfer.TransferPage
 import com.hrsthrt74.nshelf.ui.transfer.TransferSheet
 import com.hrsthrt74.nshelf.ui.transfer.TransferViewModel
-import com.hrsthrt74.nshelf.ui.transfer.VpnDialog
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
@@ -234,9 +235,22 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                 openWifiSettings(context)
             }
 
-            // VPN 提示的可见性。放在这一层是因为扫码有两个入口（按钮、WLAN 开后自动弹面板），
+            // 扫码风险提示的可见性。放在这一层是因为扫码有两个入口（按钮、WLAN 开后自动弹面板），
             // 两个入口都必须先过这道关 —— 之前在页面里判断，自动弹面板那条路就漏了提醒。
-            var showVpnHint by rememberSaveable { mutableStateOf(false) }
+            var scanRisk by rememberSaveable { mutableStateOf<ScanRisk?>(null) }
+
+            // 本轮扫码已经点过「仍然扫码」的那一颗雷。热点和 VPN 都不会因为我们跳去系统 WLAN
+            // 面板就自己关掉，回来重走一遍 requestScan 时若还弹同一句，就成了复读机。
+            // 两条各记一份 —— 同时开着的时候会连着问两遍，用一个标记会互相顶掉：
+            // 点完热点的「仍然扫码」再去点 VPN 的，残留的标记就得让位，然后又绕回热点。
+            // 真正把扫码面板叫起来（或用户点了取消）就全部清掉，下一轮从干净状态开始问。
+            var hotspotAcknowledged by rememberSaveable { mutableStateOf(false) }
+            var vpnAcknowledged by rememberSaveable { mutableStateOf(false) }
+
+            // MochiDialog 的约定：按钮 onClick 跑完**还会补一次** onDismissRequest。
+            // 「仍然扫码」当场就可能把下一条提醒挂进 scanRisk，那次补发的 dismiss 必须让路 ——
+            // 不挡的话 VPN 弹窗刚设好就被它清掉，表现就是「点继续之后什么都没了」。
+            var actionRan by remember { mutableStateOf(false) }
 
             // WLAN 关着时的去处：不弹窗讲道理，直接把系统网络面板摆到用户面前，
             // 理由用一条提示说给他听。面板画在应用窗口上面，所以先让提示显形、延迟一点再跳，
@@ -257,14 +271,56 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                 }
             }
 
-            // 扫码的唯一入口：三道关按顺序过 —— WLAN 没开先送系统面板、VPN 在跑先问一句、
-            // 都没问题才弹面板。所有触发扫码的路径都要走这里，别再各自判断一遍。
+            // 扫码的唯一入口：四道关按顺序过 ——
+            // ① 手机自己开着热点：发热点多半会把 Wi-Fi 关掉，双频并发的机器上两者也抢同一块射频，
+            //    这种情况连 Wi-Fi 都没得开，所以它排在最前面；
+            // ② WLAN 没开先送系统面板；③ VPN 在跑先问一句；④ 都没问题才弹面板。
+            // 所有触发扫码的路径都要走这里，别再各自判断一遍。
+            // 扫码的唯一入口：三道关按顺序过 ——
+            // ① 影响传输的开关（手机自己的热点 / VPN）：两个都开着就合成一条提醒，
+            //    只开一个就各说各的；② WLAN 没开就送系统面板；③ 都没问题才弹扫码面板。
+            // 提醒排在「送系统面板」前面：面板一跳走就是另一个界面，
+            // 回来还得接着问，不如在这里一次问完，跳过去就能直接扫。
+            // 所有触发扫码的路径都要走这里，别再各自判断一遍。
             val requestScan: () -> Unit = {
+                // 先对一次现状再判断：热点 / VPN 可能是刚在通知栏里拨开的，
+                // 拿回前台那一刻的旧值判断会漏提醒。这一步不发任何网络包。
+                transfer.syncLocalState()
+                // 这一轮还没被确认过、也没被设置关掉的那几条
+                val hotspotDue = transfer.state.hotspotActive &&
+                    !settings.hotspotHintDismissed && !hotspotAcknowledged
+                val vpnDue = transfer.state.vpnActive &&
+                    !settings.vpnHintDismissed && !vpnAcknowledged
+
                 when {
+                    hotspotDue && vpnDue -> scanRisk = ScanRisk.Both
+                    hotspotDue -> scanRisk = ScanRisk.Hotspot
+                    vpnDue -> scanRisk = ScanRisk.Vpn
                     !transfer.state.wifiEnabled -> openWifiPanelForScan()
-                    transfer.state.vpnActive && !settings.vpnHintDismissed -> showVpnHint = true
-                    else -> transferSheet.show()
+                    else -> {
+                        // 走到这一步说明这一轮已经没什么要问的了，把「已确认」的记忆清掉
+                        hotspotAcknowledged = false
+                        vpnAcknowledged = false
+                        transferSheet.show()
+                    }
                 }
+            }
+
+            // 「仍然扫码」：记下这颗（或这两颗）雷已经确认过，然后把剩下的关走完 ——
+            // 提醒排在 WLAN 之前，所以继续之后可能还得去一趟系统面板。
+            val continueScan: () -> Unit = {
+                when (scanRisk) {
+                    ScanRisk.Hotspot -> hotspotAcknowledged = true
+                    ScanRisk.Vpn -> vpnAcknowledged = true
+                    ScanRisk.Both -> {
+                        hotspotAcknowledged = true
+                        vpnAcknowledged = true
+                    }
+                    null -> Unit
+                }
+                scanRisk = null
+                actionRan = true
+                requestScan()
             }
 
             // 回到前台只做「看一眼现状」：WLAN 开关、VPN，一个网络包都不发。
@@ -464,18 +520,41 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                 onAnotherShare = transfer::forgetLastShare,
             )
 
-            // VPN 提示：不硬拦，用户明知有风险也可以继续，所以留「仍然扫码」
-            VpnDialog(
-                visible = showVpnHint,
-                onDismiss = { showVpnHint = false },
-                onContinueScan = {
-                    // 用户已经知情并同意：直接开面板，不必再过一遍 requestScan
-                    showVpnHint = false
-                    transferSheet.show()
+            // 扫码风险提示（VPN / 热点共用一套）：不硬拦，用户明知有风险也可以继续，所以留「仍然扫码」
+            ScanRiskDialog(
+                risk = scanRisk,
+                onDismiss = {
+                    // 这里有两种来路：① 用户点「取消」/ 返回 / 点外面（动作里已经清过一次，
+                    // 库随后又补的这一下是空转）；② 「仍然扫码」之后库补的那一下 —— 必须让路，
+                    // 否则会把刚挂上去的下一条提醒一起清掉。
+                    if (actionRan) {
+                        actionRan = false
+                    } else {
+                        scanRisk = null
+                        hotspotAcknowledged = false
+                        vpnAcknowledged = false
+                    }
                 },
+                onContinueScan = continueScan,
                 onDontShowAgain = {
-                    // 勾了「不再提示」：写进设置。写完后 settings 流推新值，requestScan 下次就放行
-                    scope.launch { settingsRepo.setVpnHintDismissed(true) }
+                    // 勾了「不再提示」：写这条提醒对应的那个开关。两个都开着时是一句话讲完的，
+                    // 就两个一起关。写完后 settings 流推新值，requestScan 下次就放行。
+                    // 先把 risk 取出来：这个回调紧接着还会跑「仍然扫码」，
+                    // 那边会把 scanRisk 清空，协程里再读就是 null 了
+                    val risk = scanRisk ?: return@ScanRiskDialog
+                    scope.launch {
+                        when (risk) {
+                            ScanRisk.Vpn -> settingsRepo.setVpnHintDismissed(true)
+                            ScanRisk.Hotspot -> settingsRepo.setHotspotHintDismissed(true)
+                            // 合成一条的时候是「一句话说清两件事」，那关掉也该一起关：
+                            // 只记一边的话，下次开着同样的组合还会弹同一条
+                            ScanRisk.Both -> {
+                                settingsRepo.setHotspotHintDismissed(true)
+                                settingsRepo.setVpnHintDismissed(true)
+                            }
+                            null -> Unit
+                        }
+                    }
                 },
             )
 
@@ -502,6 +581,7 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                 onPaletteStyle = { style -> scope.launch { settingsRepo.setPaletteStyle(style) } },
                 onHdrHighlight = { enabled -> scope.launch { settingsRepo.setHdrHighlight(enabled) } },
                 onVpnHintDismissed = { dismissed -> scope.launch { settingsRepo.setVpnHintDismissed(dismissed) } },
+                onHotspotHintDismissed = { dismissed -> scope.launch { settingsRepo.setHotspotHintDismissed(dismissed) } },
                 onDownloadThrottle = { rate -> scope.launch { settingsRepo.setDownloadThrottle(rate) } },
                 onLoopVideo = { enabled -> scope.launch { settingsRepo.setLoopVideo(enabled) } },
                 onAutoPlayVideo = { enabled -> scope.launch { settingsRepo.setAutoPlayVideo(enabled) } },

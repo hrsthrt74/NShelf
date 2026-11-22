@@ -34,6 +34,13 @@ data class AppSettings(
     val appearance: AppAppearance = AppAppearance.Mochi,
     /** VPN 提示里勾过「不再提示」，以后不再拦扫码。 */
     val vpnHintDismissed: Boolean = false,
+    /**
+     * 热点提示里勾过「不再提示」。
+     *
+     * 和 [vpnHintDismissed] 分开存：两条提醒对应两个不同的开关，用户可能常见 VPN、
+     * 几乎不发热点，共用一个的话热点那条就永远等不到了。
+     */
+    val hotspotHintDismissed: Boolean = false,
     /** 配色模式：明暗（跟随系统 / 浅 / 深）× 是否从壁纸取色，合起来就是 mochi 的 ColorSchemeMode。 */
     val colorSchemeMode: ColorSchemeMode = ColorSchemeMode.MonetSystem,
     /** 种子色的 ARGB。null = 用户还没挑过，用库的默认种子色。 */
@@ -144,6 +151,7 @@ class SettingsRepository(private val context: Context) {
             AppSettings(
                 appearance = prefs[Keys.Appearance].toEnum(AppAppearance.Mochi),
                 vpnHintDismissed = prefs[Keys.VpnHintDismissed] ?: false,
+                hotspotHintDismissed = prefs[Keys.HotspotHintDismissed] ?: false,
                 colorSchemeMode = prefs[Keys.ColorSchemeMode].toEnum(ColorSchemeMode.MonetSystem),
                 keyColor = prefs[Keys.KeyColor],
                 paletteStyle = prefs[Keys.PaletteStyle].toEnum(PaletteStyle.TonalSpot),
@@ -173,6 +181,11 @@ class SettingsRepository(private val context: Context) {
     /** 记住「VPN 提示别再弹了」。设置页里的开关也用这个接口，不用另加。 */
     suspend fun setVpnHintDismissed(dismissed: Boolean) = write { prefs ->
         prefs[Keys.VpnHintDismissed] = dismissed
+    }
+
+    /** 记住「热点提示别再弹了」。和 VPN 那条各存各的，理由见 [AppSettings.hotspotHintDismissed]。 */
+    suspend fun setHotspotHintDismissed(dismissed: Boolean) = write { prefs ->
+        prefs[Keys.HotspotHintDismissed] = dismissed
     }
 
     /** 换整体外观（Mochi / iOS）。写完设置流推回去，整棵树按新外观重装。 */
@@ -260,6 +273,7 @@ class SettingsRepository(private val context: Context) {
     private object Keys {
         val Appearance = stringPreferencesKey("appearance")
         val VpnHintDismissed = booleanPreferencesKey("vpn_hint_dismissed")
+        val HotspotHintDismissed = booleanPreferencesKey("hotspot_hint_dismissed")
         val ColorSchemeMode = stringPreferencesKey("color_scheme_mode")
         val KeyColor = intPreferencesKey("key_color")
         val PaletteStyle = stringPreferencesKey("palette_style")

@@ -92,6 +92,8 @@ fun SettingsSheet(
     onPaletteStyle: (PaletteStyle) -> Unit,
     onHdrHighlight: (Boolean) -> Unit,
     onVpnHintDismissed: (Boolean) -> Unit,
+    /** 扫码前的热点提醒：和 VPN 那条各存各的 */
+    onHotspotHintDismissed: (Boolean) -> Unit,
     onAppIcon: (AppIcon) -> Unit,
     /** 「显示以前的图片」：打开时会去申请相册权限，真正写设置由调用方在拿到权限后做 */
     onShowHistoricalMedia: (Boolean) -> Unit,
@@ -148,6 +150,7 @@ fun SettingsSheet(
                             settings = settings,
                             onShowHistoricalMedia = onShowHistoricalMedia,
                             onVpnHintDismissed = onVpnHintDismissed,
+                            onHotspotHintDismissed = onHotspotHintDismissed,
                             onDownloadThrottle = onDownloadThrottle,
                             onLoopVideo = onLoopVideo,
                             onAutoPlayVideo = onAutoPlayVideo,

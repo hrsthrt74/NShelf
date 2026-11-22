@@ -37,6 +37,7 @@ internal fun GeneralPage(
     settings: AppSettings,
     onShowHistoricalMedia: (Boolean) -> Unit,
     onVpnHintDismissed: (Boolean) -> Unit,
+    onHotspotHintDismissed: (Boolean) -> Unit,
     onDownloadThrottle: (Long) -> Unit,
     onLoopVideo: (Boolean) -> Unit,
     onAutoPlayVideo: (Boolean) -> Unit,
@@ -49,7 +50,7 @@ internal fun GeneralPage(
         VideoSection(settings, onLoopVideo, onAutoPlayVideo, onMuteVideo)
         GallerySection(settings, onShowHistoricalMedia, onGameNameLanguage)
         CleanupSection(onCleanDuplicates)
-        OtherSection(settings, onVpnHintDismissed)
+        OtherSection(settings, onVpnHintDismissed, onHotspotHintDismissed)
     }
 }
 
@@ -151,16 +152,23 @@ private fun GallerySection(
 }
 
 /**
- * 其他：VPN 提醒开关。
+ * 其他：扫码前的两条提醒（VPN / 热点）。
  *
  * 它和扫码有关，但不算「设置」本身（更像一句行为说明），排到通用页最末尾、收进「其他」里。
  * 标题用「其他」而不是「扫码」：这页以后要是再添杂项，直接往这张卡片里放，不用改标题。
+ *
+ * 两条各占一个开关而不是合成一个：它们对应两个完全不同的系统开关，
+ * 用户可能常年挂 VPN、从来不开热点，分开才能只关掉自己嫌烦的那条。
  */
 @Composable
-private fun OtherSection(settings: AppSettings, onVpnHintDismissed: (Boolean) -> Unit) {
+private fun OtherSection(
+    settings: AppSettings,
+    onVpnHintDismissed: (Boolean) -> Unit,
+    onHotspotHintDismissed: (Boolean) -> Unit,
+) {
     SettingsSection(
         "其他",
-        footer = "在进行传输前提醒 VPN 正在运行。",
+        footer = "扫码前提醒热点或 VPN 可能影响传输。",
     ) {
         MochiListRow(
             title = "VPN 提醒",
@@ -169,6 +177,15 @@ private fun OtherSection(settings: AppSettings, onVpnHintDismissed: (Boolean) ->
                 MochiSwitch(
                     checked = !settings.vpnHintDismissed,
                     onCheckedChange = { onVpnHintDismissed(!it) },
+                )
+            },
+        )
+        MochiListRow(
+            title = "热点提醒",
+            trailing = {
+                MochiSwitch(
+                    checked = !settings.hotspotHintDismissed,
+                    onCheckedChange = { onHotspotHintDismissed(!it) },
                 )
             },
         )

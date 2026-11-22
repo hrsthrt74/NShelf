@@ -15,6 +15,7 @@ import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import androidx.core.content.ContextCompat
+import java.net.NetworkInterface
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -290,6 +291,50 @@ class HotspotClient(context: Context) {
     }
 
     /**
+     * 手机自己的热点（AP）是不是开着。
+     *
+     * 和 [isOnSwitchHotspot] 问的不是一回事：那个问「我是不是连在 Switch 的热点上」，
+     * 这个问「我是不是自己正在发热点」。绝大多数机器上两者互斥 —— 发热点会把 Wi-Fi 关掉，
+     * 而收不到 Wi-Fi 就扫不了 Switch 的码；少数能双频并发的机器上，热点和 Wi-Fi 抢同一块射频，
+     * 连上也容易断。所以扫码前值得先问一句。
+     *
+     * 没有公开 API 可查：`WifiManager.isWifiApEnabled` 是隐藏接口，Android 10 之后对普通应用
+     * 基本恒回 false，只能当补充。主路子是看网卡 —— 热点一开，系统会拉起一张名字带
+     * `ap` / `swlan` / `softap` 的软 AP 网卡（各厂叫法不同）。Wi-Fi Direct 的 `p2p0`
+     * 是另一回事，不算热点，别误伤。
+     */
+    fun hotspotActive(): Boolean = wifiApEnabledLegacy() || hasSoftApInterface()
+
+    /**
+     * 反射老接口 `WifiManager.isWifiApEnabled()`。
+     *
+     * 新系统上它被隐藏 API 策略拦着，认不出来就安静地当 false —— 反正还有 [hasSoftApInterface] 兜底。
+     */
+    private fun wifiApEnabledLegacy(): Boolean = runCatching {
+        val wifi = wifiManager ?: return@runCatching false
+        val method = WifiManager::class.java.getDeclaredMethod("isWifiApEnabled")
+        method.isAccessible = true
+        method.invoke(wifi) as? Boolean ?: false
+    }.getOrDefault(false)
+
+    /**
+     * 系统里有没有一张「起来着的」软 AP 网卡。
+     *
+     * 加个「有地址」的条件：某些 ROM 关掉热点后网卡对象还留着（`isUp` 也是 true），
+     * 只是没配 IP，光看名字会一直误报。
+     */
+    private fun hasSoftApInterface(): Boolean = runCatching {
+        NetworkInterface.getNetworkInterfaces()
+            ?.toList()
+            .orEmpty()
+            .any { nif ->
+                nif.isUp &&
+                    nif.interfaceAddresses.isNotEmpty() &&
+                    SOFT_AP_PREFIXES.any { nif.name.lowercase().startsWith(it) }
+            }
+    }.getOrDefault(false)
+
+    /**
      * 让整个进程默认走这个网络。
      *
      * `Network.socketFactory` 只覆盖我们自己建的那个 OkHttp 客户端；进程级绑定是第二道保险，
@@ -362,6 +407,14 @@ class HotspotClient(context: Context) {
 
         /** Switch 热点的 SSID 前缀，每台机器固定。 */
         const val SWITCH_SSID_PREFIX = "switch"
+
+        /**
+         * 软 AP 网卡的名字前缀（小写比较）。
+         *
+         * 收集自各家的叫法：原生 / 多数国产机是 `ap0`，三星是 `swlan0`，
+         * 还有 `softap0` 这种。Wi-Fi Direct 的 `p2p0` 故意不列 —— 它不是热点。
+         */
+        val SOFT_AP_PREFIXES = listOf("ap", "swlan", "softap")
     }
 }
 

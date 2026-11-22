@@ -88,6 +88,8 @@ data class TransferUiState(
     val cancelled: Boolean = false,
     /** 系统里有 VPN 在跑时置位：它会把发往 192.168.0.1 的流量也带走。 */
     val vpnActive: Boolean = false,
+    /** 手机自己在发热点时置位：发热点多半会把 Wi-Fi 关掉，和 Switch 的热点抢射频。 */
+    val hotspotActive: Boolean = false,
     /** 上一次扫码拿到的热点名，用来在失败后一键重连，不必重新扫码。 */
     val lastSsid: String? = null,
     /** Wi-Fi 开关是不是打开的。关着的话根本不用尝试连接。 */
@@ -208,6 +210,7 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
         state = state.copy(
             wifiEnabled = wifiEnabled,
             vpnActive = hotspot.vpnActive(),
+            hotspotActive = hotspot.hotspotActive(),
         )
         return wifiEnabled
     }
@@ -224,7 +227,11 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
 
         if (enabled) {
             // 打开只更新状态：不自动连任何东西，等用户自己发起
-            state = state.copy(wifiEnabled = true, vpnActive = hotspot.vpnActive())
+            state = state.copy(
+                wifiEnabled = true,
+                vpnActive = hotspot.vpnActive(),
+                hotspotActive = hotspot.hotspotActive(),
+            )
             return
         }
 
@@ -269,11 +276,17 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                     message = null,
                     wifiEnabled = wifiEnabled,
                     vpnActive = hotspot.vpnActive(),
+                    hotspotActive = hotspot.hotspotActive(),
                 )
                 return@launch
             }
 
-            state = state.copy(busy = true, vpnActive = hotspot.vpnActive(), wifiEnabled = true)
+            state = state.copy(
+                busy = true,
+                vpnActive = hotspot.vpnActive(),
+                hotspotActive = hotspot.hotspotActive(),
+                wifiEnabled = true,
+            )
             // 权限缺了就别试了：四种方式都会白等 20 秒，最后给个看不懂的超时
             if (!hotspot.hasLocalNetworkPermission()) {
                 state = state.copy(
@@ -338,6 +351,7 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                 pendingSsid = null,
                 lastSsid = credentials.ssid,
                 vpnActive = hotspot.vpnActive(),
+                hotspotActive = hotspot.hotspotActive(),
                 wifiEnabled = true,
                 // 上一批的内容也别留在界面上：扫了新码就是新的一轮，
                 // 不然连接那一两秒里下面还挂着上一次的相片堆和「已保存 N 项」
@@ -625,6 +639,7 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
             message = null,
             pendingSsid = null,
             vpnActive = hotspot.vpnActive(),
+            hotspotActive = hotspot.hotspotActive(),
         )
     }
 
