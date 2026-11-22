@@ -68,13 +68,15 @@ import ui.feice.mochi.theme.PaletteStyle
  * 具体每一页的内容按「一页一个文件」拆开了：
  * - 通用 → `SettingsGeneralPage.kt`
  * - 个性化 → `SettingsAppearancePage.kt`（配色 / 实验性）+ `SettingsIconSection.kt`（图标色卡）
- * - 关于 → `SettingsAboutPage.kt`
+ * - 使用统计 → `SettingsUsagePage.kt`（目前只有一张「省下的时间」卡片）
+ * - 关于 → `SettingsAboutPage.kt`（里面的「如何发送截图」推进本面板内的帮助页，
+ *   内容与传输页那张帮助面板共用 `HelpSheet.kt` 的 `HelpContent`）
  * - 公共件 → `SettingsCommon.kt`（分组容器、行尾分段控件）
  *
  * 这里只留「不管哪一页都要走一遍」的东西，所以改一页内容时基本不用打开这个文件。
  *
- * 分页方式是「目录 + 二级页」，和 iOS 的设置一样：打开面板先看到三个入口
- * （通用 / 个性化 / 关于），点进去从右侧推进一页，顶栏左边的关闭按钮就地变成返回。
+ * 分页方式是「目录 + 二级页」，和 iOS 的设置一样：打开面板先看到几个入口
+ * （通用 / 个性化 / 使用统计 / 关于），点进去从右侧推进一页，顶栏左边的关闭按钮就地变成返回。
  * 面板内的返回栈由 [MochiNavigator] 管：系统返回、右滑返回都先退页，退到目录页才关面板。
  *
  * 面板本身是全屏 sheet（只有 Large 一档），不是半屏：设置要一屏一屏地读，半屏会一直要你往上拉。
@@ -107,8 +109,8 @@ fun SettingsSheet(
     onMuteVideo: (Boolean) -> Unit,
     /** 游戏名优先显示哪门语言（繁中 / 日文 / 英文） */
     onGameNameLanguage: (GameNameLanguage) -> Unit,
-    /** 关于页里的「如何发送截图」：把帮助面板叫出来 */
-    onOpenHelp: () -> Unit,
+    /** 关于页里的「如何发送截图」：点第四步「扫码连接」后要做的事 */
+    onStartScan: () -> Unit,
     /**
      * 手动清一次 NShelf 目录里的重复文件，返回这次的结果。
      *
@@ -170,7 +172,22 @@ fun SettingsSheet(
                             onAppIcon = onAppIcon,
                         )
 
-                        SettingsRoute.About -> AboutPage(onOpenHelp = onOpenHelp)
+                        // 使用统计：数据都从 settings 流里来，传完内容不用手动刷新这一页
+                        SettingsRoute.Usage -> UsagePage(transferCount = settings.transferCount)
+
+                        SettingsRoute.About -> AboutPage(
+                            // 「如何发送截图？」不再另开一张帮助面板，就在设置面板里推进一页：
+                            // 顶栏的关闭按钮就地变成返回，用户退一步还回到关于页
+                            onOpenHelp = { nav.push(SettingsRoute.Help) },
+                        )
+
+                        // 帮助页：内容和传输页那张帮助面板共用（[HelpContent]），
+                        // 底部留白跟别的设置页一致
+                        SettingsRoute.Help -> HelpContent(
+                            modifier = Modifier.fillMaxSize(),
+                            bottomPadding = 24.dp,
+                            onStartScan = onStartScan,
+                        )
 
                         // 剩下的就是根页：目录
                         else -> SettingsMenu(nav)
@@ -190,7 +207,11 @@ private object SettingsRoute {
     const val Root = "settings"
     const val General = "settings/general"
     const val Appearance = "settings/appearance"
+    /** 使用统计：传输省下的时间等本地累计数据 */
+    const val Usage = "settings/usage"
     const val About = "settings/about"
+    /** 关于页里点进去的「如何发送截图」 */
+    const val Help = "settings/help"
 }
 
 /**
@@ -207,7 +228,10 @@ private fun SettingsHeader(route: String, onLeading: () -> Unit) {
         title = when (route) {
             SettingsRoute.General -> "通用"
             SettingsRoute.Appearance -> "个性化"
+            SettingsRoute.Usage -> "使用统计"
             SettingsRoute.About -> "关于"
+            // 帮助页用问句做标题，和关于页里那一行的文案对上
+            SettingsRoute.Help -> "如何发送截图"
             else -> "设置"
         },
         navigationIcon = {
@@ -223,20 +247,24 @@ private fun SettingsHeader(route: String, onLeading: () -> Unit) {
 }
 
 /**
- * 目录页：三行入口。
+ * 目录页：四个入口。
  *
- * 每条各占一张胶囊卡片（不是一个分组里排三行）：条目之间留出明确的缝，指下去不会串行，
- * 视觉上也更像「三个不同的去处」，而不是同一件事的三个选项。
+ * 每条各占一张胶囊卡片（不是一个分组里排四行）：条目之间留出明确的缝，指下去不会串行，
+ * 视觉上也更像「几个不同的去处」，而不是同一件事的几个选项。
+ *
+ * 顺序：前面两个是「改行为」的设置，后面两个是「看信息」的页面（使用统计、关于）。
+ * 统计排在关于前面：它是用户自己的数据，比版本号更值得先看到。
  *
  * 图标不带底块，图形的颜色就是主题强调色，再垫一层底色反而脏。
  */
 @Composable
 private fun SettingsMenu(nav: MochiNavigator) {
     SettingsPageColumn {
-        // 三张卡片算一组，间距比分组之间小一档（和「配色」里那两张卡片同一个节奏）
+        // 四张卡片算一组，间距比分组之间小一档（和「配色」里那两张卡片同一个节奏）
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SettingsEntry(title = "通用", icon = "options") { nav.push(SettingsRoute.General) }
             SettingsEntry(title = "个性化", icon = "color-palette") { nav.push(SettingsRoute.Appearance) }
+            SettingsEntry(title = "使用统计", icon = "stats-chart") { nav.push(SettingsRoute.Usage) }
             SettingsEntry(title = "关于", icon = "information-circle") { nav.push(SettingsRoute.About) }
         }
     }

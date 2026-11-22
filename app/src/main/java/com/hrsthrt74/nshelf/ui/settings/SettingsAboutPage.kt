@@ -17,7 +17,8 @@ import ui.feice.mochi.list.MochiListRow
  * 关于：版本 + 帮助入口。
  *
  * 版本号每次进面板现读一次（`getPackageInfo` 走 binder，放在 remember 里只读一次）。
- * 帮助那一行直接开 [HelpSheet]，和传输面板里的入口是同一个。
+ * 帮助那一行不再另开一张帮助面板，而是让调用方在设置面板里推进一页
+ * （内容仍是 `HelpSheet.kt` 里的 `HelpContent`，和传输页那颗「帮助」是同一份）。
  */
 @Composable
 internal fun AboutPage(onOpenHelp: () -> Unit) {

@@ -25,6 +25,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hrsthrt74.nshelf.R
 import ui.feice.mochi.basic.MochiBarIconButton
@@ -41,7 +42,10 @@ import ui.feice.mochi.theme.MochiDefaults
 import ui.feice.mochi.theme.MochiTheme
 
 /**
- * 「如何发送截图」帮助面板。
+ * 「如何发送截图」帮助面板（传输页那颗「帮助」按钮打开的就是它）。
+ *
+ * 内容本体在 [HelpContent] 里，设置 → 关于 → 「如何发送截图？」那一页用的也是同一块内容，
+ * 只是不再另开面板、而是在设置面板内部推一页进去。
  */
 @Composable
 fun HelpSheet(
@@ -58,63 +62,82 @@ fun HelpSheet(
                 }
             },
         )
-        // 和设置页一样自己滚一个 ScrollState：MochiSheetContent 内部自己 remember 的那个拿不到，
-        // 上下渐隐就没法跟着滚动位置走
-        val scroll = rememberScrollState()
-        Box(
-            Modifier
+        HelpContent(
+            // 面板里是固定在顶栏下面、占满剩余高度的一块
+            modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth()
-                .mochiScrollFadeMask(scroll),
+                .fillMaxWidth(),
         ) {
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    .verticalScroll(scroll)
-                    // 左右和设置页的卡片外边距一致
-                    .padding(horizontal = 16.dp)
-                    .padding(top = 16.dp, bottom = 52.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+            // 收起本面板、走扫码那条路（WLAN / VPN 的判断由调用方的 requestScan 统一处理）
+            sheet.hide()
+            onStartScan()
+        }
+    }
+}
+
+/**
+ * 「如何发送截图」的四张步骤卡片。
+ *
+ * 抽出来是因为它有两个宿主：传输页的帮助面板（[HelpSheet]），以及设置 → 关于里点进来的那一页。
+ * 两个宿主的滚动容器不一样（面板里要 `weight(1f)` 占满顶栏以下，设置页里直接铺满整页），
+ * 所以滚动、渐隐都留在这一块自己管，宿主只负责给一个 [modifier] 和一个底部留白。
+ *
+ * @param modifier 宿主要套在外层的尺寸约束
+ * @param bottomPadding 底部留白：面板里要躲开底部手势条，设置页里跟列表页一致
+ * @param onStartScan 点第四步「扫码连接」
+ */
+@Composable
+internal fun HelpContent(
+    modifier: Modifier = Modifier,
+    bottomPadding: Dp = 52.dp,
+    onStartScan: () -> Unit,
+) {
+    // 和设置页一样自己滚一个 ScrollState：MochiSheetContent 内部自己 remember 的那个拿不到，
+    // 上下渐隐就没法跟着滚动位置走
+    val scroll = rememberScrollState()
+    Box(modifier.mochiScrollFadeMask(scroll)) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(scroll)
+                // 左右和设置页的卡片外边距一致
+                .padding(horizontal = 16.dp)
+                .padding(top = 16.dp, bottom = bottomPadding),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+
+            UploadStep(
+                index = 1,
+                title = "启动 Nintendo Switch",
+                note = "也适用于 Lite 和 OLED 型号。\n不适用于 Nintendo Switch 2。",
             ) {
-
-                UploadStep(
-                    index = 1,
-                    title = "启动 Nintendo Switch",
-                    note = "也适用于 Lite 和 OLED 型号。\n不适用于 Nintendo Switch 2。",
-                ) {
-                    StepIllustration(R.drawable.illus_help_console)
-                }
-
-                UploadStep(index = 2, title = "打开相册") {
-                    StepIllustration(R.drawable.illus_help_album)
-                }
-
-                UploadStep(index = 3, title = "发送到智能手机") {
-                    StepIllustration(R.drawable.illus_help_send)
-                }
-
-                // 第四步是「真的去扫那张码」，所以按钮不再单独挂在列表末尾，
-                // 而是塞进这张卡片的底部，紧跟着说明走：看完就知道点哪儿。
-                UploadStep(
-                    index = 4,
-                    title = "扫描第一张二维码",
-                    illustration = { StepIllustration(R.drawable.illus_help_scan) },
-                    footer = {
-                        // 收起本面板、走扫码那条路（WLAN / VPN 的判断
-                        // 由调用方的 requestScan 统一处理，这里不重复判断）
-                        MochiButton(
-                            onClick = {
-                                sheet.hide()
-                                onStartScan()
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            MochiIonicon("qr-code", size = 20.dp)
-                            Text("扫码连接")
-                        }
-                    },
-                )
+                StepIllustration(R.drawable.illus_help_console)
             }
+
+            UploadStep(index = 2, title = "打开相册") {
+                StepIllustration(R.drawable.illus_help_album)
+            }
+
+            UploadStep(index = 3, title = "发送到智能手机") {
+                StepIllustration(R.drawable.illus_help_send)
+            }
+
+            // 第四步是「真的去扫那张码」，所以按钮不再单独挂在列表末尾，
+            // 而是塞进这张卡片的底部，紧跟着说明走：看完就知道点哪儿。
+            UploadStep(
+                index = 4,
+                title = "扫描第一张二维码",
+                illustration = { StepIllustration(R.drawable.illus_help_scan) },
+                footer = {
+                    MochiButton(
+                        onClick = onStartScan,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        MochiIonicon("qr-code", size = 20.dp)
+                        Text("扫码连接")
+                    }
+                },
+            )
         }
     }
 }

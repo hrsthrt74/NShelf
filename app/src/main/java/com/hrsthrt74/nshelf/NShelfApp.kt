@@ -590,9 +590,12 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                 onGameNameLanguage = { language ->
                     scope.launch { settingsRepo.setGameNameLanguage(language) }
                 },
-                // 关于页的「如何发送截图」：直接把帮助面板盖上来，设置面板留在原地，
-                // 关掉帮助就回到刚才那一页
-                onOpenHelp = { helpSheet.show() },
+                // 关于 → 如何发送截图 → 第四步「扫码连接」：先把设置面板收掉，
+                // 扫码面板才好盖上来（前置判断都在 requestScan 里）
+                onStartScan = {
+                    settingsSheet.hide()
+                    requestScan()
+                },
                 // 直接交给设置页自己的协程去等（suspend），转圈、结果文案都由它管。
                 // 真删掉了东西就顺手刷一次图库：不然回到图库那几张副本还挂在网格里
                 onCleanDuplicates = {

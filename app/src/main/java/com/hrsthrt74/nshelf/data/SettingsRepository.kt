@@ -89,6 +89,16 @@ data class AppSettings(
      * [GameNameLanguage.fallbackOrder] 依次回退到日文、英文。
      */
     val gameNameLanguage: GameNameLanguage = GameNameLanguage.Chinese,
+    /**
+     * 累计完整传完的次数（设置 → 使用统计用）。
+     *
+     * 一次「传输」= 一轮下载，不管这一批里是 1 张还是 10 张：用户在 Switch 上挑好东西、
+     * 扫码、内容落到相册，这一整套算一次。中途取消、一张都没存下的不算。
+     *
+     * 它不是设置项，只是借设置这份 DataStore 存着：读写频率极低（每传完一批 +1），
+     * 又需要让设置页订阅到变化，两件事用同一个流最省事。
+     */
+    val transferCount: Int = 0,
 )
 
 /** 图库网格列数的可选档位。 */
@@ -129,6 +139,16 @@ val DOWNLOAD_THROTTLE_STEPS: List<Long> = listOf(
 
 /** 没存过（或存的值不合法）时用这一档。 */
 const val DEFAULT_GALLERY_COLUMNS = 2
+
+/**
+ * 一次传输省下的时间，单位秒。
+ *
+ * 40 秒来自实测：同一批内容，走 Switch 的系统分享再手动存进相册，和在这一边扫一次码、
+ * 内容自动落进相册，两者相差约 40 秒。注意这是**按「一次传输」（一整批）**算的，
+ * 不是一张图 40 秒。使用统计页按这个数把传输次数折算成省下的时间，
+ * 所以改这个数等于改统计口径 —— 想换口径只改这一处。
+ */
+const val SECONDS_SAVED_PER_TRANSFER = 40L
 
 /**
  * DataStore 一个进程只能有一个实例，所以挂在 Context 上：第一次读到的时候创建，之后复用。
@@ -175,6 +195,8 @@ class SettingsRepository(private val context: Context) {
                 // 默认繁中：中文用户看官方港版译名最顺眼，日/英作为回退
                 gameNameLanguage = prefs[Keys.GameNameLanguage]
                     .toEnum(GameNameLanguage.Chinese),
+                // 累计传输次数：老用户一开始是 0，之后每完整传完一批往上加 1
+                transferCount = prefs[Keys.TransferCount] ?: 0,
             )
         }
 
@@ -264,6 +286,16 @@ class SettingsRepository(private val context: Context) {
         prefs[Keys.GameNameLanguage] = language.name
     }
 
+    /**
+     * 使用统计：完整传完了一批，记一次传输。
+     *
+     * 累加放在 DataStore 的同一个事务里（读旧值 + 写新值原子完成），所以连传几批
+     * 一前一后写进来也不会互相覆盖。
+     */
+    suspend fun addTransfer() = write { prefs ->
+        prefs[Keys.TransferCount] = (prefs[Keys.TransferCount] ?: 0) + 1
+    }
+
     /** 所有写操作都是「读当前值 → 改一个键 → 写回」，统一走这里，省得每处都写 edit {}。 */
     private suspend fun write(block: (MutablePreferences) -> Unit) {
         context.settingsDataStore.edit { prefs -> block(prefs) }
@@ -287,6 +319,8 @@ class SettingsRepository(private val context: Context) {
         val AutoPlayVideo = booleanPreferencesKey("auto_play_video")
         val MuteVideo = booleanPreferencesKey("mute_video")
         val GameNameLanguage = stringPreferencesKey("game_name_language")
+        /** 使用统计：累计传完的批数。键名别动，改了等于把用户攒的统计清零。 */
+        val TransferCount = intPreferencesKey("transfer_count")
     }
 }
 

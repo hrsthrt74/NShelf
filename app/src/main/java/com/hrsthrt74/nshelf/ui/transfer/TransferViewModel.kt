@@ -18,6 +18,7 @@ import com.hrsthrt74.nshelf.data.HotspotClient
 import com.hrsthrt74.nshelf.data.HotspotResult
 import com.hrsthrt74.nshelf.data.Http
 import com.hrsthrt74.nshelf.data.MediaStoreSink
+import com.hrsthrt74.nshelf.data.SettingsRepository
 import com.hrsthrt74.nshelf.data.SwitchApi
 import com.hrsthrt74.nshelf.data.SwitchSession
 import com.hrsthrt74.nshelf.data.WifiCredentials
@@ -101,6 +102,15 @@ data class TransferUiState(
 class TransferViewModel(application: Application) : AndroidViewModel(application) {
 
     private val hotspot = HotspotClient(application)
+
+    /**
+     * 使用统计的落点。
+     *
+     * 这里另 new 一份没问题：DataStore 的实例是挂在 Context 上的单例（见
+     * `Context.settingsDataStore`），所以和 NShelfApp 那份读写的是同一个文件、同一份状态，
+     * 只是两个对象各自订一个流。
+     */
+    private val settingsRepo = SettingsRepository(application)
 
     var state: TransferUiState by mutableStateOf(TransferUiState())
         private set
@@ -602,6 +612,10 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                         failures = failures,
                     ),
                 )
+                // 使用统计：这一批完整走完了，算一次传输 —— 一批不管几张都只记一次。
+                // 一张都没存下（全部跳过 / 全部失败）说明这一趟没帮上忙，不记。
+                // 中途取消走下面的 catch 分支，也不记：那一趟没跑完。
+                if (succeeded > 0) settingsRepo.addTransfer()
             } catch (stop: CancellationException) {
                 // 用户点了「取消」：进度条收掉，同时留个标记 ——
                 // 下载按钮已经删了，不把这个状态露出来，这一页就再没有能继续的操作了。
