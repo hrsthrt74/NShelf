@@ -32,6 +32,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -130,6 +131,7 @@ import ui.feice.mochi.basic.MochiDropdown
 import ui.feice.mochi.basic.MochiDropdownDefaults
 import ui.feice.mochi.basic.MochiItem
 import ui.feice.mochi.basic.MochiOpenMode
+import ui.feice.mochi.basic.MochiTrigger
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.effect.content.MochiBlurCrossfade
 import ui.feice.mochi.effect.content.MochiBlurTransitions
@@ -1881,6 +1883,15 @@ private suspend fun loadMediaDetails(
     MediaDetails(primary = primary, extra = extra, path = path)
 }
 
+/** 分享面板里一个图标（含「更多」那格底色块）的边长 */
+private val APP_ICON_SIZE = 48.dp
+
+/** 图标圆角：跟着边长走，和系统分享面板一个比例 */
+private val APP_ICON_CORNER = 12.dp
+
+/** 横向滚动两侧渐隐的长度：比 24dp 的内边距短一点，滚到边上时图标不会被糊掉大半 */
+private val FADE_EDGE = 20.dp
+
 /**
  * 底部上滑出来的分享面板（自绘，不是 Mochi 的 Sheet）。
  *
@@ -1906,19 +1917,32 @@ private fun SharePanel(
                 shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             )
             // 顶部小横杆：和分享面板、信息面板同一条，画出来不占布局
-            .panelGrabber()
-            .padding(start = 24.dp, end = 24.dp, top = 18.dp, bottom = navBottom + 16.dp),
+            .panelGrabber(),
     ) {
         Text(
             text = "分享",
             style = MochiTheme.textStyles.titleSmall,
             color = scheme.onSurface,
+            // 标题不属于滚动区，左右的 24dp 自己带
+            modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 18.dp),
         )
         Spacer(Modifier.height(16.dp))
 
+        // 图标横向排开，一屏放不下就左右滑：微信 / QQ / 微博 / 小红书全装了的时候，
+        // 竖屏一行排到「更多」早出屏幕了，滑一下才能看见它
+        val scroll = rememberScrollState()
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(22.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                // 左右两边的渐变遮罩：内容滑到边上就渐隐成透明，不会有半截图标被生硬切断。
+                // 跟着滚动位置走 —— 滚到头的那一边就是实的，只有确实还有内容的那边才遮
+                // （放在 horizontalScroll 外面，遮的是这一行自己画出来的像素）
+                .mochiScrollFadeMask(state = scroll, extent = FADE_EDGE, vertical = false)
+                // 滚动区保持整屏宽，左右内边距写在 horizontalScroll 里面：
+                // 滑到头时图标可以一直滑到屏幕边缘，不会在 24dp 那里被硬切一刀
+                .horizontalScroll(scroll)
+                .padding(start = 24.dp, end = 24.dp, bottom = navBottom + 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             // 只画装了的：图标还在读的时候也不占位，免得面板忽然"长"出一项
             apps.forEach { target ->
@@ -1932,8 +1956,12 @@ private fun SharePanel(
 /**
  * 一级菜单里的一个 App 图标（图标用它自己安装包里的，形状也按它自己的来）。
  *
- * 有细分渠道的（微信、QQ）用 Mochi 的 [MochiDropdown] 包住图标：点一下从图标上方长出菜单，
- * 手指都不用抬，按住滑到某一项松手就选中。没有细分的直接分享。
+ * 有细分渠道的（微信、QQ）用 Mochi 的 [MochiDropdown] 包住图标：长按从图标上方长出菜单，
+ * 手指都不用抬，按住滑到某一项松手就选中；轻点则直接分享给这个 App（让它自己弹分享面板）。
+ * 没有细分的直接分享。
+ *
+ * 用长按而不是按下即开：图标排在一行里（还能左右滑），一摸到就弹菜单会让人没法好好滑，
+ * 也容易误触。mochi 的 demo 里这两种触发方式都有，这里选「按下即开」的反面。
  */
 @Composable
 private fun ShareAppTarget(
@@ -1970,11 +1998,14 @@ private fun ShareAppTarget(
             buttonColor = Color.Transparent,
             buttonContentColor = scheme.onSurfaceVariant,
         ),
-        // Detach：面板在图标外面长出来（中间有一段融球颈），图标本身留在原位不被盖住
+        // Detach：面板在图标外面长出来（中间有一段融球颈），图标本身留在原位不被盖住。
+        // trigger = LongPress：长按才弹菜单，摸着图标不会立刻跳出来（图标行本身还能左右滑）
         behavior = MochiDropdownDefaults.iconBehavior(
             openMode = MochiOpenMode.Detach,
             align = MochiAlign.Start,
-        ),
+        ).copy(trigger = MochiTrigger.LongPress),
+        // 长按模式下轻点不会开菜单，正好拿来做「直接分享」：不选渠道，交给 App 自己弹面板
+        onClick = { onShare(app, null) },
         menuWidth = 196.dp,
         buttonPadding = PaddingValues(0.dp),
         buttonMinWidth = 0.dp,
@@ -1993,8 +2024,8 @@ private fun AppIcon(app: ShareApp) {
         bitmap = app.icon,
         contentDescription = null,
         modifier = Modifier
-            .size(56.dp)
-            .clip(RoundedCornerShape(14.dp)),
+            .size(APP_ICON_SIZE)
+            .clip(RoundedCornerShape(APP_ICON_CORNER)),
     )
 }
 
@@ -2005,14 +2036,14 @@ private fun ShareMoreTarget(onClick: () -> Unit) {
     ShareTargetShell(label = "更多", onClick = onClick) {
         Box(
             modifier = Modifier
-                .size(56.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .size(APP_ICON_SIZE)
+                .clip(RoundedCornerShape(APP_ICON_CORNER))
                 .background(scheme.surfaceContainerHighest),
             contentAlignment = Alignment.Center,
         ) {
             MochiIonicon(
                 name = "ellipsis-horizontal",
-                size = 26.dp,
+                size = 22.dp,
                 tint = scheme.onSurfaceVariant,
                 // 图标旁边就有文字，读屏只读文字即可
                 contentDescription = null,
@@ -2032,7 +2063,7 @@ private fun ShareTargetShell(
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(APP_ICON_CORNER))
             // 用基础 clickable 而不是 Mochi 的按钮：这里要的是「图标 + 文字」整块的点击区，
             // 不要按钮的底色和内边距
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
@@ -2065,7 +2096,7 @@ private sealed interface AppIconState {
 @Composable
 private fun rememberAppIcon(packageName: String): AppIconState {
     val context = LocalContext.current
-    val sizePx = with(LocalDensity.current) { 56.dp.roundToPx() }
+    val sizePx = with(LocalDensity.current) { APP_ICON_SIZE.roundToPx() }
 
     return produceState<AppIconState>(AppIconState.Loading, packageName, sizePx) {
         value = withContext(Dispatchers.IO) {
