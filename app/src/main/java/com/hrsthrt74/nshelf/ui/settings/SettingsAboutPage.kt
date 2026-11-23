@@ -58,7 +58,7 @@ private val NameVersionGap = 3.dp
 private val AboutHeaderVerticalPadding = 20.dp
 
 /**
- * 关于：图标 + 应用名 + 版本，下面接帮助入口。
+ * 关于：图标 + 应用名 + 版本，下面接帮助入口和支持作者。
  *
  * 顶部这一块是这一页的「封面」：一张**不带小标题**的分组卡片，里面居中竖排
  * 图标 / 应用名 / 版本三行。以前是「关于」分组里一行「版本」——小标题、卡片框、
@@ -70,12 +70,17 @@ private val AboutHeaderVerticalPadding = 20.dp
  * 版本号每次进面板现读一次（`getPackageInfo` 走 binder，放在 remember 里只读一次）。
  * 帮助那一行不再另开一张帮助面板，而是让调用方在设置面板里推进一页
  * （内容仍是 `HelpSheet.kt` 里的 `HelpContent`，和传输页那颗「帮助」是同一份）。
+ *
+ * 打赏那一行排在最后：先讲怎么用（帮助），再讲怎么谢（打赏），
+ * 而且打赏是这一页唯一和「用不着也得看一眼」无关的东西，垫底才不挡道。
  */
 @Composable
 internal fun AboutPage(
     /** 当前正在用的桌面图标，和「个性化」页色卡里选中的是同一套 */
     currentIcon: AppIcon,
     onOpenHelp: () -> Unit,
+    /** 「给作者加个鸡腿」：在本面板里推进一页，内容是赞赏码（`SettingsDonatePage.kt`） */
+    onOpenDonate: () -> Unit,
 ) {
     val context = LocalContext.current
     val version = remember(context) {
@@ -95,6 +100,16 @@ internal fun AboutPage(
             MochiListRow(
                 title = "如何发送截图？",
                 onClick = onOpenHelp,
+                chevron = true,
+            )
+        }
+
+        // 打赏：只有一行，就不挂小标题了 —— 行文案自己说得清，加个「支持作者」的标题
+        // 等于一句话说两遍；那个词交给推入那一页的顶栏（`SettingsRoute.Donate`）
+        SettingsSection(title = null) {
+            MochiListRow(
+                title = "支持作者",
+                onClick = onOpenDonate,
                 chevron = true,
             )
         }
