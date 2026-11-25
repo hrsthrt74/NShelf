@@ -103,6 +103,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.hrsthrt74.nshelf.data.GalleryImageCache
 import com.hrsthrt74.nshelf.data.GalleryItem
+import com.hrsthrt74.nshelf.data.PreviewSwipeUpPanel
 import com.hrsthrt74.nshelf.data.decodeUri
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
@@ -239,6 +240,13 @@ fun PreviewPage(
     autoPlayVideo: Boolean = true,
     /** 录像默认静音（设置项） */
     mutedVideo: Boolean = true,
+    /**
+     * 上滑叫起哪块面板（设置项）：分享（默认）或信息。
+     *
+     * 只管手势这一条入口。底栏「分享」按钮和「更多 → 图片信息」是明确指名道姓的操作，
+     * 不管这个设置怎么选，点谁就开谁 —— 否则用户会以为按钮坏了。
+     */
+    swipeUpPanel: PreviewSwipeUpPanel = PreviewSwipeUpPanel.Share,
 ) {
     // 删到一张不剩时图库会变空：这页没内容可看了，直接退回图库。
     // 判断放在最前面，是因为下面「空就直接 return」——一旦空了，后面的代码连同 effect 都不会再执行
@@ -317,6 +325,10 @@ fun PreviewPage(
     var panelPx by remember {
         mutableFloatStateOf(with(density) { SHARE_PANEL_ESTIMATE_HEIGHT.toPx() })
     }
+    // 信息面板的高度是按屏幕比例算的（见下面 BoxWithConstraints 里的 infoPanelHeight），
+    // 只有那一层能读到 maxHeight；上滑手势在外面，要拿它换算「升起了多少」，所以用个
+    // holder 把量好的像素值带出来。0 = 还没量过，那时宁可按分享面板的估算走，也别拿 0 去除
+    val infoPanelPxHolder = remember { mutableFloatStateOf(0f) }
 
     // 分享面板的展开进度：0 = 完全收起，1 = 完全展开。手指拖动时直接改它，松手再吸附
     var progress by remember { mutableFloatStateOf(0f) }
@@ -526,8 +538,12 @@ fun PreviewPage(
             .background(background)
             // 上滑开面板、下滑收面板。挂在最外层：图片没放大时 Telephoto 不吃纵向拖动，
             // pager 只管横向，所以纵向事件能一路传到这里；放大后拖动图片时 Telephoto 会消费掉，
-            // 下面的「已消费就放弃」保证不会误开面板
-            .pointerInput(panelPx) {
+            // 下面的「已消费就放弃」保证不会误开面板。
+            //
+            // key 里只放「决定这一下算不算开面板」的两项：isLandscape（横屏禁上滑）和
+            // swipeUpPanel（上滑开哪块面板）。panelPx 不用当 key —— 坑位里存的是 state 对象，
+            // lambda 每次读到的都是最新值；放进去反而会让「拖动中面板高度变了」把手势掐断
+            .pointerInput(isLandscape, swipeUpPanel) {
                 val slop = viewConfiguration.touchSlop
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
@@ -545,9 +561,29 @@ fun PreviewPage(
                             // 图片正在缩放/拖图，或者 pager 正在翻页：这一下不属于面板
                             if (event.changes.any { it.isConsumed }) return@awaitEachGesture
                             dy += event.calculatePan().y
-                            val trigger = if (opening) dy < -slop else dy > slop
+                            // 横屏禁用「上滑叫起面板」：横屏本来就矮，面板一升起来图片几乎没地方待；
+                            // 而且横屏的操作都搬进顶栏了，这个手势在这里只剩误触的份。
+                            // 只拦上滑这一侧 —— 已经展开的面板照旧能下滑收掉
+                            val trigger = if (opening) !isLandscape && dy < -slop else dy > slop
                             if (trigger) {
                                 claimed = true
+                                // 从收起状态上滑：先把「要叫起来的是哪块面板」定下来，再开始跟手。
+                                // 面板内容和它的高度必须同时换 —— 如果等松手才换，拖动这几帧
+                                // 是按分享面板的高度换算的（信息面板会被拖着跳一下）；
+                                // 而 onSizeChanged 也不可能提前量到还没组合的那块面板
+                                if (opening) {
+                                    panelKind = when (swipeUpPanel) {
+                                        PreviewSwipeUpPanel.Share -> PreviewPanel.Share
+                                        PreviewSwipeUpPanel.Info -> PreviewPanel.Info
+                                    }
+                                    // 信息面板的高度是按屏幕比例算的，不靠测量：从 holder 里取。
+                                    // 还没写进 holder（理论上不会有）就接着用旧值，至少不会除出 0
+                                    if (panelKind == PreviewPanel.Info) {
+                                        infoPanelPxHolder.floatValue
+                                            .takeIf { it > 0f }
+                                            ?.let { panelPx = it }
+                                    }
+                                }
                                 event.changes.forEach { it.consume() }
                             }
                         }
@@ -561,11 +597,6 @@ fun PreviewPage(
                     if (!claimed) return@awaitEachGesture
                     // 松手吸附：往上甩时过 30% 就展开，往下甩时要过 70% 才留着，收手不用那么费劲
                     val shouldOpen = if (dy < 0f) progress > 0.3f else progress > 0.7f
-                    // 只有从「收起」状态上滑叫起面板时，手势才固定打开分享面板。
-                    // 信息面板已经展开后，同一次手势里先下滑一点再上滑（全程不松手）也属于
-                    // opening = false：这是在调整当前面板，不是重新叫起面板。此时即便最终
-                    // 仍是展开状态，也保留 Info，不能把内容突然换成 Share。
-                    if (opening && shouldOpen) panelKind = PreviewPanel.Share
                     settleTo(if (shouldOpen) 1f else 0f)
                 }
             },
@@ -581,6 +612,9 @@ fun PreviewPage(
         val infoPanelHeight = ((availableHeight - titleBarSpace) * INFO_PANEL_HEIGHT_RATIO)
             .coerceAtLeast(0.dp)
         val infoPanelHeightPx = with(density) { infoPanelHeight.toPx() }
+        // 上滑手势在外层，读不到这里的 maxHeight：把算好的高度写进 holder 带出去。
+        // SideEffect 在组合应用完之后立刻跑，赶在用户手指上滑之前就写好了
+        SideEffect { infoPanelPxHolder.floatValue = infoPanelHeightPx }
         // 图片区收缩时要让开的就是上面那一段
         val topBarHeightPx = with(density) { titleBarSpace.toPx() }
 

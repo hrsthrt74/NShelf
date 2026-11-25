@@ -83,6 +83,14 @@ data class AppSettings(
     /** 录像默认静音播放。默认开：公共场合点开一段录屏，先出画面、不出声最稳。 */
     val muteVideo: Boolean = true,
     /**
+     * 图片详情里「上滑」叫起来的是哪块面板。
+     *
+     * 默认分享：存下来的截图十有八九是马上要发给别人的，上滑就是为了分享。
+     * 常看图片参数（尺寸、路径、加入时间）的人可以改成信息面板，省一次「更多 → 图片信息」。
+     * 只影响上滑手势本身 —— 底栏「分享」按钮永远开分享面板，「更多 → 图片信息」永远开信息面板。
+     */
+    val previewSwipeUpPanel: PreviewSwipeUpPanel = PreviewSwipeUpPanel.Share,
+    /**
      * 游戏名优先显示哪门语言。
      *
      * 默认繁中（港区官方译名是唯一成体系的中文数据）。取不到时按
@@ -114,6 +122,20 @@ val GALLERY_COLUMN_RANGE = 1..3
 enum class AppAppearance {
     Mochi,
     Ios,
+}
+
+/**
+ * 图片详情页上滑叫出来的面板。
+ *
+ * 两块面板共用同一套升起动画、手势和收起规则，所以这里只是一个「打开哪一个」的选择题；
+ * 枚举存进 DataStore 时写的是 `name`，改项名等于丢用户已存的设置。
+ */
+enum class PreviewSwipeUpPanel {
+    /** 分享面板（默认）：图标墙 + 系统分享入口。 */
+    Share,
+
+    /** 信息面板：当前这张图的尺寸、大小、路径这些。 */
+    Info,
 }
 
 /**
@@ -192,6 +214,9 @@ class SettingsRepository(private val context: Context) {
                 loopVideo = prefs[Keys.LoopVideo] ?: true,
                 autoPlayVideo = prefs[Keys.AutoPlayVideo] ?: true,
                 muteVideo = prefs[Keys.MuteVideo] ?: true,
+                // 上滑默认叫分享面板：存下来的截图最常见的下一步就是发出去
+                previewSwipeUpPanel = prefs[Keys.PreviewSwipeUpPanel]
+                    .toEnum(PreviewSwipeUpPanel.Share),
                 // 默认繁中：中文用户看官方港版译名最顺眼，日/英作为回退
                 gameNameLanguage = prefs[Keys.GameNameLanguage]
                     .toEnum(GameNameLanguage.Chinese),
@@ -281,6 +306,11 @@ class SettingsRepository(private val context: Context) {
         prefs[Keys.MuteVideo] = enabled
     }
 
+    /** 记住上滑叫哪块面板。下次打开图片详情就按新的走，不用重启。 */
+    suspend fun setPreviewSwipeUpPanel(panel: PreviewSwipeUpPanel) = write { prefs ->
+        prefs[Keys.PreviewSwipeUpPanel] = panel.name
+    }
+
     /** 记住游戏名优先显示哪门语言。改完由 settings 流推回去，图库名字跟着变。 */
     suspend fun setGameNameLanguage(language: GameNameLanguage) = write { prefs ->
         prefs[Keys.GameNameLanguage] = language.name
@@ -318,6 +348,8 @@ class SettingsRepository(private val context: Context) {
         val LoopVideo = booleanPreferencesKey("loop_video")
         val AutoPlayVideo = booleanPreferencesKey("auto_play_video")
         val MuteVideo = booleanPreferencesKey("mute_video")
+        /** 图片详情上滑叫哪块面板（share / info）。键名别动，改了等于把用户的选择退回默认。 */
+        val PreviewSwipeUpPanel = stringPreferencesKey("preview_swipe_up_panel")
         val GameNameLanguage = stringPreferencesKey("game_name_language")
         /** 使用统计：累计传完的批数。键名别动，改了等于把用户攒的统计清零。 */
         val TransferCount = intPreferencesKey("transfer_count")

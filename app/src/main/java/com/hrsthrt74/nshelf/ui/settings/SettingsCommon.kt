@@ -56,12 +56,15 @@ internal fun <T> SettingToggles(
     options: List<Pair<String, T>>,
     value: T,
     onChange: (T) -> Unit,
+    /** 行下方的补充说明。null = 单行高度（标题自己就能说清时不用它） */
+    subtitle: String? = null,
 ) {
     val labels = remember(options) { options.map { it.first }.toImmutableList() }
     val cardWidth = LocalSettingsCardWidth.current
     val maxWidth = cardWidth.takeIf { it != Dp.Unspecified }?.let { settingsControlWidth(label, it) }
     MochiListRow(
         title = label,
+        subtitle = subtitle,
         trailing = {
             MochiSegmentedControl(
                 selectedIndex = options.indexOfFirst { it.second == value }.coerceAtLeast(0),

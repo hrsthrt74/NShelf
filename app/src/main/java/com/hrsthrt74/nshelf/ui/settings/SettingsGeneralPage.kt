@@ -11,6 +11,7 @@ import com.hrsthrt74.nshelf.data.AppSettings
 import com.hrsthrt74.nshelf.data.DOWNLOAD_THROTTLE_STEPS
 import com.hrsthrt74.nshelf.data.DuplicateCleaner
 import com.hrsthrt74.nshelf.data.GameNameLanguage
+import com.hrsthrt74.nshelf.data.PreviewSwipeUpPanel
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import ui.feice.mochi.basic.MochiSwitch
@@ -43,12 +44,13 @@ internal fun GeneralPage(
     onAutoPlayVideo: (Boolean) -> Unit,
     onMuteVideo: (Boolean) -> Unit,
     onGameNameLanguage: (GameNameLanguage) -> Unit,
+    onPreviewSwipeUpPanel: (PreviewSwipeUpPanel) -> Unit,
     onCleanDuplicates: suspend () -> DuplicateCleaner.Result,
 ) {
     SettingsPageColumn {
         ThrottleSection(settings.downloadThrottleBytesPerSecond, onDownloadThrottle)
         VideoSection(settings, onLoopVideo, onAutoPlayVideo, onMuteVideo)
-        GallerySection(settings, onShowHistoricalMedia, onGameNameLanguage)
+        GallerySection(settings, onShowHistoricalMedia, onGameNameLanguage, onPreviewSwipeUpPanel)
         CleanupSection(onCleanDuplicates)
         OtherSection(settings, onVpnHintDismissed, onHotspotHintDismissed)
     }
@@ -106,7 +108,7 @@ private fun VideoSection(
 }
 
 /**
- * 图库：把「以前保存的旧文件」也读进来，以及游戏名显示哪门语言。
+ * 图库：把「以前保存的旧文件」也读进来，游戏名显示哪门语言，以及图片详情里的上滑手势开什么。
  *
  * 「显示以前的图片」是整个设置页里唯一会**申请权限**的一项，所以单独占一个分组、
  * 说明写细一点：用户基本只在「重装完发现图库空了」的时候才会找过来，得让他一眼看懂
@@ -115,19 +117,21 @@ private fun VideoSection(
  * 文案上没有用「导入」：这里不复制、不移动任何文件，只是把本来就在文件夹里的东西
  * 读出来显示。说「显示」才不会让人以为会多出一份副本。
  *
- * 「游戏名语言」放在同一张卡片里：两者都是「图库怎么展示」的问题，
- * 分成两组反而要多读一行小标题。
+ * 「游戏名语言」和「上滑手势」放在同一张卡片里：三者都是「图库（含预览）怎么用」的问题，
+ * 分成几组反而要多读几行小标题。
  */
 @Composable
 private fun GallerySection(
     settings: AppSettings,
     onShowHistoricalMedia: (Boolean) -> Unit,
     onGameNameLanguage: (GameNameLanguage) -> Unit,
+    onPreviewSwipeUpPanel: (PreviewSwipeUpPanel) -> Unit,
 ) {
     SettingsSection(
         title = "图库",
         footer = "打开「显示以前的图片」后需要授权相册权限，可恢复以前保存在 NShelf 文件夹、" +
-            "但未在应用图库显示的图片。游戏名取不到首选语言时会自动回退。",
+            "但未在应用图库显示的图片。游戏名取不到首选语言时会自动回退。" +
+            "上滑手势只在竖屏生效，横屏的操作都在顶栏。",
     ) {
         SettingToggles(
             label = "游戏名语言",
@@ -138,6 +142,15 @@ private fun GallerySection(
             ),
             value = settings.gameNameLanguage,
             onChange = onGameNameLanguage,
+        )
+        SettingToggles(
+            label = "图片上滑打开",
+            options = listOf(
+                "分享" to PreviewSwipeUpPanel.Share,
+                "信息" to PreviewSwipeUpPanel.Info,
+            ),
+            value = settings.previewSwipeUpPanel,
+            onChange = onPreviewSwipeUpPanel,
         )
         MochiListRow(
             title = "显示以前的图片",

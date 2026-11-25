@@ -44,6 +44,7 @@ import com.hrsthrt74.nshelf.data.AppIcon
 import com.hrsthrt74.nshelf.data.AppSettings
 import com.hrsthrt74.nshelf.data.DuplicateCleaner
 import com.hrsthrt74.nshelf.data.GameNameLanguage
+import com.hrsthrt74.nshelf.data.PreviewSwipeUpPanel
 import ui.feice.mochi.basic.MochiBarIconButton
 import ui.feice.mochi.basic.MochiSheet
 import ui.feice.mochi.basic.MochiSheetHeader
@@ -112,6 +113,8 @@ fun SettingsSheet(
     onMuteVideo: (Boolean) -> Unit,
     /** 游戏名优先显示哪门语言（繁中 / 日文 / 英文） */
     onGameNameLanguage: (GameNameLanguage) -> Unit,
+    /** 图片详情里上滑叫哪块面板（分享 / 信息） */
+    onPreviewSwipeUpPanel: (PreviewSwipeUpPanel) -> Unit,
     /** 关于页里的「如何发送截图」：点第四步「扫码连接」后要做的事 */
     onStartScan: () -> Unit,
     /**
@@ -161,6 +164,7 @@ fun SettingsSheet(
                             onAutoPlayVideo = onAutoPlayVideo,
                             onMuteVideo = onMuteVideo,
                             onGameNameLanguage = onGameNameLanguage,
+                            onPreviewSwipeUpPanel = onPreviewSwipeUpPanel,
                             onCleanDuplicates = onCleanDuplicates,
                         )
 

@@ -495,6 +495,8 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                         loopVideo = settings.loopVideo,
                         autoPlayVideo = settings.autoPlayVideo,
                         mutedVideo = settings.muteVideo,
+                        // 上滑叫哪块面板：分享（默认）或信息。手势发生时才读，改完回来就生效
+                        swipeUpPanel = settings.previewSwipeUpPanel,
                     )
                 }
             }
@@ -589,6 +591,10 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                 // 改完图库会自己重新算一遍名字（ViewModel 订阅了语言这一项）
                 onGameNameLanguage = { language ->
                     scope.launch { settingsRepo.setGameNameLanguage(language) }
+                },
+                // 图片详情上滑开哪块面板。预览页每次手势都读最新设置，写完立刻生效
+                onPreviewSwipeUpPanel = { panel ->
+                    scope.launch { settingsRepo.setPreviewSwipeUpPanel(panel) }
                 },
                 // 关于 → 如何发送截图 → 第四步「扫码连接」：先把设置面板收掉，
                 // 扫码面板才好盖上来（前置判断都在 requestScan 里）
