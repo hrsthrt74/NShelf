@@ -24,11 +24,13 @@ import androidx.camera.view.PreviewView
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,10 +47,12 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -70,7 +74,9 @@ import com.hrsthrt74.nshelf.data.WifiCredentials
 import com.hrsthrt74.nshelf.data.WifiQrParser
 import com.hrsthrt74.nshelf.data.hasLocalNetworkAccess
 import com.hrsthrt74.nshelf.data.requiresLocalNetworkPermission
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.Text
@@ -388,6 +394,9 @@ private fun CameraPreview(
     var zoom by remember { mutableFloatStateOf(1f) }
     // 这台机器能放到几倍、能不能低于 1 倍，bind 完才知道；没拿到之前锁在 1 倍，捏了也不动
     var zoomRange by remember { mutableStateOf(1f..1f) }
+    // 双击换档时那一小段过渡动画。手指捏合要抢回控制权，所以得能随时取消
+    val zoomScope = rememberCoroutineScope()
+    var zoomAnimation by remember { mutableStateOf<Job?>(null) }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -439,16 +448,39 @@ private fun CameraPreview(
     }
 
     // 手势挂在这一层，不挂在 AndroidView 上：取景框下面就是底部面板，
-    // 单指下拉要留给面板收起，这里只认双指。
+    // 单指下拉要留给面板收起，捏合只认双指；双击是点击，不跟这两种抢
     Box(
-        modifier.pinchZoom(
-            range = { zoomRange },
-            zoom = { zoom },
-            onZoom = { next ->
-                zoom = next
-                camera?.cameraControl?.setZoomRatio(next)
-            },
-        ),
+        modifier
+            .doubleTapZoom {
+                val bounds = zoomRange
+                // 下一档取「比现在大的第一档」；已经到头、或者这台机器到不了那么远，就绕回 1 倍。
+                // 所以是 1 → 2 → 5 → 1 循环，捏到 3.4 这种中间值也会往上进 5
+                val next = ZoomSteps.firstOrNull { it > zoom + 0.01f && it <= bounds.endInclusive }
+                    ?: ZoomSteps.first()
+                // 双击是「按下去就该动」，可硬切会让画面猛地一跳、连是推近还是拉远都看不清。
+                // 240ms 的缓动既跟得上手，又看得清方向
+                zoomAnimation?.cancel()
+                zoomAnimation = zoomScope.launch {
+                    animate(
+                        initialValue = zoom,
+                        targetValue = next.coerceIn(bounds.start, bounds.endInclusive),
+                        animationSpec = tween(240),
+                    ) { value, _ ->
+                        zoom = value
+                        camera?.cameraControl?.setZoomRatio(value)
+                    }
+                }
+            }
+            .pinchZoom(
+                range = { zoomRange },
+                zoom = { zoom },
+                onZoom = { next ->
+                    // 手指一动就把双击那段过渡让出去：两条控制链一起往相机塞倍数会打架
+                    zoomAnimation?.cancel()
+                    zoom = next
+                    camera?.cameraControl?.setZoomRatio(next)
+                },
+            ),
     ) {
         AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
 
@@ -518,6 +550,54 @@ private fun Modifier.pinchZoom(
                 event.changes.forEach { it.consume() }
             }
         } while (event.changes.any { it.pressed })
+    }
+}
+
+/** 双击取景框轮转的档位。超出这台机器变焦范围的档位会自动跳过，见 [doubleTapZoom] 的用法 */
+private val ZoomSteps = listOf(1f, 2f, 5f)
+
+/**
+ * 取景框上的双击换档。
+ *
+ * 没有用 `detectTapGestures(onDoubleTap = ...)`：它一按下就把 down 吃掉，
+ * 而取景框长在底部面板里，单指按下还要留给面板判断「下拉收起」，被吃掉就再也收不到了。
+ * 这里全程不消费，只有认出第二下时才吃掉那一次 down。
+ *
+ * 第二下「按下」就触发，不等抬手：双击放大要的就是马上有反应，等抬手白白多出上百毫秒。
+ * 抬手指之后这一轮剩下的手势不消费，交给 [awaitEachGesture] 自己等结束 ——
+ * 万一第二下按久了又拖起来，面板那边照样能接手。
+ */
+private fun Modifier.doubleTapZoom(onDoubleTap: () -> Unit): Modifier = pointerInput(Unit) {
+    val timeout = viewConfiguration.doubleTapTimeoutMillis
+    // 落点容错比拖动宽松得多：连着敲两下，落点差十几 dp 很正常，
+    // 用 touchSlop（8dp 上下）当阈值会经常认不出来
+    val slop = 48.dp.toPx()
+    // 上一击抬手的时间与位置；time 为 0 表示目前没有候选（上一击太慢 / 被别的组件接走了）
+    var lastUpTime = 0L
+    var lastUpPosition = Offset.Zero
+
+    awaitEachGesture {
+        // requireUnconsumed = false：面板自己的点击处理已经把 down 吃过了
+        val down = awaitFirstDown(requireUnconsumed = false)
+        val isDoubleTap = lastUpTime != 0L &&
+            down.uptimeMillis - lastUpTime <= timeout &&
+            (down.position - lastUpPosition).getDistance() <= slop
+        // 不管这次算不算，候选都作废：双击只能是「一下接一下」，接不上就重新数
+        lastUpTime = 0L
+
+        if (isDoubleTap) {
+            down.consume()
+            onDoubleTap()
+            return@awaitEachGesture
+        }
+
+        // 不是双击：这一下如果原地上抬（没被面板当成拖动接走），就记成候选的第一击。
+        // 被消费说明手指已经在拖面板了，那不算点击
+        val up = waitForUpOrCancellation() ?: return@awaitEachGesture
+        if ((up.position - down.position).getDistance() <= slop) {
+            lastUpTime = up.uptimeMillis
+            lastUpPosition = up.position
+        }
     }
 }
 
