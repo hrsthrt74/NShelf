@@ -12,13 +12,18 @@ import android.util.Log
 import android.view.ViewGroup
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.ZoomState
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,12 +36,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -44,6 +51,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.Observer
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.mlkit.vision.barcode.BarcodeScanner
@@ -58,6 +66,7 @@ import com.hrsthrt74.nshelf.data.requiresLocalNetworkPermission
 import kotlinx.coroutines.suspendCancellableCoroutine
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.Text
+import ui.feice.mochi.effect.content.MochiBlurVisibility
 import ui.feice.mochi.icons.MochiIonicon
 import ui.feice.mochi.theme.MochiTheme
 import java.util.concurrent.Executors
@@ -222,6 +231,7 @@ private fun CameraPreview(
     onRawValue: (String) -> Unit,
 ) {
     val context = LocalContext.current
+    val scheme = MochiTheme.colorScheme
     val executor = remember { Executors.newSingleThreadExecutor() }
     val previewView = remember {
         PreviewView(context).apply {
@@ -234,12 +244,35 @@ private fun CameraPreview(
         }
     }
     var provider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    // 相机本体要 bind 完才拿得到，变焦得从它身上走
+    var camera by remember { mutableStateOf<Camera?>(null) }
+    // 当前倍数（1 = 没放大）。这个数自己记着，不去读相机的 zoomRatio：
+    // setZoomRatio 是异步的，紧跟的两帧捏合都去读相机那个还没跟上的值，手指张开了画面却不动
+    var zoom by remember { mutableFloatStateOf(1f) }
+    // 这台机器能放到几倍、能不能低于 1 倍，bind 完才知道；没拿到之前锁在 1 倍，捏了也不动
+    var zoomRange by remember { mutableStateOf(1f..1f) }
 
     DisposableEffect(Unit) {
         onDispose {
             provider?.unbindAll()
             executor.shutdown()
         }
+    }
+
+    // 每台机器支持的变焦范围不一样（有的能到 8 倍，有的只有 2 倍），有些机型切镜头时还会变，
+    // 所以跟着 zoomState 走，拿到什么就只允许捏到什么
+    DisposableEffect(camera) {
+        val bound = camera ?: return@DisposableEffect onDispose { }
+        val zoomState = bound.cameraInfo.zoomState
+        val observer = Observer<ZoomState> { state ->
+            zoomRange = state.minZoomRatio..state.maxZoomRatio
+        }
+        // 先直接读一次现成的值（多数机型 bind 完就有了），再挂观察等后续变化
+        zoomState.value?.let { zoomRange = it.minZoomRatio..it.maxZoomRatio }
+        // 用 observeForever 而不是 observe(lifecycleOwner)：面板宿主窗口的生命周期不好猜，
+        // 观察者一旦被判成「没启动」就永远收不到值，表现就是捏半天相机不动
+        zoomState.observeForever(observer)
+        onDispose { zoomState.removeObserver(observer) }
     }
 
     LaunchedEffect(lifecycleOwner) {
@@ -261,10 +294,94 @@ private fun CameraPreview(
                 preview,
                 analysis,
             )
+        }.onSuccess { bound ->
+            // 每次重新绑定都从 1 倍起步：面板收起再打开，不该记得上一次捏到几倍
+            zoom = 1f
+            camera = bound
         }
     }
 
-    AndroidView(factory = { previewView }, modifier = modifier)
+    // 手势挂在这一层，不挂在 AndroidView 上：取景框下面就是底部面板，
+    // 单指下拉要留给面板收起，这里只认双指。
+    Box(
+        modifier.pinchZoom(
+            range = { zoomRange },
+            zoom = { zoom },
+            onZoom = { next ->
+                zoom = next
+                camera?.cameraControl?.setZoomRatio(next)
+            },
+        ),
+    ) {
+        AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
+
+        // 缩放过才报倍数：1 倍时这一块应该干净得只剩画面。
+        // 有它才看得出来「画面怪怪的」是自己还停在 3 倍上，而不是相机坏了
+        //
+        // 显隐交给 mochi 的模糊淡入淡出：它内部是 MochiBlurCrossfade，targetState 收的是这个布尔值，
+        // 所以捏合过程中倍数一直在变也不会重播过渡 —— 只有「有没有」这一下会糊一下。
+        // 倍数本身的跳动不参与过渡：宁可数字硬跳，也别让角标一直在糊、一直在弹
+        MochiBlurVisibility(
+            visible = zoom > 1.02f,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(10.dp),
+            // 过渡期间占位宽度会从 0 长到胶囊那么宽，而占位本身钉在右上角、只往左长。
+            // 内容若按默认的 Center 摆，前几帧会被"半个身子"顶着往左滑，看上去像从右上角飘出来；
+            // 钉成 TopEnd 之后胶囊的右上角（以及中心）全程不动，缩放就只剩从中心展开
+            contentAlignment = Alignment.TopEnd,
+        ) {
+            Text(
+                text = "%.1f×".format(zoom),
+                style = MochiTheme.textStyles.footnote,
+                color = scheme.onSurface,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(percent = 50))
+                    .background(scheme.surfaceContainerHigh.copy(alpha = 0.92f))
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+            )
+        }
+    }
+}
+
+/**
+ * 取景框上的双指缩放。
+ *
+ * 只在两根手指都落到屏幕之后才接管：
+ * - 单指全程不消费 —— 取景框长在底部面板里，单指下拉是「收起面板」；
+ *   这里要是把它吃掉，用户想关面板就会变成相机乱缩。
+ * - 一旦进入双指状态，就一直消费到这一轮手指全部抬起：捏到一半松开一根手指，
+ *   剩下那根也不会被面板当成下拉把面板拽走。
+ *
+ * [range] / [zoom] 用 lambda 传：pointerInput 的协程体只启动一次，包里捕获的是调用当帧的实例，
+ * 传值会让手势永远停在第一帧的数字上。
+ */
+private fun Modifier.pinchZoom(
+    range: () -> ClosedFloatingPointRange<Float>,
+    zoom: () -> Float,
+    onZoom: (Float) -> Unit,
+): Modifier = pointerInput(Unit) {
+    awaitEachGesture {
+        // 第一根手指按下。requireUnconsumed = false：面板的下拉也要看到这次按下
+        awaitFirstDown(requireUnconsumed = false)
+
+        var zooming = false
+        do {
+            val event = awaitPointerEvent()
+            if (!zooming && event.changes.count { it.pressed } >= 2) zooming = true
+            if (zooming) {
+                // calculateZoom 给的是相对上一帧的比例，乘在当前倍数上才是新倍数；
+                // 第二根手指刚落下那帧它返回 1，正好当成「只登记不改倍数」
+                val factor = event.calculateZoom()
+                if (factor != 1f) {
+                    val bounds = range()
+                    onZoom((zoom() * factor).coerceIn(bounds.start, bounds.endInclusive))
+                }
+                // 双指期间的位移全部吃掉，面板不会跟着手指一起往下滑
+                event.changes.forEach { it.consume() }
+            }
+        } while (event.changes.any { it.pressed })
+    }
 }
 
 private class QrAnalyzer(
