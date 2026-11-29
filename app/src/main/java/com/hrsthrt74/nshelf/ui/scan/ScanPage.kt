@@ -7,6 +7,7 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import android.view.ViewGroup
@@ -20,6 +21,10 @@ import androidx.camera.core.Preview
 import androidx.camera.core.ZoomState
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -37,12 +42,14 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
@@ -63,15 +70,21 @@ import com.hrsthrt74.nshelf.data.WifiCredentials
 import com.hrsthrt74.nshelf.data.WifiQrParser
 import com.hrsthrt74.nshelf.data.hasLocalNetworkAccess
 import com.hrsthrt74.nshelf.data.requiresLocalNetworkPermission
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.Text
+import ui.feice.mochi.anim.mochiReduceMotion
+import ui.feice.mochi.effect.content.MochiBlurText
+import ui.feice.mochi.effect.content.MochiBlurTransitions
 import ui.feice.mochi.effect.content.MochiBlurVisibility
 import ui.feice.mochi.icons.MochiIonicon
 import ui.feice.mochi.theme.MochiTheme
 import java.util.concurrent.Executors
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.math.PI
+import kotlin.math.sin
 
 /**
  * 取景框本体，由 [com.hrsthrt74.nshelf.ui.transfer.TransferSheet] 嵌进面板里。
@@ -96,6 +109,10 @@ fun ScanBody(
     // 更老的系统里这个权限不存在，hasLocalNetworkAccess 会直接返回 true。
     var hasLocalNetwork by remember { mutableStateOf(hasLocalNetworkAccess(context)) }
     var hint by remember { mutableStateOf<String?>(null) }
+    // 这几秒里要不要把 hint 说出来。和 hint 分开是必须的，见下面 activeHint 那里的说明
+    var hintShown by remember { mutableStateOf(false) }
+    // 上一次真在取景框里看到码的时刻（uptimeMillis）。码离开够久就靠它判断「走了」
+    var lastSeenAt by remember { mutableLongStateOf(0L) }
     var handled by remember { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -156,21 +173,34 @@ fun ScanBody(
                     scanner = scanner,
                     modifier = Modifier.fillMaxSize(),
                     onRawValue = { raw ->
-                        if (!handled) {
-                            Log.d("NShelfScan", "二维码原始内容：$raw")
-                            val credentials = WifiQrParser.parse(raw)
-                            if (credentials != null) {
-                                Log.i(
-                                    "NShelfScan",
-                                    "解析出 ssid=${credentials.ssid}, 密码长度=${credentials.password.length}",
-                                )
-                                handled = true
-                                onScanned(credentials)
-                            } else {
-                                hint = if (raw.startsWith("http", ignoreCase = true)) {
-                                    "这是第二张码（网页地址），请扫第一张 Wi-Fi 码"
+                        if (raw == null) {
+                            // 这一帧里没有码。码离开取景框够久，就把上一次的错误忘掉 ——
+                            // 忘掉之后同一张错码再对回来，才算「新的一次失败」，才会重新变红、重新摇。
+                            // 不能漏一帧就忘：ML Kit 偶尔会漏检，那样摇动会闪成抽搐
+                            if (hint != null && SystemClock.uptimeMillis() - lastSeenAt > 800) {
+                                hint = null
+                            }
+                        } else {
+                            lastSeenAt = SystemClock.uptimeMillis()
+                            if (!handled) {
+                                Log.d("NShelfScan", "二维码原始内容：$raw")
+                                val credentials = WifiQrParser.parse(raw)
+                                if (credentials != null) {
+                                    Log.i(
+                                        "NShelfScan",
+                                        "解析出 ssid=${credentials.ssid}, 密码长度=${credentials.password.length}",
+                                    )
+                                    handled = true
+                                    onScanned(credentials)
                                 } else {
-                                    "没认出这个二维码，确保扫的是第一张"
+                                    // 分析器是逐帧跑的：镜头一直对着同一张错码，这里每秒会被叫好几次。
+                                    // 直接赋值就好 —— 值没变时 MutableState 不会触发重组，
+                                    // 下面挂在 hint 上的摇动也不会重启；只有这句提示真的换了才摇一次
+                                    hint = if (raw.startsWith("http", ignoreCase = true)) {
+                                        "这是第二张码（网页地址），请扫第一张 Wi-Fi 码"
+                                    } else {
+                                        "没认出这个二维码，确保扫的是第一张"
+                                    }
                                 }
                             }
                         }
@@ -203,22 +233,95 @@ fun ScanBody(
 
     // 下方的文字提示
     // 面板只有半屏，提示只占一行：扫码错误 > 缺本地网络 > 缺附近设备 > 正常引导
-    val caption = hint ?: if (!hasLocalNetwork) {
+    //
+    // hint 是「最近一次失败的原因」，hintShown 是「现在要不要把它说出来」。
+    // 之所以不直接把 hint 清掉：镜头可能一直怼着同一张错码，清空之后分析器下一帧就会重新报同一条，
+    // 于是每隔三秒摇一次、闪一次 —— 又变成鬼畜。留着 hint，同一段内容再报上来就不算变化，
+    // 只有真换了另一种错误才会重新亮起来
+    val activeHint = hint.takeIf { hintShown }
+    val waitingForCode = activeHint == null && hasLocalNetwork && hasNearbyWifi
+    val caption = activeHint ?: if (!hasLocalNetwork) {
         "请授予「本地网络」权限"
     } else if (!hasNearbyWifi) {
         "请授予「附近的设备」权限"
     } else {
         "扫描第一张二维码"
     }
-    Text(
-        caption,
+
+    // 报错只亮三秒：它占着「扫描第一张二维码」的位置，一直不走会让人以为卡在错误上了。
+    // 到点只是不再显示，hint 留着（理由见上）
+    LaunchedEffect(hint) {
+        if (hint == null) return@LaunchedEffect
+        hintShown = true
+        delay(3_000)
+        hintShown = false
+    }
+
+    // 只有「扫描第一张二维码」这一句会呼吸：它是叫用户动手的引导，闪一闪比干等着显眼。
+    // 权限提示和扫码报错是要读的内容，一直闪反而看不完，所以那几句一动不动。
+    // 系统开了「减弱动态效果」就不呼吸了 —— 一直明暗往复对前庭敏感的人不友好
+    val reduceMotion = mochiReduceMotion()
+    val waiting = waitingForCode && !reduceMotion
+
+    // 扫错时左右摇一下（iOS 输错密码那个感觉）：提示只占一行、又压在相机画面下面，
+    // 光把字染红很容易被略过去，动一下才像「这里刚刚否决了你」。
+    // 摇的是整行文字的位移，颜色还是原来那个 error，不掺和
+    //
+    // 挂在 hint 上而不是「每次扫错」上：镜头一直怼着同一张错码时，分析器每帧都会报同一个错，
+    // 按次数触发就会把摇动一遍遍从 0 重启，看着像在抖筛子。同一句话不重播，换了别的错才重摇
+    val shake = remember { Animatable(0f) }
+    LaunchedEffect(hint) {
+        // hint 为 null 是「没出错」，没有要摇的东西
+        if (hint == null || reduceMotion) return@LaunchedEffect
+        shake.snapTo(0f)
+        // 进度匀速走完，位移交给下面那个 sin 自己算：曲线形状和时长就能分开调
+        shake.animateTo(1f, tween(560, easing = LinearEasing))
+    }
+
+    // 呼吸：一个 Animatable 自己在两条 tween 之间来回。比 rememberInfiniteTransition 多控一头 ——
+    // 报错进来时能从眼下的明暗平滑淡回 1.0，而不是「啪」一下跳到全不透明把旧字闪一下；
+    // 也正好接上「每次重新等码，都从 100% 起步」：waiting 变真的那一帧才起循环，循环第一段就是 1 → 0.35
+    val breath = remember { Animatable(1f) }
+    LaunchedEffect(waiting) {
+        if (!waiting) {
+            // 权限提示 / 报错 / 减弱动效：不动，只负责把透明度收回满
+            breath.animateTo(1f, tween(180))
+            return@LaunchedEffect
+        }
+        // 单程 2 秒，来回 4 秒一个周期：慢到像呼吸，不会让人盯着催。
+        // 两段都走 ease-in-out-sine，接缝处速度都是 0，来回换向看不出折点
+        while (true) {
+            breath.animateTo(0.35f, tween(2000, easing = BreathEasing))
+            breath.animateTo(1f, tween(2000, easing = BreathEasing))
+        }
+    }
+
+    // 换句（报错出现 / 三秒后退回引导）走 mochi 的文字模糊替换：一句话直接硬切太生硬。
+    // 这里用 Subtle 而不是默认的 Replace —— 报错那句最长时是两行，两行字叠在一起做 8dp 模糊加 0.9 缩放，
+    // 能看出「两坨字糊在一块」；Subtle 只有 3dp、几乎只靠淡，长短不同的两句换起来才干净
+    MochiBlurText(
+        text = caption,
         style = MochiTheme.textStyles.footnote.copy(textAlign = TextAlign.Center),
-        color = if (hint != null) scheme.error else scheme.onSurfaceVariant,
+        color = if (activeHint != null) scheme.error else scheme.onSurfaceVariant,
+        transition = MochiBlurTransitions.Subtle,
+        // 平时是一行短句，会被量成自身宽度；居中摆，不然会贴到左边
+        contentAlignment = Alignment.Center,
         // 和取景框之间的空隙自己带：取景框会被塞进各种容器（比如面板里跨淡的那一层），
         // 不能指望外面替它留段间距
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 16.dp),
+            .padding(top = 16.dp)
+            // 透明度只改明暗、不动颜色，文字还是那个颜色，只是会淡下去再回来。
+            // 读在绘制层（graphicsLayer）里而不是组合里：这个值每帧都在变，
+            // 在组合里读会让整段文字每帧重组一次，读在这里只重绘
+            .graphicsLayer {
+                alpha = breath.value
+                // 摇动 = 阻尼正弦：sin 走三个来回，幅度按「剩下的进度」线性收到 0。
+                // 这样起点和终点都正好是原位（sin(0) = sin(6π) = 0，末帧再乘个 0），
+                // 不用额外补一帧归零，也不会看到「摇完突然弹回去」
+                translationX = sin(shake.value * 2f * PI.toFloat() * 3f) *
+                    (1f - shake.value) * 8.dp.toPx()
+            },
     )
 
 }
@@ -228,7 +331,8 @@ private fun CameraPreview(
     lifecycleOwner: androidx.lifecycle.LifecycleOwner,
     scanner: BarcodeScanner,
     modifier: Modifier,
-    onRawValue: (String) -> Unit,
+    /** 每帧一次：认出码是内容，没认出是 null —— 见 [QrAnalyzer] */
+    onRawValue: (String?) -> Unit,
 ) {
     val context = LocalContext.current
     val scheme = MochiTheme.colorScheme
@@ -384,9 +488,16 @@ private fun Modifier.pinchZoom(
     }
 }
 
+/**
+ * 逐帧认码。
+ *
+ * [onRawValue] 每认完一帧叫一次：认出码就是那段内容，**一帧里没有码就传 null**。
+ * 上层需要这个 null ——「码还在不在取景框里」是判断「又扫了一次」和「一直对着同一张」
+ * 之间唯一的区别，没有它就只能靠计时猜。
+ */
 private class QrAnalyzer(
     private val scanner: BarcodeScanner,
-    private val onRawValue: (String) -> Unit,
+    private val onRawValue: (String?) -> Unit,
 ) : ImageAnalysis.Analyzer {
 
     private var processing = false
@@ -405,7 +516,9 @@ private class QrAnalyzer(
         val input = InputImage.fromMediaImage(mediaImage, image.imageInfo.rotationDegrees)
         scanner.process(input)
             .addOnSuccessListener { barcodes ->
-                barcodes.firstOrNull()?.rawValue?.takeIf(String::isNotBlank)?.let(onRawValue)
+                val raw = barcodes.firstOrNull()?.rawValue?.takeIf(String::isNotBlank)
+                // 认不出就把 null 报上去：上层据此知道这一帧里没码
+                onRawValue(raw)
             }
             .addOnCompleteListener {
                 processing = false
@@ -454,3 +567,11 @@ private fun Context.openAppSettings() {
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     runCatching { startActivity(intent) }
 }
+
+/**
+ * 提示文字呼吸用的缓动：ease-in-out-sine（0.37, 0, 0.63, 1）。
+ *
+ * 两头几乎是平的，到极值那一下没有「咔」的停顿，明暗换向像自己拐回去的。
+ * 去程回程用同一条，接缝处速度都是 0，来回不会看出折点。
+ */
+private val BreathEasing = CubicBezierEasing(0.37f, 0f, 0.63f, 1f)
