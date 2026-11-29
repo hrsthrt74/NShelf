@@ -44,6 +44,7 @@ import com.hrsthrt74.nshelf.data.AppIcon
 import com.hrsthrt74.nshelf.data.AppSettings
 import com.hrsthrt74.nshelf.data.DuplicateCleaner
 import com.hrsthrt74.nshelf.data.GameNameLanguage
+import com.hrsthrt74.nshelf.data.MediaUsage
 import com.hrsthrt74.nshelf.data.PreviewSwipeUpPanel
 import ui.feice.mochi.basic.MochiBarIconButton
 import ui.feice.mochi.basic.MochiSheet
@@ -70,6 +71,7 @@ import ui.feice.mochi.theme.PaletteStyle
  * - 通用 → `SettingsGeneralPage.kt`
  * - 个性化 → `SettingsAppearancePage.kt`（配色 / 实验性）+ `SettingsIconSection.kt`（图标色卡）
  * - 使用统计 → `SettingsUsagePage.kt`（目前只有一张「省下的时间」卡片）
+ * - 数据管理 → `SettingsStoragePage.kt`（相册里 NShelf 文件夹的占用：图片/视频构成、合计、本机剩余）
  * - 关于 → `SettingsAboutPage.kt`（顶部是当前图标 + 应用名 + 版本，不留分组标题；
  *   里面的「如何发送截图」推进本面板内的帮助页，内容与传输页那张帮助面板共用
  *   `HelpSheet.kt` 的 `HelpContent`；「给作者加个鸡腿」同样推进一页
@@ -80,7 +82,7 @@ import ui.feice.mochi.theme.PaletteStyle
  * 这里只留「不管哪一页都要走一遍」的东西，所以改一页内容时基本不用打开这个文件。
  *
  * 分页方式是「目录 + 二级页」，和 iOS 的设置一样：打开面板先看到几个入口
- * （通用 / 个性化 / 使用统计 / 关于），点进去从右侧推进一页，顶栏左边的关闭按钮就地变成返回。
+ * （通用 / 个性化 / 使用统计 / 数据管理 / 关于），点进去从右侧推进一页，顶栏左边的关闭按钮就地变成返回。
  * 面板内的返回栈由 [MochiNavigator] 管：系统返回、右滑返回都先退页，退到目录页才关面板。
  *
  * 面板本身是全屏 sheet（只有 Large 一档），不是半屏：设置要一屏一屏地读，半屏会一直要你往上拉。
@@ -123,6 +125,13 @@ fun SettingsSheet(
      * suspend：要查 MediaStore、逐条删，全在 IO 上跑；调用方（这里）负责在协程里等它。
      */
     onCleanDuplicates: suspend () -> DuplicateCleaner.Result,
+    /**
+     * 读一次 NShelf 目录的占用（图片/视频各多少字节、本机还剩多少）。
+     *
+     * 和 [onCleanDuplicates] 一样是挂起函数：查 MediaStore 游标 + StatFs 在 IO 上跑，
+     * 由数据管理页自己的协程等它，宿主只把 reader 递进来。
+     */
+    onLoadUsage: suspend () -> MediaUsage,
 ) {
     // 面板每次关掉都换一份新的导航器：下次打开从目录页开始，而不是停在上次看的那一页。
     // key(session) 把「导航器 + 面板内容」整块重建，跟 mochi demo 的 NetworkSheet 一个路子：
@@ -182,6 +191,9 @@ fun SettingsSheet(
                         // 使用统计：数据都从 settings 流里来，传完内容不用手动刷新这一页
                         SettingsRoute.Usage -> UsagePage(transferCount = settings.transferCount)
 
+                        // 数据管理：进页面时读一次相册占用，离开再进来会重新读（见页面自己的注释）
+                        SettingsRoute.Storage -> StoragePage(onLoadUsage = onLoadUsage)
+
                         SettingsRoute.About -> AboutPage(
                             // 顶部那颗图标要和「个性化」色卡里选中的一致，
                             // 所以把同一个 currentIcon 传进去（画法也共用 AppIconFace）
@@ -215,7 +227,7 @@ fun SettingsSheet(
 }
 
 /**
- * 面板内的路由。根页是目录，另外三页就是目录里的三个条目。
+ * 面板内的路由。根页是目录，其余就是目录里的几个条目（外加从关于页推出来的两页）。
  *
  * 直接用字符串常量：MochiNavigator 的返回栈本来就是 String 路由，省一层枚举到路由的映射。
  */
@@ -225,6 +237,8 @@ private object SettingsRoute {
     const val Appearance = "settings/appearance"
     /** 使用统计：传输省下的时间等本地累计数据 */
     const val Usage = "settings/usage"
+    /** 数据管理：相册里 NShelf 文件夹的占用统计 */
+    const val Storage = "settings/storage"
     const val About = "settings/about"
     /** 关于页里点进去的「如何发送截图」 */
     const val Help = "settings/help"
@@ -247,6 +261,7 @@ private fun SettingsHeader(route: String, onLeading: () -> Unit) {
             SettingsRoute.General -> "通用"
             SettingsRoute.Appearance -> "个性化"
             SettingsRoute.Usage -> "使用统计"
+            SettingsRoute.Storage -> "数据管理"
             SettingsRoute.About -> "关于"
             // 帮助页用问句做标题，和关于页里那一行的文案对上
             SettingsRoute.Help -> "如何发送截图"
@@ -267,24 +282,29 @@ private fun SettingsHeader(route: String, onLeading: () -> Unit) {
 }
 
 /**
- * 目录页：四个入口。
+ * 目录页：五个入口。
  *
  * 每条各占一张胶囊卡片（不是一个分组里排四行）：条目之间留出明确的缝，指下去不会串行，
  * 视觉上也更像「几个不同的去处」，而不是同一件事的几个选项。
  *
- * 顺序：前面两个是「改行为」的设置，后面两个是「看信息」的页面（使用统计、关于）。
- * 统计排在关于前面：它是用户自己的数据，比版本号更值得先看到。
+ * 顺序：前面两个是「改行为」的设置，后面三个是「看信息」的页面（使用统计、数据管理、关于）。
+ * 两个统计类的排在一起、都在关于前面：它们是用户自己的数据，比版本号更值得先看到；
+ * 数据管理接在使用统计后面 —— 一个讲「省了多少」，一个讲「存了多少」，都是这台手机的账。
+ *
+ * 每多一行，这一组卡片就往下长一截，但目录仍然是「一眼扫完」的量级（五条），
+ * 再往上加就该考虑分组了。
  *
  * 图标不带底块，图形的颜色就是主题强调色，再垫一层底色反而脏。
  */
 @Composable
 private fun SettingsMenu(nav: MochiNavigator) {
     SettingsPageColumn {
-        // 四张卡片算一组，间距比分组之间小一档（和「配色」里那两张卡片同一个节奏）
+        // 五张卡片算一组，间距比分组之间小一档（和「配色」里那两张卡片同一个节奏）
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SettingsEntry(title = "通用", icon = "options") { nav.push(SettingsRoute.General) }
             SettingsEntry(title = "个性化", icon = "color-palette") { nav.push(SettingsRoute.Appearance) }
             SettingsEntry(title = "使用统计", icon = "stats-chart") { nav.push(SettingsRoute.Usage) }
+            SettingsEntry(title = "数据管理", icon = "pie-chart") { nav.push(SettingsRoute.Storage) }
             SettingsEntry(title = "关于", icon = "information-circle") { nav.push(SettingsRoute.About) }
         }
     }

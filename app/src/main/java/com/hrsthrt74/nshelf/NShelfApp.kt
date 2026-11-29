@@ -36,6 +36,7 @@ import com.hrsthrt74.nshelf.data.AppSettings
 import com.hrsthrt74.nshelf.data.DuplicateCleaner
 import com.hrsthrt74.nshelf.data.IconManager
 import com.hrsthrt74.nshelf.data.MEDIA_READ_PERMISSIONS
+import com.hrsthrt74.nshelf.data.MediaUsageReader
 import com.hrsthrt74.nshelf.data.SettingsRepository
 import com.hrsthrt74.nshelf.data.SwitchApi
 import com.hrsthrt74.nshelf.data.hasMediaReadPermission
@@ -125,6 +126,8 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
 
     // 清理重复文件的工具：无状态、只依赖 ContentResolver，remember 一下复用
     val duplicateCleaner = remember(context) { DuplicateCleaner(context) }
+    // 数据管理页的占用统计：同样无状态，每次进页面读一遍
+    val mediaUsageReader = remember(context) { MediaUsageReader(context) }
     val scope = rememberCoroutineScope()
 
     // 当前用的桌面图标。真相在系统里（哪个 activity-alias 是 enabled），这里只是快照，
@@ -609,6 +612,8 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                     if (result.removed > 0) gallery.refresh()
                     result
                 },
+                // 数据管理页进页面时读一次占用。查询已经在自己内部切到 IO，这里直接给挂起函数
+                onLoadUsage = { mediaUsageReader.read() },
                 onAppIcon = { icon ->
                     // setComponentEnabledSetting 是毫秒级的同步操作，不用开协程；
                     // 放协程里反而会让用户点完之后界面卡一下才变
