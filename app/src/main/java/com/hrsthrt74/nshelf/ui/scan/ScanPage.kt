@@ -79,6 +79,9 @@ import ui.feice.mochi.effect.content.MochiBlurText
 import ui.feice.mochi.effect.content.MochiBlurTransitions
 import ui.feice.mochi.effect.content.MochiBlurVisibility
 import ui.feice.mochi.icons.MochiIonicon
+import ui.feice.mochi.shape.MochiConcentric
+import ui.feice.mochi.shape.MochiRoundedRectangle
+import ui.feice.mochi.shape.mochiBorder
 import ui.feice.mochi.theme.MochiTheme
 import java.util.concurrent.Executors
 import kotlin.coroutines.resume
@@ -157,13 +160,43 @@ fun ScanBody(
         onDispose { scanner.close() }
     }
 
+    // 取景框的形状用 mochi 的连续曲率圆角（G2）：直边到圆角曲率连续，比普通圆弧「顺着」得多
+    val frameRadius = 20.dp
+    // 线宽和「线与画面之间的空当」分开写：描边是贴着边界往里画的，
+    // 所以画面要按「线宽 + 空当」往里收，肉眼看到的那条间隙才正好是 frameGap
+    val frameStroke = 3.dp
+    val frameGap = 6.dp
+    val frameInset = frameStroke + frameGap
+
+    val frameShape = MochiRoundedRectangle(frameRadius)
+    // 圆角同心：画面比边框往里收了 frameInset，内圈圆角就得减掉同样的量。
+    // 不减的话两条弧不是同一个圆心画的，四个角上的空当会比四条边宽，看着就是「角上胖出来一块」
+    val contentShape = MochiRoundedRectangle(MochiConcentric.inner(frameRadius, frameInset))
+
     // 相机区域
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Box(
             Modifier
                 .fillMaxWidth(0.8f)
                 .aspectRatio(1f)
-                .clip(RoundedCornerShape(20.dp))
+                // 只有拿到相机权限才画这圈框：没权限时这儿是一张「授予权限」的卡片，
+                // 套个镜头框反而像是相机已经开着了
+                .then(
+                    if (hasCamera) {
+                        Modifier
+                            // 描边用 mochiBorder 而不是 Modifier.border：连续圆角的轮廓是任意路径，
+                            // border 会拿 clipPath 把内侧挖掉，而 Android 的 clipPath 不做抗锯齿，
+                            // 圆角那一圈会出锯齿台阶；mochiBorder 是把轮廓缩半个线宽再直接画，
+                            // 边线是干净的，外缘也正好贴着形状边缘。
+                            // 它只是绘制，不参与命中测试，双指缩放照样穿过去
+                            .mochiBorder(frameStroke, scheme.primary, frameShape)
+                            // 把画面往里收，框和画面之间才空出那段距离
+                            .padding(frameInset)
+                    } else {
+                        Modifier
+                    },
+                )
+                .clip(if (hasCamera) contentShape else frameShape)
                 .background(scheme.surfaceContainerHigh),
             contentAlignment = Alignment.Center,
         ) {
