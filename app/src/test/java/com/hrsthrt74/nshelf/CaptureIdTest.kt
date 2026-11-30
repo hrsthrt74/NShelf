@@ -57,6 +57,9 @@ class CaptureIdTest {
             "CC64E6DBAFB6C141E8EC190C49C72668" to "0100BF70140EE000",
             "1032E3AC30A8EEDD1470330E7036649B" to "01008DC0119A4000",
             "086DF39CD192A602AC5FCC0A86B84396" to "0100FC60185AE000",
+            // 后来补的两个系统 applet：名字表里原本没有，从 capture id 解出 title id
+            "F73C0D2C1BF077F7763DDFFEF1389765" to "0100000000001048",
+            "76ABD1FB8107400EA366E7B6FBE45ABB" to "010000000000103C",
         )
         expected.forEach { (captureId, titleId) ->
             assertEquals(captureId, titleId, CaptureId.decryptTitleId(captureId))
@@ -104,6 +107,11 @@ class CaptureIdTest {
         assertTrue(CaptureId.isApplet("0100000000001000"))
         assertEquals("HOME 菜单", CaptureId.APPLET_NAMES["0100000000001000"])
         assertEquals("Mii 编辑", CaptureId.APPLET_NAMES["0100000000001009"])
+        // 后来从 capture id 解出来的两个
+        assertTrue(CaptureId.isApplet("010000000000103C"))
+        assertEquals("Nintendo Switch Online App", CaptureId.APPLET_NAMES["010000000000103C"])
+        assertTrue(CaptureId.isApplet("0100000000001048"))
+        assertEquals("游戏分享", CaptureId.APPLET_NAMES["0100000000001048"])
         // 游戏不是 applet，也不该在表里
         assertFalse(CaptureId.isApplet("010015100B514000"))
         assertNull(CaptureId.APPLET_NAMES["010015100B514000"])

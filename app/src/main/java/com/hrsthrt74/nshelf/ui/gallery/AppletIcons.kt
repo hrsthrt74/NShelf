@@ -19,7 +19,7 @@ internal object AppletIcons {
     /**
      * title id → 图标名。
      *
-     * 覆盖 [CaptureId.APPLET_NAMES] 里的全部 20 个，虽然其中一半（错误提示、数据删除、
+     * 覆盖 [CaptureId.APPLET_NAMES] 里的全部 22 个，虽然其中一半（错误提示、数据删除、
      * 软键盘这些弹层）系统根本不让截图、实际几乎不会出现；反正只是一张表，补全了省得以后漏。
      */
     private val BY_TITLE_ID = mapOf(
@@ -27,7 +27,7 @@ internal object AppletIcons {
         "0100000000001000" to "home",
         // 账户授权
         "0100000000001001" to "key",
-        // 相机（amiibo）
+        // amiibo
         "0100000000001002" to "camera",
         // 手柄
         "0100000000001003" to "game-controller",
@@ -61,8 +61,12 @@ internal object AppletIcons {
         "0100000000001011" to "shield-checkmark",
         // 启动器
         "0100000000001012" to "apps",
-        // 我的页面
+        // 用户页面
         "0100000000001013" to "id-card",
+        // Nintendo Switch Online App：在线服务，用云朵
+        "010000000000103C" to "cloud",
+        // 游戏分享：分享
+        "0100000000001048" to "share",
     )
 
     /** 表里没写到的 applet（以后固件新加的）给个通用的，别再退回灰方块 */
