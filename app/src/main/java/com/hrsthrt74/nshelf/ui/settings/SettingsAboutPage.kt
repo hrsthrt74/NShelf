@@ -68,8 +68,9 @@ private val AboutHeaderVerticalPadding = 20.dp
  * 画法和「个性化」里的色卡共用 [AppIconFace]：用户刚在那儿选完，切回这一页看到的必须是同一张脸。
  *
  * 版本号每次进面板现读一次（`getPackageInfo` 走 binder，放在 remember 里只读一次）。
- * 帮助那一行不再另开一张帮助面板，而是让调用方在设置面板里推进一页
- * （内容仍是 `HelpSheet.kt` 里的 `HelpContent`，和传输页那颗「帮助」是同一份）。
+ * 两条帮助都不再另开一张帮助面板，而是让调用方在设置面板里推进一页：
+ * 「如何发送截图」的内容仍是 `HelpSheet.kt` 里的 `HelpContent`（和传输页那颗「帮助」同一份），
+ * 「关于『其他』分类」则是 `SettingsOtherCategoryPage.kt` 里单独的一页。
  *
  * 打赏那一行排在最后：先讲怎么用（帮助），再讲怎么谢（打赏），
  * 而且打赏是这一页唯一和「用不着也得看一眼」无关的东西，垫底才不挡道。
@@ -79,6 +80,8 @@ internal fun AboutPage(
     /** 当前正在用的桌面图标，和「个性化」页色卡里选中的是同一套 */
     currentIcon: AppIcon,
     onOpenHelp: () -> Unit,
+    /** 「关于『其他』分类」：另一条独立的帮助条目，推进本面板里的单独一页 */
+    onOpenOtherCategory: () -> Unit,
     /** 「给作者加个鸡腿」：在本面板里推进一页，内容是赞赏码（`SettingsDonatePage.kt`） */
     onOpenDonate: () -> Unit,
 ) {
@@ -100,6 +103,13 @@ internal fun AboutPage(
             MochiListRow(
                 title = "如何发送截图？",
                 onClick = onOpenHelp,
+                chevron = true,
+            )
+            // 和上面那条是并列的两份帮助，不是「如何发送截图」里的一节：
+            // 那一页讲的是传输步骤，这一页讲图库里「其他」分组装的是什么
+            MochiListRow(
+                title = "关于「其他」分类",
+                onClick = onOpenOtherCategory,
                 chevron = true,
             )
         }

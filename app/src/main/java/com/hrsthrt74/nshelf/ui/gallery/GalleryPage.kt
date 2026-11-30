@@ -6,6 +6,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
@@ -44,6 +45,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -52,16 +54,19 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hrsthrt74.nshelf.R
 import com.hrsthrt74.nshelf.data.GALLERY_COLUMN_RANGE
 import com.hrsthrt74.nshelf.data.GalleryImageCache
-import com.hrsthrt74.nshelf.data.GallerySortOrder
 import com.hrsthrt74.nshelf.data.GalleryItem
+import com.hrsthrt74.nshelf.data.GallerySortOrder
 import com.hrsthrt74.nshelf.data.GameIconLoader
 import com.hrsthrt74.nshelf.data.decodeUri
 import kotlinx.collections.immutable.persistentListOf
@@ -73,8 +78,13 @@ import kotlinx.coroutines.withContext
 import ui.feice.mochi.basic.MochiBarGroup
 import ui.feice.mochi.basic.MochiBarGroupDropdownItem
 import ui.feice.mochi.basic.MochiButtonDefaults
+import ui.feice.mochi.basic.MochiCheckbox
+import ui.feice.mochi.basic.MochiDialog
+import ui.feice.mochi.basic.MochiDialogAction
+import ui.feice.mochi.basic.MochiDialogActionRole
 import ui.feice.mochi.basic.MochiEmptyState
 import ui.feice.mochi.basic.MochiItem
+import ui.feice.mochi.basic.Text
 import ui.feice.mochi.effect.content.MochiBlurCrossfade
 import ui.feice.mochi.effect.content.MochiBlurText
 import ui.feice.mochi.effect.mask.MochiSmoothGradient
@@ -88,6 +98,7 @@ import ui.feice.mochi.navigation.mochiNavSource
 import ui.feice.mochi.shape.MochiRoundedRectangle
 import ui.feice.mochi.theme.MochiDefaults
 import ui.feice.mochi.theme.MochiTheme
+import ui.feice.mochi.utils.rememberMochiHaptics
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -110,10 +121,10 @@ fun GalleryPage(
     onSelectMediaFilter: (MediaFilter) -> Unit,
     /** 三点菜单里的开关：按软件分组（只在筛选是「全部」时真的分段） */
     groupByApp: Boolean,
+    onToggleGroupByApp: () -> Unit,
     /** 当前排序方式（按拍摄时间 / 按加入时间），三点菜单里平铺选择 */
     sortOrder: GallerySortOrder,
     onSelectSort: (GallerySortOrder) -> Unit,
-    onToggleGroupByApp: () -> Unit,
     /**
      * 网格里的分组；空列表 = 不分段（没开分组，或者筛选到了某一组）。
      * 每一项的 [GalleryGroup.start] 都是 [items] 里的下标，标题按它插在对应的格子前面。
@@ -517,13 +528,13 @@ fun GalleryPage(
                         // 勾打在列数项上：媒体占 index 0..2，第 n 列在 index (n + 2)
                         selectedIndex = columns + 2,
                         onItemClick = { index ->
+                            openBarMenu = GalleryBarMenu.None
                             // 各段在菜单里的起止下标。排序段放在最后，所以只要判断
                             // 「排在分组开关后面」就是排序项
                             val columnStart = MEDIA_MENU_ENTRIES.size
                             val columnEnd = columnStart + COLUMN_MENU_ITEMS.size
                             val groupIndex = columnEnd
                             val sortStart = groupIndex + 1
-                            openBarMenu = GalleryBarMenu.None
                             when {
                                 index < columnStart ->
                                     onSelectMediaFilter(MediaFilter.entries[index])
@@ -1031,6 +1042,7 @@ private const val GROUP_BY_APP_LABEL = "按软件分组"
 
 /** 分组开关的图标：一排格子，比「清单」更贴近「分组后的网格」。 */
 private const val GROUP_BY_APP_ICON = "grid"
+
 /**
  * 「⋯」菜单最下面那一段的排序选项，平铺两个：按拍摄时间（默认）/ 按加入时间。
  *
@@ -1043,6 +1055,104 @@ private val SORT_MENU_ENTRIES = listOf(
     Triple(GallerySortOrder.Captured, "按拍摄时间", "camera"),
     Triple(GallerySortOrder.Added, "按加入时间", "time"),
 )
+
+/** 弹窗里插图的显示尺寸：源图 256×128，按 2:1 缩小，放在对话框里刚好占一行。 */
+private val OTHER_TIP_ILLUS_WIDTH = 224.dp
+private val OTHER_TIP_ILLUS_HEIGHT = 112.dp
+
+/**
+ * 筛到「其他」时弹一次的说明框：插图 + 一句话 + 「不再提示」。
+ *
+ * 用库里的 [MochiDialog] 而不是往网格里插一张卡：网格为了双指形变是自己排版的
+ * （见 MorphingGrid），往里面塞一种新格子会打乱它的下标和虚拟化；弹窗则完全独立，
+ * 关掉就走，不需要动网格的任何尺寸。
+ *
+ * 「不再提示」和扫码风险提示是同一个套路：勾选框整行可点，任何一条出路（按钮、
+ * 返回键）都会先看这个勾，勾了就写设置。弹窗本身不管设置，只把决定抛出去。
+ *
+ * @param visible 由页面控制：每次切进「其他」才为 true，停在这一组时不会反复弹
+ */
+@Composable
+internal fun OtherCategoryTipDialog(
+    visible: Boolean,
+    onDismiss: () -> Unit,
+    onDontShowAgain: () -> Unit,
+) {
+    var dontShow by remember { mutableStateOf(false) }
+    val haptics = rememberMochiHaptics()
+
+    // 每次重新弹出来都从「没勾」开始，免得上一轮勾的那一半跟着回来
+    LaunchedEffect(visible) {
+        if (visible) dontShow = false
+    }
+
+    // 三条出路（知道了 / 返回键 / 点外面）都走这里，勾了就先写设置再关
+    fun close(after: () -> Unit) {
+        if (dontShow) onDontShowAgain()
+        after()
+    }
+
+    MochiDialog(
+        visible = visible,
+        onDismissRequest = { close(onDismiss) },
+        title = "关于「其他」分类",
+        message = "无法识别的软件、部分系统软件，以及体验版游戏等会在此显示。",
+        icon = {
+            // MochiDialog 的 icon 位没有尺寸限制，可以直接放这张 2:1 的插画。
+            // 源图是单色矢量（白色路径），染成主题主色，深浅色模式都跟着换
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    // 和标题拉开一点距离：对话框自带的 4dp 不够，插图又是一整块色块
+                    .padding(bottom = 8.dp),
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.illus_other_titles),
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    colorFilter = ColorFilter.tint(MochiTheme.colorScheme.primary),
+                    modifier = Modifier.size(
+                        width = OTHER_TIP_ILLUS_WIDTH,
+                        height = OTHER_TIP_ILLUS_HEIGHT,
+                    ),
+                )
+            }
+        },
+        actions = persistentListOf(
+            MochiDialogAction(
+                label = "知道了",
+                role = MochiDialogActionRole.Primary,
+                onClick = { close(onDismiss) },
+            ),
+        ),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp)
+                // 点整行都能勾选；圈只负责显示，省得点两下
+                .toggleable(
+                    dontShow,
+                    role = Role.Checkbox,
+                    interactionSource = null,
+                    indication = null,
+                ) {
+                    haptics.confirm()
+                    dontShow = it
+                },
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MochiCheckbox(dontShow, onCheckedChange = null)
+            Text(
+                "不再提示",
+                style = MochiTheme.textStyles.body,
+                color = MochiTheme.colorScheme.onSurface,
+            )
+        }
+    }
+}
 
 /**
  * 分组标题行的高度 = 标题行本身（[GALLERY_HEADER_LINE_HEIGHT]）+ 上边距 [GALLERY_HEADER_TOP_GAP]。

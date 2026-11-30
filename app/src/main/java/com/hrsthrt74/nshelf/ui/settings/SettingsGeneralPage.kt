@@ -37,6 +37,8 @@ import ui.feice.mochi.list.MochiListSliderRow
 internal fun GeneralPage(
     settings: AppSettings,
     onShowHistoricalMedia: (Boolean) -> Unit,
+    /** 图库「其他」分类的说明弹窗要不要弹；关掉后只能从这里拨回来 */
+    onGalleryOtherTipVisible: (Boolean) -> Unit,
     onVpnHintDismissed: (Boolean) -> Unit,
     onHotspotHintDismissed: (Boolean) -> Unit,
     onDownloadThrottle: (Long) -> Unit,
@@ -50,7 +52,13 @@ internal fun GeneralPage(
     SettingsPageColumn {
         ThrottleSection(settings.downloadThrottleBytesPerSecond, onDownloadThrottle)
         VideoSection(settings, onLoopVideo, onAutoPlayVideo, onMuteVideo)
-        GallerySection(settings, onShowHistoricalMedia, onGameNameLanguage, onPreviewSwipeUpPanel)
+        GallerySection(
+            settings,
+            onShowHistoricalMedia,
+            onGalleryOtherTipVisible,
+            onGameNameLanguage,
+            onPreviewSwipeUpPanel,
+        )
         CleanupSection(onCleanDuplicates)
         OtherSection(settings, onVpnHintDismissed, onHotspotHintDismissed)
     }
@@ -117,13 +125,15 @@ private fun VideoSection(
  * 文案上没有用「导入」：这里不复制、不移动任何文件，只是把本来就在文件夹里的东西
  * 读出来显示。说「显示」才不会让人以为会多出一份副本。
  *
- * 「游戏名语言」和「上滑手势」放在同一张卡片里：三者都是「图库（含预览）怎么用」的问题，
- * 分成几组反而要多读几行小标题。
+ * 「游戏名语言」「上滑手势」「其他分类说明」放在同一张卡片里：四者都是
+ * 「图库（含预览）怎么用」的问题，分成几组反而要多读几行小标题。说明弹窗那一行排在最前，
+ * 因为它是唯一一个会主动弹出来打断浏览的开关。
  */
 @Composable
 private fun GallerySection(
     settings: AppSettings,
     onShowHistoricalMedia: (Boolean) -> Unit,
+    onGalleryOtherTipVisible: (Boolean) -> Unit,
     onGameNameLanguage: (GameNameLanguage) -> Unit,
     onPreviewSwipeUpPanel: (PreviewSwipeUpPanel) -> Unit,
 ) {
@@ -133,6 +143,16 @@ private fun GallerySection(
             "但未在应用图库显示的图片。游戏名取不到首选语言时会自动回退。" +
             "上滑手势只在竖屏生效，横屏的操作都在顶栏。",
     ) {
+        MochiListRow(
+            title = "其他分类说明",
+            subtitle = "筛选到「其他」时弹出说明",
+            trailing = {
+                MochiSwitch(
+                    checked = settings.galleryOtherTipVisible,
+                    onCheckedChange = onGalleryOtherTipVisible,
+                )
+            },
+        )
         SettingToggles(
             label = "游戏名语言",
             options = listOf(

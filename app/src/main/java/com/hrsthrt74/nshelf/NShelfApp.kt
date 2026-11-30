@@ -42,7 +42,9 @@ import com.hrsthrt74.nshelf.data.SwitchApi
 import com.hrsthrt74.nshelf.data.hasMediaReadPermission
 import com.hrsthrt74.nshelf.data.openWifiSettings
 import com.hrsthrt74.nshelf.ui.gallery.GALLERY_OPEN_SOURCE_KEY
+import com.hrsthrt74.nshelf.ui.gallery.OTHER_KEY
 import com.hrsthrt74.nshelf.ui.gallery.GalleryPage
+import com.hrsthrt74.nshelf.ui.gallery.OtherCategoryTipDialog
 import com.hrsthrt74.nshelf.ui.gallery.GalleryViewModel
 import com.hrsthrt74.nshelf.ui.gallery.PreviewPage
 import com.hrsthrt74.nshelf.ui.settings.HelpSheet
@@ -242,6 +244,14 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
             // 两个入口都必须先过这道关 —— 之前在页面里判断，自动弹面板那条路就漏了提醒。
             var scanRisk by rememberSaveable { mutableStateOf<ScanRisk?>(null) }
 
+            // 「其他」分类的说明弹窗。放在宿主这一层而不是图库页里：标签栏画在页面内容之上，
+            // 弹窗留在页面里盖不住它（扫码风险提示也是同样的理由放在这里）。
+            // 只有「切进这一组」才弹：停在这一组时关掉后不再反复打扰；切走再回来会再弹一次。
+            var otherTipDialog by remember { mutableStateOf(false) }
+            LaunchedEffect(gallery.filterKey, settings.galleryOtherTipVisible) {
+                otherTipDialog = gallery.filterKey == OTHER_KEY && settings.galleryOtherTipVisible
+            }
+
             // 本轮扫码已经点过「仍然扫码」的那一颗雷。热点和 VPN 都不会因为我们跳去系统 WLAN
             // 面板就自己关掉，回来重走一遍 requestScan 时若还弹同一句，就成了复读机。
             // 两条各记一份 —— 同时开着的时候会连着问两遍，用一个标记会互相顶掉：
@@ -438,10 +448,10 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                                 mediaFilter = gallery.mediaFilter,
                                 onSelectMediaFilter = gallery::chooseMediaFilter,
                                 groupByApp = gallery.groupByApp,
+                                onToggleGroupByApp = gallery::toggleGroupByApp,
                                 // 排序：默认按拍摄时间，三点菜单里可切成按加入时间
                                 sortOrder = gallery.sortOrder,
                                 onSelectSort = gallery::chooseSort,
-                                onToggleGroupByApp = gallery::toggleGroupByApp,
                                 // 分组：空列表 = 不分段（没开开关，或者筛到了某一组）
                                 groups = gallery.groups,
                                 loading = gallery.loading,
@@ -566,6 +576,15 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                 },
             )
 
+            // 「其他」说明：勾选「不再提示」时把设置写成 false，和设置页里那个开关是同一个值
+            OtherCategoryTipDialog(
+                visible = otherTipDialog,
+                onDismiss = { otherTipDialog = false },
+                onDontShowAgain = {
+                    scope.launch { settingsRepo.setGalleryOtherTipVisible(false) }
+                },
+            )
+
             SettingsSheet(
                 sheet = settingsSheet,
                 settings = settings,
@@ -588,6 +607,9 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                 },
                 onPaletteStyle = { style -> scope.launch { settingsRepo.setPaletteStyle(style) } },
                 onHdrHighlight = { enabled -> scope.launch { settingsRepo.setHdrHighlight(enabled) } },
+                onGalleryOtherTipVisible = { visible ->
+                    scope.launch { settingsRepo.setGalleryOtherTipVisible(visible) }
+                },
                 onVpnHintDismissed = { dismissed -> scope.launch { settingsRepo.setVpnHintDismissed(dismissed) } },
                 onHotspotHintDismissed = { dismissed -> scope.launch { settingsRepo.setHotspotHintDismissed(dismissed) } },
                 onDownloadThrottle = { rate -> scope.launch { settingsRepo.setDownloadThrottle(rate) } },

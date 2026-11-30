@@ -57,6 +57,7 @@ data class AppSettings(
      * 只在顶栏筛选是「全部」时生效——筛到某一款游戏时本来就只剩一组，再分段没有意义。
      * 默认关：分成一段一段的会打断「按时间一路往下翻」的连贯感，想看分组的人自己开。
      */
+    val galleryGroupByApp: Boolean = false,
     /**
      * 图库网格的排序方式：按拍摄时间（默认）还是按加入时间。
      *
@@ -65,7 +66,14 @@ data class AppSettings(
      * 想看「最近传进来了什么」的人可以在三点菜单里切成加入时间。
      */
     val gallerySort: GallerySortOrder = GallerySortOrder.Captured,
-    val galleryGroupByApp: Boolean = false,
+    /**
+     * 图库筛选到「其他」时，是否弹出那一句说明。
+     *
+     * 默认开：第一次筛到这一栏的人多半不知道里面为什么会有系统截图和体验版游戏，
+     * 弹窗把这句话讲清楚。勾上弹窗里的「不再提示」就是关掉它（写 false），
+     * 之后只从设置里把这个开关拨回来才会重新弹——和扫码前的两条提醒是同一个套路。
+     */
+    val galleryOtherTipVisible: Boolean = true,
     /**
      * 图库是否连「以前保存的旧文件」一起显示。
      *
@@ -145,6 +153,7 @@ enum class PreviewSwipeUpPanel {
     /** 信息面板：当前这张图的尺寸、大小、路径这些。 */
     Info,
 }
+
 /**
  * 图库的排序方式。
  *
@@ -162,7 +171,6 @@ enum class GallerySortOrder {
     /** 按加入相册的时间倒序。 */
     Added,
 }
-
 
 /**
  * 下载限速的档位（字节/秒），从「不限速」到 2MB/s，呈倍数增长。
@@ -229,9 +237,11 @@ class SettingsRepository(private val context: Context) {
                 galleryColumns = (prefs[Keys.GalleryColumns] ?: DEFAULT_GALLERY_COLUMNS)
                     .coerceIn(GALLERY_COLUMN_RANGE),
                 // 默认关：分组会打断按时间浏览，用户自己开
+                galleryGroupByApp = prefs[Keys.GalleryGroupByApp] ?: false,
                 // 默认按拍摄时间：和主机相册的顺序一致；存的值不认识就退回默认
                 gallerySort = prefs[Keys.GallerySort].toEnum(GallerySortOrder.Captured),
-                galleryGroupByApp = prefs[Keys.GalleryGroupByApp] ?: false,
+                // 默认开；老用户没有这个键时也能看到一次说明
+                galleryOtherTipVisible = prefs[Keys.GalleryOtherTipVisible] ?: true,
                 // 默认关：要多申请一次权限，用户自己开
                 showHistoricalMedia = prefs[Keys.ShowHistoricalMedia] ?: false,
                 // 存的必须是现有档位之一：以后删档位时，旧值直接退回「不限速」，
@@ -294,11 +304,16 @@ class SettingsRepository(private val context: Context) {
     suspend fun setGalleryGroupByApp(enabled: Boolean) = write { prefs ->
         prefs[Keys.GalleryGroupByApp] = enabled
     }
+
     /** 记住图库的排序方式：三点菜单里选一次写一次，下次冷启动还是这一种。 */
     suspend fun setGallerySort(order: GallerySortOrder) = write { prefs ->
         prefs[Keys.GallerySort] = order.name
     }
 
+    /** 记住「其他」分类说明弹窗的开关：「不再提示」和设置里的开关共用这一处。 */
+    suspend fun setGalleryOtherTipVisible(visible: Boolean) = write { prefs ->
+        prefs[Keys.GalleryOtherTipVisible] = visible
+    }
 
     /**
      * 记住「图库是否显示以前的图片」。
@@ -375,9 +390,11 @@ class SettingsRepository(private val context: Context) {
         // serif_display / predictive_back 两个键已经不用了：留着旧值不读，用户再改一次就自然覆盖
         val HdrHighlight = booleanPreferencesKey("hdr_highlight")
         val GalleryColumns = intPreferencesKey("gallery_columns")
+        val GalleryGroupByApp = booleanPreferencesKey("gallery_group_by_app")
         /** 图库排序（captured / added）。键名别动，改了等于把用户选的顺序退回默认。 */
         val GallerySort = stringPreferencesKey("gallery_sort")
-        val GalleryGroupByApp = booleanPreferencesKey("gallery_group_by_app")
+        /** 「其他」分类说明弹窗要不要弹。键名别动，改了等于把用户关掉的提示又弹出来。 */
+        val GalleryOtherTipVisible = booleanPreferencesKey("gallery_other_tip_visible")
         val ShowHistoricalMedia = booleanPreferencesKey("show_historical_media")
         val DownloadThrottle = longPreferencesKey("download_throttle_bytes_per_second")
         val LoopVideo = booleanPreferencesKey("loop_video")

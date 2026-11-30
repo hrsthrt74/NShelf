@@ -73,8 +73,9 @@ import ui.feice.mochi.theme.PaletteStyle
  * - 使用统计 → `SettingsUsagePage.kt`（目前只有一张「省下的时间」卡片）
  * - 数据管理 → `SettingsStoragePage.kt`（相册里 NShelf 文件夹的占用：图片/视频构成、合计、本机剩余）
  * - 关于 → `SettingsAboutPage.kt`（顶部是当前图标 + 应用名 + 版本，不留分组标题；
- *   里面的「如何发送截图」推进本面板内的帮助页，内容与传输页那张帮助面板共用
- *   `HelpSheet.kt` 的 `HelpContent`；「给作者加个鸡腿」同样推进一页
+ *   帮助分组里两条并列条目：「如何发送截图」推进本面板内的帮助页，内容与传输页那张
+ *   帮助面板共用 `HelpSheet.kt` 的 `HelpContent`；「关于『其他』分类」推进
+ *   `SettingsOtherCategoryPage.kt` 的单独一页。「给作者加个鸡腿」推进
  *   `SettingsDonatePage.kt`，展示赞赏码）
  * - 打赏 → `SettingsDonatePage.kt`（一张微信赞赏码，内容自己居中）
  * - 公共件 → `SettingsCommon.kt`（分组容器、行尾分段控件）
@@ -105,6 +106,8 @@ fun SettingsSheet(
     onAppIcon: (AppIcon) -> Unit,
     /** 「显示以前的图片」：打开时会去申请相册权限，真正写设置由调用方在拿到权限后做 */
     onShowHistoricalMedia: (Boolean) -> Unit,
+    /** 图库「其他」分类的说明弹窗要不要弹；弹窗里的「不再提示」也写同一个设置 */
+    onGalleryOtherTipVisible: (Boolean) -> Unit,
     /** 下载限速（字节/秒），0 = 不限速。调试用。 */
     onDownloadThrottle: (Long) -> Unit,
     /** 录像循环播放 */
@@ -166,6 +169,7 @@ fun SettingsSheet(
                         SettingsRoute.General -> GeneralPage(
                             settings = settings,
                             onShowHistoricalMedia = onShowHistoricalMedia,
+                            onGalleryOtherTipVisible = onGalleryOtherTipVisible,
                             onVpnHintDismissed = onVpnHintDismissed,
                             onHotspotHintDismissed = onHotspotHintDismissed,
                             onDownloadThrottle = onDownloadThrottle,
@@ -201,6 +205,8 @@ fun SettingsSheet(
                             // 「如何发送截图？」不再另开一张帮助面板，就在设置面板里推进一页：
                             // 顶栏的关闭按钮就地变成返回，用户退一步还回到关于页
                             onOpenHelp = { nav.push(SettingsRoute.Help) },
+                            // 另一条并列的帮助：讲图库「其他」分组，内容和传输步骤无关
+                            onOpenOtherCategory = { nav.push(SettingsRoute.OtherCategory) },
                             // 打赏同样推一页进来（内容在 `SettingsDonatePage.kt`）：
                             // 它只是个展示页，不值得为它单开一层面板，也不占宿主的参数表
                             onOpenDonate = { nav.push(SettingsRoute.Donate) },
@@ -213,6 +219,9 @@ fun SettingsSheet(
                             bottomPadding = 24.dp,
                             onStartScan = onStartScan,
                         )
+
+                        // 「其他」分类说明：单独一页，和「如何发送截图」是并列的帮助条目
+                        SettingsRoute.OtherCategory -> OtherCategoryPage()
 
                         // 打赏页：一张赞赏码，内容自己负责居中
                         SettingsRoute.Donate -> DonateContent(Modifier.fillMaxSize())
@@ -227,7 +236,7 @@ fun SettingsSheet(
 }
 
 /**
- * 面板内的路由。根页是目录，其余就是目录里的几个条目（外加从关于页推出来的两页）。
+ * 面板内的路由。根页是目录，其余就是目录里的几个条目（外加从关于页推出来的三页）。
  *
  * 直接用字符串常量：MochiNavigator 的返回栈本来就是 String 路由，省一层枚举到路由的映射。
  */
@@ -242,6 +251,8 @@ private object SettingsRoute {
     const val About = "settings/about"
     /** 关于页里点进去的「如何发送截图」 */
     const val Help = "settings/help"
+    /** 关于页里点进去的「关于『其他』分类」：和上面那条并列的独立帮助页 */
+    const val OtherCategory = "settings/other-category"
     /** 关于页里点进去的「给作者加个鸡腿」 */
     const val Donate = "settings/donate"
 }
@@ -265,6 +276,7 @@ private fun SettingsHeader(route: String, onLeading: () -> Unit) {
             SettingsRoute.About -> "关于"
             // 帮助页用问句做标题，和关于页里那一行的文案对上
             SettingsRoute.Help -> "如何发送截图"
+            SettingsRoute.OtherCategory -> "关于「其他」分类"
             // 打赏页的标题就是「支持作者」原来那个分组名，分组小标题去掉后由顶栏接手
             SettingsRoute.Donate -> "支持作者"
             else -> "设置"
