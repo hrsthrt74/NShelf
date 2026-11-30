@@ -57,6 +57,14 @@ data class AppSettings(
      * 只在顶栏筛选是「全部」时生效——筛到某一款游戏时本来就只剩一组，再分段没有意义。
      * 默认关：分成一段一段的会打断「按时间一路往下翻」的连贯感，想看分组的人自己开。
      */
+    /**
+     * 图库网格的排序方式：按拍摄时间（默认）还是按加入时间。
+     *
+     * 默认拍摄时间：一次传输往往把好几天的截图一起搬过来，按加入时间看会变成
+     * 「同一天传的一堆，内部顺序全乱」；按拍摄时间才是主机相册里那种熟悉的一路往下翻。
+     * 想看「最近传进来了什么」的人可以在三点菜单里切成加入时间。
+     */
+    val gallerySort: GallerySortOrder = GallerySortOrder.Captured,
     val galleryGroupByApp: Boolean = false,
     /**
      * 图库是否连「以前保存的旧文件」一起显示。
@@ -137,6 +145,24 @@ enum class PreviewSwipeUpPanel {
     /** 信息面板：当前这张图的尺寸、大小、路径这些。 */
     Info,
 }
+/**
+ * 图库的排序方式。
+ *
+ * - [Captured]：按拍摄时间倒序（默认）。时间是文件名里的那 14 位（见
+ *   [CaptureId.parse]），解不出来的文件退回加入时间，混杂物件也不会掉到最后。
+ * - [Added]：按加入相册的时间倒序，也就是「最近传进来的排前面」。
+ *
+ * 分「拍摄 / 加入」两件事而不是一堆排序字段，是因为这两者才是用户真正会想区分的：
+ * 一次传输常把好几天的截图一起搬过来，按加入时间看，同一天传进来的内部顺序是乱的。
+ */
+enum class GallerySortOrder {
+    /** 按拍摄时间倒序。 */
+    Captured,
+
+    /** 按加入相册的时间倒序。 */
+    Added,
+}
+
 
 /**
  * 下载限速的档位（字节/秒），从「不限速」到 2MB/s，呈倍数增长。
@@ -203,6 +229,8 @@ class SettingsRepository(private val context: Context) {
                 galleryColumns = (prefs[Keys.GalleryColumns] ?: DEFAULT_GALLERY_COLUMNS)
                     .coerceIn(GALLERY_COLUMN_RANGE),
                 // 默认关：分组会打断按时间浏览，用户自己开
+                // 默认按拍摄时间：和主机相册的顺序一致；存的值不认识就退回默认
+                gallerySort = prefs[Keys.GallerySort].toEnum(GallerySortOrder.Captured),
                 galleryGroupByApp = prefs[Keys.GalleryGroupByApp] ?: false,
                 // 默认关：要多申请一次权限，用户自己开
                 showHistoricalMedia = prefs[Keys.ShowHistoricalMedia] ?: false,
@@ -266,6 +294,11 @@ class SettingsRepository(private val context: Context) {
     suspend fun setGalleryGroupByApp(enabled: Boolean) = write { prefs ->
         prefs[Keys.GalleryGroupByApp] = enabled
     }
+    /** 记住图库的排序方式：三点菜单里选一次写一次，下次冷启动还是这一种。 */
+    suspend fun setGallerySort(order: GallerySortOrder) = write { prefs ->
+        prefs[Keys.GallerySort] = order.name
+    }
+
 
     /**
      * 记住「图库是否显示以前的图片」。
@@ -342,6 +375,8 @@ class SettingsRepository(private val context: Context) {
         // serif_display / predictive_back 两个键已经不用了：留着旧值不读，用户再改一次就自然覆盖
         val HdrHighlight = booleanPreferencesKey("hdr_highlight")
         val GalleryColumns = intPreferencesKey("gallery_columns")
+        /** 图库排序（captured / added）。键名别动，改了等于把用户选的顺序退回默认。 */
+        val GallerySort = stringPreferencesKey("gallery_sort")
         val GalleryGroupByApp = booleanPreferencesKey("gallery_group_by_app")
         val ShowHistoricalMedia = booleanPreferencesKey("show_historical_media")
         val DownloadThrottle = longPreferencesKey("download_throttle_bytes_per_second")

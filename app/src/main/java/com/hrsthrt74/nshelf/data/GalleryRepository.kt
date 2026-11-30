@@ -117,6 +117,8 @@ class GalleryRepository(private val context: Context) {
             relativePath = "${Environment.DIRECTORY_MOVIES}/${MediaStoreSink.FOLDER}",
             isVideo = true,
         )
+        // 这里只按加入时间倒序给出一个「基准顺序」，用户选的排序（拍摄时间 / 加入时间）
+        // 由 GalleryViewModel 再排一遍：排序是展示口径，仓库不用知道用户选了哪一种
         (images + videos).sortedByDescending { it.dateAdded }
     }
 

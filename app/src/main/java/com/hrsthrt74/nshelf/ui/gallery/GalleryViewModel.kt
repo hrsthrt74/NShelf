@@ -13,6 +13,7 @@ import com.hrsthrt74.nshelf.data.DEFAULT_GALLERY_COLUMNS
 import com.hrsthrt74.nshelf.data.GALLERY_COLUMN_RANGE
 import com.hrsthrt74.nshelf.data.GalleryItem
 import com.hrsthrt74.nshelf.data.GalleryRepository
+import com.hrsthrt74.nshelf.data.GallerySortOrder
 import com.hrsthrt74.nshelf.data.GameCatalog
 import com.hrsthrt74.nshelf.data.GameNameLanguage
 import com.hrsthrt74.nshelf.data.SettingsRepository
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.ZoneId
 
 /**
  * 顶栏三点菜单里的媒体类型过滤。
@@ -87,7 +89,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     /** 内置游戏名表。懒加载，第一次刷新时才解析 assets。 */
     private val catalog = GameCatalog(application)
 
-    /** 全量列表（带 gameName），筛选后的列表见 [visibleItems]。 */
+    /** 全量列表（带 gameName），顺序是 Repository 给的（加入时间倒序）；展示用的顺序见 [sortedState]。 */
     var items: List<GalleryItem> by mutableStateOf(emptyList())
         private set
 
@@ -124,16 +126,34 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         private set
 
     /**
+     * 排序方式：默认按拍摄时间，三点菜单里可以切成按加入时间。
+     *
+     * 只影响展示顺序，不动 [items] 本身——排好序的列表见 [sortedState]，
+     * 之后的所有过滤 / 分组都是在那一份上做的。
+     */
+    var sortOrder: GallerySortOrder by mutableStateOf(GallerySortOrder.Captured)
+        private set
+
+    /**
+     * 按 [sortOrder] 排好的全量列表。
+     *
+     * 排序放在这一层而不是 Repository：Repository 只管把「库里有什么」读出来，
+     * 排法跟着用户设置走，设置一变就得原地重排，没必要为此再查一遍 MediaStore。
+     */
+    private val sortedState = derivedStateOf { sortItems(items) }
+
+    /**
      * 只按媒体类型过滤后的列表，游戏筛选还没叠上来。
      *
      * 单独抽一层是因为**筛选菜单的数量也得按它算**：选了「仅显示视频」还显示
      * 「惊奇 11 项」的话，点进去只剩 2 张，数字和画面对不上。
      */
     private val mediaFilteredState = derivedStateOf {
+        val sorted = sortedState.value
         when (mediaFilter) {
-            MediaFilter.All -> items
-            MediaFilter.Images -> items.filter { !it.isVideo }
-            MediaFilter.Videos -> items.filter { it.isVideo }
+            MediaFilter.All -> sorted
+            MediaFilter.Images -> sorted.filter { !it.isVideo }
+            MediaFilter.Videos -> sorted.filter { it.isVideo }
         }
     }
 
@@ -155,7 +175,8 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     private class GalleryLayout(val items: List<GalleryItem>, val groups: List<GalleryGroup>)
 
     /**
-     * 网格实际渲染的列表：游戏筛选 [filterKey]、媒体类型 [mediaFilter]、按软件分组三个维度叠加。
+     * 网格实际渲染的列表：排序 [sortOrder]、游戏筛选 [filterKey]、媒体类型 [mediaFilter]、
+     * 按软件分组几个维度叠加（前两个在 [sortedState] / [mediaFilteredState] 里已经做完）。
      * 只过滤不改 [items] 本身——预览页也用这一份，翻页范围跟着一起收窄。
      */
     private val layoutState = derivedStateOf { buildLayout(mediaFilteredState.value) }
@@ -173,6 +194,10 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         // 分组开关同理：只取启动时的那一次，之后以本地状态为准（切完立即生效）
         viewModelScope.launch {
             groupByApp = settingsRepository.settings.first().galleryGroupByApp
+        }
+        // 排序同理：启动读一次，之后切一次写一次
+        viewModelScope.launch {
+            sortOrder = settingsRepository.settings.first().gallerySort
         }
         // 语言要持续订阅：用户在设置里换了语言，图库里的名字要跟着变
         viewModelScope.launch {
@@ -229,6 +254,56 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         groupByApp = next
         viewModelScope.launch { settingsRepository.setGalleryGroupByApp(next) }
     }
+
+    /**
+     * 三点菜单里切换排序方式。
+     *
+     * 和别的开关一样「先改本地再写盘」：换排序只重排一遍列表，本地状态一改
+     * [sortedState] 立刻算出来，等 DataStore 落盘的话网格会先卡一下。
+     */
+    fun chooseSort(order: GallerySortOrder) {
+        if (order == sortOrder) return
+        sortOrder = order
+        viewModelScope.launch { settingsRepository.setGallerySort(order) }
+    }
+
+    /**
+     * 按当前 [sortOrder] 重排一遍。
+     *
+     * 两种排法都是「新的在上」：
+     * - [GallerySortOrder.Captured]：按拍摄时间倒序。时间是文件名里那 14 位，
+     *   按手机时区解释成绝对时刻；解析不出来的文件（手动改过名、非 Switch 命名）
+     *   退回加入时间，这样不会整批掉到最底下。
+     * - [GallerySortOrder.Added]：按加入相册的时间倒序，也就是「最近传进来的在前」。
+     *
+     * 排序是稳定的，同时间戳的两张保持原来的先后；再看一秒级的 dateAdded 兜底，
+     * 所以一批同秒加入的图不会在重排后乱跳。
+     *
+     * 拍摄时间先算成毫秒键再排（而不是在比较器里现算）：几千张图要比较上万次，
+     * 每次都 atZone 一下会白白多出几万次对象分配，而这段是跑在主线程上的。
+     */
+    private fun sortItems(source: List<GalleryItem>): List<GalleryItem> = when (sortOrder) {
+        GallerySortOrder.Added -> source.sortedByDescending { it.dateAdded }
+        GallerySortOrder.Captured -> source
+            .map { capturedMillis(it) to it }
+            .sortedWith(
+                compareByDescending<Pair<Long, GalleryItem>> { it.first }
+                    .thenByDescending { it.second.dateAdded },
+            )
+            .map { it.second }
+    }
+
+    /**
+     * 拍摄时间 → 毫秒时间戳，用来比较先后。
+     *
+     * 文件名里的时间是主机本地时间（没有时区信息），按手机当前时区解释；
+     * 解析不出来就退回 [GalleryItem.dateAdded]（秒 → 毫秒），保证可比。
+     */
+    private fun capturedMillis(item: GalleryItem): Long = item.capturedAt
+        ?.atZone(ZoneId.systemDefault())
+        ?.toInstant()
+        ?.toEpochMilli()
+        ?: item.dateAdded * 1000L
 
     private var job: Job? = null
 
@@ -359,10 +434,10 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
      * 三档：
      * 1. 筛到了某一组 → 只剩这一组的图，不分段（本来就一组，标题是多余的）
      * 2. 「全部」+ 开了按软件分组 → 按 [groupEntries] 的顺序一段接一段排，并给出每段起点
-     * 3. 其余 → 原样（时间倒序）
+     * 3. 其余 → 原样（已经按 [sortOrder] 排过，见 [sortedState]）
      *
      * 第 2 档会改变列表顺序，但预览页拿的是同一份列表，所以翻页 / 返回缩回的那一格
-     * 仍然对得上；段内顺序沿用原来的时间倒序，没有被打乱。
+     * 仍然对得上；段内顺序沿用 [groupEntries] 拿到的顺序，也就是当前选中的排法，没有被打乱。
      */
     private fun buildLayout(source: List<GalleryItem>): GalleryLayout {
         val key = filterKey

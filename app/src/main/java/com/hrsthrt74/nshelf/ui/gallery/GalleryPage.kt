@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hrsthrt74.nshelf.data.GALLERY_COLUMN_RANGE
 import com.hrsthrt74.nshelf.data.GalleryImageCache
+import com.hrsthrt74.nshelf.data.GallerySortOrder
 import com.hrsthrt74.nshelf.data.GalleryItem
 import com.hrsthrt74.nshelf.data.GameIconLoader
 import com.hrsthrt74.nshelf.data.decodeUri
@@ -109,6 +110,9 @@ fun GalleryPage(
     onSelectMediaFilter: (MediaFilter) -> Unit,
     /** 三点菜单里的开关：按软件分组（只在筛选是「全部」时真的分段） */
     groupByApp: Boolean,
+    /** 当前排序方式（按拍摄时间 / 按加入时间），三点菜单里平铺选择 */
+    sortOrder: GallerySortOrder,
+    onSelectSort: (GallerySortOrder) -> Unit,
     onToggleGroupByApp: () -> Unit,
     /**
      * 网格里的分组；空列表 = 不分段（没开分组，或者筛选到了某一组）。
@@ -450,15 +454,15 @@ fun GalleryPage(
                         }
                     }
 
-                    // ---------- 更多（媒体类型 + 列数 + 分组）----------
+                    // ---------- 更多（媒体类型 + 列数 + 分组 + 排序）----------
                     // 组内这一格用 MochiBarGroupDropdownItem 而不是 MochiBarIconDropdown：
-                    // 后者只能给一组固定项，这里要自己拼三段菜单（媒体类型 + 列数 + 分组开关）、
+                    // 后者只能给一组固定项，这里要自己拼四段菜单（媒体类型 + 列数 + 分组开关 + 排序）、
                     // 只有一个打勾位，按钮图标还得跟着媒体过滤走。
-                    // 菜单分三段：前 3 项媒体类型平铺（全部 / 图片 / 视频），接着 3 项是列数，
-                    // 最后一项是「按软件分组」开关。
-                    // 一个 dropdown 只有一个打勾位（selectedIndex），留给列数；媒体段和分组开关的
+                    // 菜单分四段：前 3 项媒体类型平铺（全部 / 图片 / 视频），接着 3 项是列数，
+                    // 然后是「按软件分组」开关，最后是排序二选一（拍摄时间 / 加入时间）。
+                    // 一个 dropdown 只有一个打勾位（selectedIndex），留给列数；其余各段的
                     // 当前状态用实心图标 + 主题色自己标记，和列数右边的勾不打架。
-                    val menuItems = remember(mediaFilter, groupByApp) {
+                    val menuItems = remember(mediaFilter, groupByApp, sortOrder) {
                         val mediaItems = MEDIA_MENU_ENTRIES.mapIndexed { index, (_, label, iconName) ->
                             val selected = mediaFilter.ordinal == index
                             MochiItem(
@@ -487,7 +491,22 @@ fun GalleryPage(
                                 )
                             },
                         )
-                        (mediaItems + COLUMN_MENU_ITEMS + groupItem).toImmutableList()
+                        // 排序二选一：和媒体段一样用实心 + 主题色标出当前那一种
+                        val sortItems = SORT_MENU_ENTRIES.map { (order, label, iconName) ->
+                            val selected = sortOrder == order
+                            MochiItem(
+                                label = label,
+                                icon = { tint ->
+                                    MochiIonicon(
+                                        iconName,
+                                        size = ICON_SIZE,
+                                        tint = if (selected) MochiTheme.colorScheme.primary else tint,
+                                        style = if (selected) MochiIconStyle.Filled else MochiIconStyle.Outline,
+                                    )
+                                },
+                            )
+                        }
+                        (mediaItems + COLUMN_MENU_ITEMS + groupItem + sortItems).toImmutableList()
                     }
                     MochiBarGroupDropdownItem(
                         expanded = openBarMenu == GalleryBarMenu.More,
@@ -498,17 +517,26 @@ fun GalleryPage(
                         // 勾打在列数项上：媒体占 index 0..2，第 n 列在 index (n + 2)
                         selectedIndex = columns + 2,
                         onItemClick = { index ->
+                            // 各段在菜单里的起止下标。排序段放在最后，所以只要判断
+                            // 「排在分组开关后面」就是排序项
+                            val columnStart = MEDIA_MENU_ENTRIES.size
+                            val columnEnd = columnStart + COLUMN_MENU_ITEMS.size
+                            val groupIndex = columnEnd
+                            val sortStart = groupIndex + 1
                             openBarMenu = GalleryBarMenu.None
                             when {
-                                index < MEDIA_MENU_ENTRIES.size ->
+                                index < columnStart ->
                                     onSelectMediaFilter(MediaFilter.entries[index])
 
                                 // 媒体段占前 3 项，剩下第 0 项是「1 列」→ 列号 = 索引 − 3 + 1
-                                index < MEDIA_MENU_ENTRIES.size + COLUMN_MENU_ITEMS.size ->
-                                    selectColumns(index - MEDIA_MENU_ENTRIES.size + 1)
+                                index < columnEnd ->
+                                    selectColumns(index - columnStart + 1)
 
-                                // 最后那一项是开关
-                                else -> onToggleGroupByApp()
+                                // 「按软件分组」是开关
+                                index == groupIndex -> onToggleGroupByApp()
+
+                                // 最后一段是排序，第 0 项就是「按拍摄时间」
+                                else -> onSelectSort(SORT_MENU_ENTRIES[index - sortStart].first)
                             }
                         },
                     ) {
@@ -1003,6 +1031,18 @@ private const val GROUP_BY_APP_LABEL = "按软件分组"
 
 /** 分组开关的图标：一排格子，比「清单」更贴近「分组后的网格」。 */
 private const val GROUP_BY_APP_ICON = "grid"
+/**
+ * 「⋯」菜单最下面那一段的排序选项，平铺两个：按拍摄时间（默认）/ 按加入时间。
+ *
+ * 顺序和 [GallerySortOrder] 的声明顺序一致，但点击是按这个列表本身取的，
+ * 所以以后调顺序只改这里也不会错位。每项：排序方式 + 标签 + 图标名。
+ *
+ * 图标是「输入在哪」的暗示：拍摄是相机，加入是时钟（传进来的那一刻）。
+ */
+private val SORT_MENU_ENTRIES = listOf(
+    Triple(GallerySortOrder.Captured, "按拍摄时间", "camera"),
+    Triple(GallerySortOrder.Added, "按加入时间", "time"),
+)
 
 /**
  * 分组标题行的高度 = 标题行本身（[GALLERY_HEADER_LINE_HEIGHT]）+ 上边距 [GALLERY_HEADER_TOP_GAP]。

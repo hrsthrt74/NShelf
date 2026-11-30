@@ -438,6 +438,9 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                                 mediaFilter = gallery.mediaFilter,
                                 onSelectMediaFilter = gallery::chooseMediaFilter,
                                 groupByApp = gallery.groupByApp,
+                                // 排序：默认按拍摄时间，三点菜单里可切成按加入时间
+                                sortOrder = gallery.sortOrder,
+                                onSelectSort = gallery::chooseSort,
                                 onToggleGroupByApp = gallery::toggleGroupByApp,
                                 // 分组：空列表 = 不分段（没开开关，或者筛到了某一组）
                                 groups = gallery.groups,
