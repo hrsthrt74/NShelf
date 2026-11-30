@@ -199,12 +199,15 @@ const val DEFAULT_GALLERY_COLUMNS = 2
 /**
  * 一次传输省下的时间，单位秒。
  *
- * 40 秒来自实测：同一批内容，走 Switch 的系统分享再手动存进相册，和在这一边扫一次码、
- * 内容自动落进相册，两者相差约 40 秒。注意这是**按「一次传输」（一整批）**算的，
- * 不是一张图 40 秒。使用统计页按这个数把传输次数折算成省下的时间，
+ * 20 秒来自实测：同一批内容，走 Switch 的系统分享再手动存进相册，和在这一边扫一次码、
+ * 内容自动落进相册，两者相差约 20 秒。注意这是**按「一次传输」（一整批）**算的，
+ * 不是一张图 20 秒。使用统计页按这个数把传输次数折算成省下的时间，
  * 所以改这个数等于改统计口径 —— 想换口径只改这一处。
+ *
+ * 这个数改过一次（40 → 20）：那会儿应用还没对外发布，本机攒的旧次数没有「口径不同」的问题，
+ * 所以不需要为老数据做任何换算。
  */
-const val SECONDS_SAVED_PER_TRANSFER = 40L
+const val SECONDS_SAVED_PER_TRANSFER = 20L
 
 /**
  * DataStore 一个进程只能有一个实例，所以挂在 Context 上：第一次读到的时候创建，之后复用。
@@ -372,6 +375,18 @@ class SettingsRepository(private val context: Context) {
      */
     suspend fun addTransfer() = write { prefs ->
         prefs[Keys.TransferCount] = (prefs[Keys.TransferCount] ?: 0) + 1
+    }
+
+    /**
+     * 使用统计：清空累计次数（设置 → 使用统计 → 删除记录）。
+     *
+     * 直接删键而不是写 0：从没传过的用户和刚清空过的用户在文件里长得一样，都是「没有这条记录」。
+     * 写完 settings 流把 0 推回页面，那串时长自己滚回「0 秒」，不用调用方再刷新。
+     *
+     * 只动这一个键 —— 相册里已经存下的图片、视频，以及传输本身都不受影响。
+     */
+    suspend fun clearTransferCount() = write { prefs ->
+        prefs.remove(Keys.TransferCount)
     }
 
     /** 所有写操作都是「读当前值 → 改一个键 → 写回」，统一走这里，省得每处都写 edit {}。 */

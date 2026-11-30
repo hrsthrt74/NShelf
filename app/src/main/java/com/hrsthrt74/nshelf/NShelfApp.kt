@@ -639,6 +639,9 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                 },
                 // 数据管理页进页面时读一次占用。查询已经在自己内部切到 IO，这里直接给挂起函数
                 onLoadUsage = { mediaUsageReader.read() },
+                // 使用统计 → 删除记录：只清本机累计的次数，相册里已经存下的内容一动不动。
+                // 页面订阅着 settings 流，删完数字自己滚回 0，不用在这里通知它刷新
+                onClearUsage = { scope.launch { settingsRepo.clearTransferCount() } },
                 onAppIcon = { icon ->
                     // setComponentEnabledSetting 是毫秒级的同步操作，不用开协程；
                     // 放协程里反而会让用户点完之后界面卡一下才变

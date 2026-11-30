@@ -70,7 +70,7 @@ import ui.feice.mochi.theme.PaletteStyle
  * 具体每一页的内容按「一页一个文件」拆开了：
  * - 通用 → `SettingsGeneralPage.kt`
  * - 个性化 → `SettingsAppearancePage.kt`（配色 / 实验性）+ `SettingsIconSection.kt`（图标色卡）
- * - 使用统计 → `SettingsUsagePage.kt`（目前只有一张「省下的时间」卡片）
+ * - 使用统计 → `SettingsUsagePage.kt`（「省下的时间」卡片 + 带确认弹窗的「删除记录」）
  * - 数据管理 → `SettingsStoragePage.kt`（相册里 NShelf 文件夹的占用：图片/视频构成、合计、本机剩余）
  * - 关于 → `SettingsAboutPage.kt`（顶部是当前图标 + 应用名 + 版本，不留分组标题；
  *   帮助分组里两条并列条目：「如何发送截图」推进本面板内的帮助页，内容与传输页那张
@@ -135,6 +135,13 @@ fun SettingsSheet(
      * 由数据管理页自己的协程等它，宿主只把 reader 递进来。
      */
     onLoadUsage: suspend () -> MediaUsage,
+    /**
+     * 使用统计页的「删除记录」：把本机累计的传输次数清零。
+     *
+     * 普通函数而不是挂起：只是往 DataStore 里删一个键，页面不用等它、也不用转圈；
+     * 写完 settings 流推回 0，这一页的数字自己滚回「0 秒」。
+     */
+    onClearUsage: () -> Unit,
 ) {
     // 面板每次关掉都换一份新的导航器：下次打开从目录页开始，而不是停在上次看的那一页。
     // key(session) 把「导航器 + 面板内容」整块重建，跟 mochi demo 的 NetworkSheet 一个路子：
@@ -192,8 +199,11 @@ fun SettingsSheet(
                             onAppIcon = onAppIcon,
                         )
 
-                        // 使用统计：数据都从 settings 流里来，传完内容不用手动刷新这一页
-                        SettingsRoute.Usage -> UsagePage(transferCount = settings.transferCount)
+                        // 使用统计：数据都从 settings 流里来，传完内容、清空记录都不用手动刷新这一页
+                        SettingsRoute.Usage -> UsagePage(
+                            transferCount = settings.transferCount,
+                            onClearUsage = onClearUsage,
+                        )
 
                         // 数据管理：进页面时读一次相册占用，离开再进来会重新读（见页面自己的注释）
                         SettingsRoute.Storage -> StoragePage(onLoadUsage = onLoadUsage)
