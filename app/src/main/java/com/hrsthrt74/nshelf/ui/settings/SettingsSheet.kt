@@ -364,7 +364,8 @@ private fun SettingsEntry(title: String, icon: String, onClick: () -> Unit) {
                 role = Role.Button,
                 onClick = onClick,
             )
-            .padding(horizontal = MochiListDefaults.RowPadding, vertical = EntryVerticalPadding),
+            // 卡片内的左右留白用自己的一档（比库里的 16dp 宽一点），文字和图标不贴卡片边
+            .padding(horizontal = EntryHorizontalPadding, vertical = EntryVerticalPadding),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         MochiIonicon(icon, size = 22.dp, tint = cs.primary)
@@ -385,6 +386,12 @@ private fun SettingsEntry(title: String, icon: String, onClick: () -> Unit) {
 
 /** 目录行的上下留白：库里是 15dp（行高 52），这里加到 20dp，行高约 62dp。 */
 private val EntryVerticalPadding = 20.dp
+
+/**
+ * 目录行的左右留白：库里 [MochiListDefaults.RowPadding] 是 16dp，
+ * 这五张卡片是整条胶囊、没有相邻行做参照，16dp 显着内容往边上贴，所以单独放宽一点。
+ */
+private val EntryHorizontalPadding = 20.dp
 
 /**
  * 行尾的 ›。
