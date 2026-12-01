@@ -215,6 +215,8 @@ fun SettingsSheet(
                             // 「如何发送截图？」不再另开一张帮助面板，就在设置面板里推进一页：
                             // 顶栏的关闭按钮就地变成返回，用户退一步还回到关于页
                             onOpenHelp = { nav.push(SettingsRoute.Help) },
+                            // 发送走不通时的排查页：和「如何发送截图」并列的帮助条目
+                            onOpenTrouble = { nav.push(SettingsRoute.UploadTrouble) },
                             // 另一条并列的帮助：讲图库「其他」分组，内容和传输步骤无关
                             onOpenOtherCategory = { nav.push(SettingsRoute.OtherCategory) },
                             // 打赏同样推一页进来（内容在 `SettingsDonatePage.kt`）：
@@ -232,6 +234,9 @@ fun SettingsSheet(
 
                         // 「其他」分类说明：单独一页，和「如何发送截图」是并列的帮助条目
                         SettingsRoute.OtherCategory -> OtherCategoryPage()
+
+                        // 排查页：发送失败时的几条排查方向，末尾接反馈入口
+                        SettingsRoute.UploadTrouble -> UploadTroublePage()
 
                         // 打赏页：一张赞赏码，内容自己负责居中
                         SettingsRoute.Donate -> DonateContent(Modifier.fillMaxSize())
@@ -261,6 +266,8 @@ private object SettingsRoute {
     const val About = "settings/about"
     /** 关于页里点进去的「如何发送截图」 */
     const val Help = "settings/help"
+    /** 关于页里点进去的「无法发送截图？」：发送走不通时的排查页 */
+    const val UploadTrouble = "settings/help-upload-trouble"
     /** 关于页里点进去的「关于『其他』分类」：和上面那条并列的独立帮助页 */
     const val OtherCategory = "settings/other-category"
     /** 关于页里点进去的「给作者加个鸡腿」 */
@@ -286,6 +293,7 @@ private fun SettingsHeader(route: String, onLeading: () -> Unit) {
             SettingsRoute.About -> "关于"
             // 帮助页用问句做标题，和关于页里那一行的文案对上
             SettingsRoute.Help -> "如何发送截图"
+            SettingsRoute.UploadTrouble -> "无法发送截图"
             SettingsRoute.OtherCategory -> "关于「其他」分类"
             // 打赏页的标题就是「支持作者」原来那个分组名，分组小标题去掉后由顶栏接手
             SettingsRoute.Donate -> "支持作者"

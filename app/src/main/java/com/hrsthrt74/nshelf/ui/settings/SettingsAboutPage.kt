@@ -62,6 +62,27 @@ private const val QQ_GROUP_URL = "https://qm.qq.com/q/L9LWOFM2Mc"
 private const val QQ_GROUP_NUMBER = "903256563"
 
 /**
+ * 加 QQ 交流群的完整动作：复制群号 → 系统提示 → 打开加群短链。
+ *
+ * 有两处入口（关于页的「QQ 交流群」行、排查页的「点我反馈」行），动作完全一样，抽出来共用。
+ * internal：同包的 `SettingsUploadTroublePage.kt` 也要用。
+ */
+internal fun joinQQGroup(context: android.content.Context) {
+    // 先复制群号：就算用户取消跳转，群号也已经拿到手了
+    val clipboard = context.getSystemService(ClipboardManager::class.java)
+    clipboard.setPrimaryClip(
+        ClipData.newPlainText("QQ 群号", QQ_GROUP_NUMBER)
+    )
+    // 用系统 Toast 而不是 Mochi 的提示：点击后马上就跳去 QQ/浏览器了，
+    // 应用内的提示会跟着面板一起留在后台，跳出去根本看不到，系统 Toast 才浮在别家界面上
+    Toast.makeText(context, "群号已复制", Toast.LENGTH_SHORT).show()
+    // ACTION_VIEW 交给系统解析：装了 QQ 时多半直接唤起加群，没装则落到浏览器
+    runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(QQ_GROUP_URL)))
+    }
+}
+
+/**
  * 封面卡片里上下的留白。
  *
  * 比列表行的 15dp 松一档：这张卡里放的是图标这种大块内容，按行高留白会显得内容快顶破卡片。
@@ -91,6 +112,8 @@ internal fun AboutPage(
     /** 当前正在用的桌面图标，和「个性化」页色卡里选中的是同一套 */
     currentIcon: AppIcon,
     onOpenHelp: () -> Unit,
+    /** 「无法发送截图？」：发送走不通时的排查页，推进本面板里的单独一页 */
+    onOpenTrouble: () -> Unit,
     /** 「关于『其他』分类」：另一条独立的帮助条目，推进本面板里的单独一页 */
     onOpenOtherCategory: () -> Unit,
     /** 「给作者加个鸡腿」：在本面板里推进一页，内容是赞赏码（`SettingsDonatePage.kt`） */
@@ -116,6 +139,12 @@ internal fun AboutPage(
                 onClick = onOpenHelp,
                 chevron = true,
             )
+            // 流程走不通时的排查页：紧跟标准流程，用户卡住了顺手就能找到
+            MochiListRow(
+                title = "无法发送截图？",
+                onClick = onOpenTrouble,
+                chevron = true,
+            )
             // 和上面那条是并列的两份帮助，不是「如何发送截图」里的一节：
             // 那一页讲的是传输步骤，这一页讲图库里「其他」分组装的是什么
             MochiListRow(
@@ -125,27 +154,12 @@ internal fun AboutPage(
             )
         }
 
-        // QQ 交流群：只有一行，同样不挂小标题。点击做两件事：
-        //   1. 把群号复制进剪贴板（短链在 QQ 外打开不一定能自动跳加群，群号是兜底）
-        //   2. 用浏览器打开加群短链，系统会自动问「要在 QQ 中打开吗」
-        // 剪贴板用的是系统 ClipboardManager：NShelf 没有别的复制需求，不值得为此引依赖
+        // QQ 交流群：只有一行，同样不挂小标题。点击的完整动作（复制群号 + 系统提示 +
+        // 打开加群短链）抽在 [joinQQGroup] 里，排查页的「点我反馈」用的是同一份
         SettingsSection(title = null) {
             MochiListRow(
                 title = "QQ 交流群",
-                onClick = {
-                    // 先复制群号：就算用户取消跳转，群号也已经拿到手了
-                    val clipboard = context.getSystemService(ClipboardManager::class.java)
-                    clipboard.setPrimaryClip(
-                        ClipData.newPlainText("QQ 群号", QQ_GROUP_NUMBER)
-                    )
-                    // 用系统 Toast 而不是 Mochi 的提示：点击后马上就跳去 QQ/浏览器了，
-                    // 应用内的提示会跟着面板一起留在后台，跳出去根本看不到，系统 Toast 才浮在别家界面上
-                    Toast.makeText(context, "群号已复制", Toast.LENGTH_SHORT).show()
-                    // ACTION_VIEW 交给系统解析：装了 QQ 时多半直接唤起加群，没装则落到浏览器
-                    runCatching {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(QQ_GROUP_URL)))
-                    }
-                },
+                onClick = { joinQQGroup(context) },
                 chevron = true,
             )
         }
