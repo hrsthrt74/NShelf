@@ -513,6 +513,8 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                         mutedVideo = settings.muteVideo,
                         // 上滑叫哪块面板：分享（默认）或信息。手势发生时才读，改完回来就生效
                         swipeUpPanel = settings.previewSwipeUpPanel,
+                        // 分享走应用内面板还是系统分享。按分享（或上滑）那一刻读，改完回来就生效
+                        shareMode = settings.shareMode,
                     )
                 }
             }
@@ -624,6 +626,8 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                 onPreviewSwipeUpPanel = { panel ->
                     scope.launch { settingsRepo.setPreviewSwipeUpPanel(panel) }
                 },
+                // 分享走应用内面板还是系统分享。预览页按分享 / 上滑那一刻读最新设置
+                onShareMode = { mode -> scope.launch { settingsRepo.setShareMode(mode) } },
                 // 关于 → 如何发送截图 → 第四步「扫码连接」：先把设置面板收掉，
                 // 扫码面板才好盖上来（前置判断都在 requestScan 里）
                 onStartScan = {

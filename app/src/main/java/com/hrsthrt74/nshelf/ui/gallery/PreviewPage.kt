@@ -105,6 +105,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.hrsthrt74.nshelf.data.GalleryImageCache
 import com.hrsthrt74.nshelf.data.GalleryItem
 import com.hrsthrt74.nshelf.data.PreviewSwipeUpPanel
+import com.hrsthrt74.nshelf.data.ShareMode
 import com.hrsthrt74.nshelf.data.decodeUri
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
@@ -246,8 +247,22 @@ fun PreviewPage(
      *
      * 只管手势这一条入口。底栏「分享」按钮和「更多 → 图片信息」是明确指名道姓的操作，
      * 不管这个设置怎么选，点谁就开谁 —— 否则用户会以为按钮坏了。
+     *
+     * 和 [shareMode] 联动：那边选了系统、这里又是分享时，上滑不再升面板，直接拉起系统分享。
      */
     swipeUpPanel: PreviewSwipeUpPanel = PreviewSwipeUpPanel.Share,
+    /**
+     * 分享走哪条路（设置项）：应用内面板（默认）或直接拉起系统分享。
+     *
+     * 这一项换的是「分享」这个动作的落点，两个入口都跟着走：
+     * - [ShareMode.InApp]：按分享升起那张图标墙，发送给谁在面板里挑；
+     * - [ShareMode.System]：按分享直接拉起系统选择器，面板不再出现。上滑手势如果叫的是
+     *   分享（[swipeUpPanel]），也一并改成直接分享 —— 「上滑 = 把这张发出去」这个意图
+     *   比「上滑 = 开面板」更靠前，面板只是分享的一种呈现方式。
+     *
+     * 「更多 → 图片信息」「用其他应用打开」这些不受影响：它们本来就没走分享这条路。
+     */
+    shareMode: ShareMode = ShareMode.InApp,
 ) {
     // 删到一张不剩时图库会变空：这页没内容可看了，直接退回图库。
     // 判断放在最前面，是因为下面「空就直接 return」——一旦空了，后面的代码连同 effect 都不会再执行
@@ -355,6 +370,17 @@ fun PreviewPage(
 
     // 当前这一张。翻页、删除之后都从这里取，别每处各算一遍
     val currentItem = items.getOrNull(pagerState.currentPage)
+    // 「直接把当前这张交给系统分享」。设置切到系统分享之后，分享键和上滑手势共用这一个动作。
+    //
+    // 必须包 rememberUpdatedState：上滑那个 pointerInput 协程只在 key 变化时才重启，
+    // 直接闭包捕获会一直分享翻页前那张；包一层之后每次重组换一份新 lambda，协程里读到的
+    // 总是最新的。内部再按 pagerState.currentPage 现取一次，双保险 —— state 读本身就是最新的
+    val shareCurrentToSystem: () -> Unit by rememberUpdatedState(
+        {
+            items.getOrNull(pagerState.currentPage)
+                ?.let { shareTo(context, it, packageName = null) }
+        },
+    )
     // 「更多」菜单：视频少一项「复制到剪贴板」
     val moreItems = rememberMoreMenuItems(currentItem?.isVideo == true)
 
@@ -541,10 +567,11 @@ fun PreviewPage(
             // pager 只管横向，所以纵向事件能一路传到这里；放大后拖动图片时 Telephoto 会消费掉，
             // 下面的「已消费就放弃」保证不会误开面板。
             //
-            // key 里只放「决定这一下算不算开面板」的两项：isLandscape（横屏禁上滑）和
-            // swipeUpPanel（上滑开哪块面板）。panelPx 不用当 key —— 坑位里存的是 state 对象，
-            // lambda 每次读到的都是最新值；放进去反而会让「拖动中面板高度变了」把手势掐断
-            .pointerInput(isLandscape, swipeUpPanel) {
+            // key 里只放「决定这一下算什么」的三项：isLandscape（横屏禁上滑）、
+            // swipeUpPanel（上滑开哪块面板）和 shareMode（上滑是升面板还是直接发出去）。
+            // panelPx 不用当 key —— 坑位里存的是 state 对象，lambda 每次读到的都是最新值；
+            // 放进去反而会让「拖动中面板高度变了」把手势掐断
+            .pointerInput(isLandscape, swipeUpPanel, shareMode) {
                 val slop = viewConfiguration.touchSlop
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
@@ -567,6 +594,17 @@ fun PreviewPage(
                             // 只拦上滑这一侧 —— 已经展开的面板照旧能下滑收掉
                             val trigger = if (opening) !isLandscape && dy < -slop else dy > slop
                             if (trigger) {
+                                // 分享走了系统这一路、上滑又恰好是「分享」时，这一下滑出去的
+                                // 是「把这张发出去」，而不是「看面板」：直接把当前这张交给系统
+                                // 选择器，然后就地结束手势 —— 选择器马上就盖上来，后面的跟手位移、
+                                // 吸附都没有意义，也不该再消费事件
+                                if (opening && swipeUpPanel == PreviewSwipeUpPanel.Share &&
+                                    shareMode == ShareMode.System
+                                ) {
+                                    haptics.confirm()
+                                    shareCurrentToSystem()
+                                    return@awaitEachGesture
+                                }
                                 claimed = true
                                 // 从收起状态上滑：先把「要叫起来的是哪块面板」定下来，再开始跟手。
                                 // 面板内容和它的高度必须同时换 —— 如果等松手才换，拖动这几帧
@@ -623,10 +661,17 @@ fun PreviewPage(
         // 分享、删除、更多：竖屏排在底栏的胶囊里，横屏搬进顶栏的按钮组。位置和长相都不一样，
         // 但按下去之后干的事必须完全一样，所以动作先在这里做成一份，两边各自摆自己的样子
         val onShareAction: () -> Unit = {
-            // 只是「按下去了」的确认，不预告任何结果：面板升起是紧接着的视觉回执
+            // 只是「按下去了」的确认，不预告任何结果
             haptics.confirm()
-            panelKind = PreviewPanel.Share
-            settleTo(1f)
+            if (shareMode == ShareMode.System) {
+                // 设置选了系统分享：不升面板，直接把眼前这张交给系统选择器。
+                // 震动是唯一的回执 —— 选择器盖上来之前那一下延迟，手感上得先有东西响
+                shareCurrentToSystem()
+            } else {
+                // 面板升起是紧接着的视觉回执
+                panelKind = PreviewPanel.Share
+                settleTo(1f)
+            }
         }
         val onDeleteExpandedChange: (Boolean) -> Unit = { expanded ->
             if (expanded) {

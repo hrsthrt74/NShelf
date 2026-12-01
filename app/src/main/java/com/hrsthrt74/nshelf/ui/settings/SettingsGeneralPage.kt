@@ -12,6 +12,7 @@ import com.hrsthrt74.nshelf.data.DOWNLOAD_THROTTLE_STEPS
 import com.hrsthrt74.nshelf.data.DuplicateCleaner
 import com.hrsthrt74.nshelf.data.GameNameLanguage
 import com.hrsthrt74.nshelf.data.PreviewSwipeUpPanel
+import com.hrsthrt74.nshelf.data.ShareMode
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import ui.feice.mochi.basic.MochiSwitch
@@ -47,6 +48,8 @@ internal fun GeneralPage(
     onMuteVideo: (Boolean) -> Unit,
     onGameNameLanguage: (GameNameLanguage) -> Unit,
     onPreviewSwipeUpPanel: (PreviewSwipeUpPanel) -> Unit,
+    /** 分享走应用内面板还是系统分享 */
+    onShareMode: (ShareMode) -> Unit,
     onCleanDuplicates: suspend () -> DuplicateCleaner.Result,
 ) {
     SettingsPageColumn {
@@ -58,6 +61,7 @@ internal fun GeneralPage(
             onGalleryOtherTipVisible,
             onGameNameLanguage,
             onPreviewSwipeUpPanel,
+            onShareMode,
         )
         CleanupSection(onCleanDuplicates)
         OtherSection(settings, onVpnHintDismissed, onHotspotHintDismissed)
@@ -116,7 +120,8 @@ private fun VideoSection(
 }
 
 /**
- * 图库：把「以前保存的旧文件」也读进来，游戏名显示哪门语言，以及图片详情里的上滑手势开什么。
+ * 图库：把「以前保存的旧文件」也读进来，游戏名显示哪门语言，分享走哪条路，
+ * 以及图片详情里的上滑手势开什么。
  *
  * 「显示以前的图片」是整个设置页里唯一会**申请权限**的一项，所以单独占一个分组、
  * 说明写细一点：用户基本只在「重装完发现图库空了」的时候才会找过来，得让他一眼看懂
@@ -125,9 +130,12 @@ private fun VideoSection(
  * 文案上没有用「导入」：这里不复制、不移动任何文件，只是把本来就在文件夹里的东西
  * 读出来显示。说「显示」才不会让人以为会多出一份副本。
  *
- * 「游戏名语言」「上滑手势」「其他分类说明」放在同一张卡片里：四者都是
+ * 「游戏名语言」「分享方式」「上滑手势」「其他分类说明」放在同一张卡片里：四项都是
  * 「图库（含预览）怎么用」的问题，分成几组反而要多读几行小标题。说明弹窗那一行排在最前，
  * 因为它是唯一一个会主动弹出来打断浏览的开关。
+ *
+ * 「分享方式」和「图片上滑打开」挨着排，两者的联动才读得出来：选系统分享时，
+ * 上滑这块如果还是「分享」，那一下就不再升面板了，直接拉起系统选择器。
  */
 @Composable
 private fun GallerySection(
@@ -136,12 +144,24 @@ private fun GallerySection(
     onGalleryOtherTipVisible: (Boolean) -> Unit,
     onGameNameLanguage: (GameNameLanguage) -> Unit,
     onPreviewSwipeUpPanel: (PreviewSwipeUpPanel) -> Unit,
+    onShareMode: (ShareMode) -> Unit,
 ) {
+    // 上滑直接拉系统分享时，得在卡片下面把话说明白：不然用户看到「上滑打开：分享」
+    // 却怎么滑都不出面板，只会以为设置坏了
+    val swipeUpGoesStraightToSystem =
+        settings.shareMode == ShareMode.System && settings.previewSwipeUpPanel == PreviewSwipeUpPanel.Share
+
     SettingsSection(
         title = "图库",
-        footer = "打开「显示以前的图片」后需要授权相册权限，可恢复以前保存在 NShelf 文件夹、" +
-            "但未在应用图库显示的图片。游戏名取不到首选语言时会自动回退。" +
-            "上滑手势只在竖屏生效，横屏的操作都在顶栏。",
+        footer = buildString {
+            append("打开「显示以前的图片」后需要授权相册权限，可恢复以前保存在 NShelf 文件夹、")
+            append("但未在应用图库显示的图片。游戏名取不到首选语言时会自动回退。")
+            append("分享方式：「应用内」先弹出应用内的分享面板，「系统」直接拉起系统的分享选择器。")
+            if (swipeUpGoesStraightToSystem) {
+                append("现在图片上滑会直接拉起系统分享，不再弹出面板。")
+            }
+            append("上滑手势只在竖屏生效，横屏的操作都在顶栏。")
+        },
     ) {
         MochiListRow(
             title = "其他分类说明",
@@ -162,6 +182,15 @@ private fun GallerySection(
             ),
             value = settings.gameNameLanguage,
             onChange = onGameNameLanguage,
+        )
+        SettingToggles(
+            label = "分享方式",
+            options = listOf(
+                "应用内" to ShareMode.InApp,
+                "系统" to ShareMode.System,
+            ),
+            value = settings.shareMode,
+            onChange = onShareMode,
         )
         SettingToggles(
             label = "图片上滑打开",

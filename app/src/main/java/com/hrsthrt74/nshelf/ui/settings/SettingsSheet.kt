@@ -46,6 +46,7 @@ import com.hrsthrt74.nshelf.data.DuplicateCleaner
 import com.hrsthrt74.nshelf.data.GameNameLanguage
 import com.hrsthrt74.nshelf.data.MediaUsage
 import com.hrsthrt74.nshelf.data.PreviewSwipeUpPanel
+import com.hrsthrt74.nshelf.data.ShareMode
 import ui.feice.mochi.basic.MochiBarIconButton
 import ui.feice.mochi.basic.MochiSheet
 import ui.feice.mochi.basic.MochiSheetHeader
@@ -120,6 +121,8 @@ fun SettingsSheet(
     onGameNameLanguage: (GameNameLanguage) -> Unit,
     /** 图片详情里上滑叫哪块面板（分享 / 信息） */
     onPreviewSwipeUpPanel: (PreviewSwipeUpPanel) -> Unit,
+    /** 分享走应用内面板还是直接拉起系统分享 */
+    onShareMode: (ShareMode) -> Unit,
     /** 关于页里的「如何发送截图」：点第四步「扫码连接」后要做的事 */
     onStartScan: () -> Unit,
     /**
@@ -185,6 +188,7 @@ fun SettingsSheet(
                             onMuteVideo = onMuteVideo,
                             onGameNameLanguage = onGameNameLanguage,
                             onPreviewSwipeUpPanel = onPreviewSwipeUpPanel,
+                            onShareMode = onShareMode,
                             onCleanDuplicates = onCleanDuplicates,
                         )
 

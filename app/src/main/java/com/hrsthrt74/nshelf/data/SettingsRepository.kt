@@ -99,11 +99,25 @@ data class AppSettings(
     /** 录像默认静音播放。默认开：公共场合点开一段录屏，先出画面、不出声最稳。 */
     val muteVideo: Boolean = true,
     /**
+     * 分享走哪条路：应用内的分享面板（默认），还是直接拉起系统分享。
+     *
+     * 默认应用内：面板里摆着微信 / QQ / 小红书这几处最常见的去处，一格点下去就发走了，
+     * 比在系统选择器里再翻一遍快。嫌多这一层、或者要发给应用内面板里没列出来的 App，
+     * 就切成系统。
+     *
+     * 影响的是**所有分享入口**：底栏 / 横屏顶栏的分享按钮，以及图片上滑手势（当它叫的是分享时）。
+     * 切成系统之后，图片详情里上滑就不再升起面板，而是直接把当前这张交给系统选择器 ——
+     * 具体见 [PreviewSwipeUpPanel] 和 `PreviewPage` 里那段手势注释。
+     */
+    val shareMode: ShareMode = ShareMode.InApp,
+    /**
      * 图片详情里「上滑」叫起来的是哪块面板。
      *
      * 默认分享：存下来的截图十有八九是马上要发给别人的，上滑就是为了分享。
      * 常看图片参数（尺寸、路径、加入时间）的人可以改成信息面板，省一次「更多 → 图片信息」。
      * 只影响上滑手势本身 —— 底栏「分享」按钮永远开分享面板，「更多 → 图片信息」永远开信息面板。
+     *
+     * 和 [shareMode] 联动：那边选了系统、这里又是分享时，上滑不升面板，直接拉起系统分享。
      */
     val previewSwipeUpPanel: PreviewSwipeUpPanel = PreviewSwipeUpPanel.Share,
     /**
@@ -141,10 +155,26 @@ enum class AppAppearance {
 }
 
 /**
+ * 分享走哪条路。
+ *
+ * 枚举存进 DataStore 时写的是 `name`，改项名等于丢用户已存的设置。
+ */
+enum class ShareMode {
+    /** 应用内分享面板（默认）：图标墙里直接挑微信 / QQ / 小红书，底下还有一格「系统分享」。 */
+    InApp,
+
+    /** 跳过应用内面板，直接拉起系统的分享选择器。 */
+    System,
+}
+
+/**
  * 图片详情页上滑叫出来的面板。
  *
  * 两块面板共用同一套升起动画、手势和收起规则，所以这里只是一个「打开哪一个」的选择题；
  * 枚举存进 DataStore 时写的是 `name`，改项名等于丢用户已存的设置。
+ *
+ * 注意：选 [Share] 且 [AppSettings.shareMode] 是 [ShareMode.System] 时，上滑不升面板，
+ * 而是直接拉起系统分享 —— 「上滑 = 分享」这件事不变，变的是分享最后走哪条路。
  */
 enum class PreviewSwipeUpPanel {
     /** 分享面板（默认）：图标墙 + 系统分享入口。 */
@@ -255,6 +285,8 @@ class SettingsRepository(private val context: Context) {
                 loopVideo = prefs[Keys.LoopVideo] ?: true,
                 autoPlayVideo = prefs[Keys.AutoPlayVideo] ?: true,
                 muteVideo = prefs[Keys.MuteVideo] ?: true,
+                // 分享默认走应用内面板：常用去处都摆好了，少一层系统选择器
+                shareMode = prefs[Keys.ShareMode].toEnum(ShareMode.InApp),
                 // 上滑默认叫分享面板：存下来的截图最常见的下一步就是发出去
                 previewSwipeUpPanel = prefs[Keys.PreviewSwipeUpPanel]
                     .toEnum(PreviewSwipeUpPanel.Share),
@@ -357,6 +389,11 @@ class SettingsRepository(private val context: Context) {
         prefs[Keys.MuteVideo] = enabled
     }
 
+    /** 记住分享走哪条路。下次按分享（或上滑分享）就按新的走，不用重启。 */
+    suspend fun setShareMode(mode: ShareMode) = write { prefs ->
+        prefs[Keys.ShareMode] = mode.name
+    }
+
     /** 记住上滑叫哪块面板。下次打开图片详情就按新的走，不用重启。 */
     suspend fun setPreviewSwipeUpPanel(panel: PreviewSwipeUpPanel) = write { prefs ->
         prefs[Keys.PreviewSwipeUpPanel] = panel.name
@@ -415,6 +452,8 @@ class SettingsRepository(private val context: Context) {
         val LoopVideo = booleanPreferencesKey("loop_video")
         val AutoPlayVideo = booleanPreferencesKey("auto_play_video")
         val MuteVideo = booleanPreferencesKey("mute_video")
+        /** 分享走应用内面板还是系统分享（in_app / system）。键名别动，改了等于把用户的选择退回默认。 */
+        val ShareMode = stringPreferencesKey("share_mode")
         /** 图片详情上滑叫哪块面板（share / info）。键名别动，改了等于把用户的选择退回默认。 */
         val PreviewSwipeUpPanel = stringPreferencesKey("preview_swipe_up_panel")
         val GameNameLanguage = stringPreferencesKey("game_name_language")
