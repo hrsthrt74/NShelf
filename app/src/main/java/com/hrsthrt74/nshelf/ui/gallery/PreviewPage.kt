@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.provider.MediaStore
 import android.text.format.DateUtils
 import android.text.format.Formatter
@@ -1040,7 +1041,15 @@ private fun LocalImage(
     LaunchedEffect(item.uri) {
         val full = withContext(Dispatchers.IO) {
             runCatching {
-                decodeUri(context.contentResolver, item.uri, PREVIEW_TARGET_PX)?.asImageBitmap()
+                decodeUri(
+                    context.contentResolver,
+                    item.uri,
+                    PREVIEW_TARGET_PX,
+                    // 大图必须 ARGB_8888：RGB_565 红蓝每通道只有 32 级色阶，
+                    // 色彩丰富的图会看到一条条「色彩断层」，系统图库之所以平滑就是因为它按 8888 解码。
+                    // 720p 一张约 3.5MB，内存完全扛得住。
+                    Bitmap.Config.ARGB_8888,
+                )?.asImageBitmap()
             }.getOrNull()
         }
         if (full != null) bitmap = full
