@@ -1,5 +1,10 @@
 package com.hrsthrt74.nshelf.ui.settings
 
+import android.content.Intent
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -49,6 +54,12 @@ private val IconNameGap = 14.dp
 
 /** 名字和版本号之间：这两行是一句话，贴紧一点才读成一组 */
 private val NameVersionGap = 3.dp
+
+/** QQ 交流群的加群短链，点击时用浏览器打开 */
+private const val QQ_GROUP_URL = "https://qm.qq.com/q/L9LWOFM2Mc"
+
+/** QQ 交流群的群号，点击时复制到剪贴板，方便粘贴进 QQ 的搜索/加群框 */
+private const val QQ_GROUP_NUMBER = "903256563"
 
 /**
  * 封面卡片里上下的留白。
@@ -110,6 +121,31 @@ internal fun AboutPage(
             MochiListRow(
                 title = "关于「其他」分类",
                 onClick = onOpenOtherCategory,
+                chevron = true,
+            )
+        }
+
+        // QQ 交流群：只有一行，同样不挂小标题。点击做两件事：
+        //   1. 把群号复制进剪贴板（短链在 QQ 外打开不一定能自动跳加群，群号是兜底）
+        //   2. 用浏览器打开加群短链，系统会自动问「要在 QQ 中打开吗」
+        // 剪贴板用的是系统 ClipboardManager：NShelf 没有别的复制需求，不值得为此引依赖
+        SettingsSection(title = null) {
+            MochiListRow(
+                title = "QQ 交流群",
+                onClick = {
+                    // 先复制群号：就算用户取消跳转，群号也已经拿到手了
+                    val clipboard = context.getSystemService(ClipboardManager::class.java)
+                    clipboard.setPrimaryClip(
+                        ClipData.newPlainText("QQ 群号", QQ_GROUP_NUMBER)
+                    )
+                    // 用系统 Toast 而不是 Mochi 的提示：点击后马上就跳去 QQ/浏览器了，
+                    // 应用内的提示会跟着面板一起留在后台，跳出去根本看不到，系统 Toast 才浮在别家界面上
+                    Toast.makeText(context, "群号已复制", Toast.LENGTH_SHORT).show()
+                    // ACTION_VIEW 交给系统解析：装了 QQ 时多半直接唤起加群，没装则落到浏览器
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(QQ_GROUP_URL)))
+                    }
+                },
                 chevron = true,
             )
         }
