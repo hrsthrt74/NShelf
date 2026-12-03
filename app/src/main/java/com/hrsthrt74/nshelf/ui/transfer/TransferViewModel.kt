@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.Network
+import android.net.Uri
 import android.net.wifi.WifiManager
 import android.util.Log
 import androidx.compose.runtime.getValue
@@ -54,6 +55,21 @@ data class DownloadProgress(
     val overall: Float,
 )
 
+/**
+ * 一张已经落进相册、可以拿去分享的媒体。
+ *
+ * 分享要的是相册里的 content:// 地址，不是 Switch 那边的文件名：
+ * 文件名拼不回 Uri（_ID 只有 MediaStore 知道），所以下载时顺手把地址带出来。
+ */
+data class SavedMedia(
+    /** 相册里的 content:// 地址，分享 / 打开都靠它 */
+    val uri: Uri,
+    /** 这一张是录像还是图片：分享时的 MIME 类型按它定 */
+    val isVideo: Boolean,
+    /** Switch 给的文件名，用来做列表的稳定 key（不直接展示） */
+    val fileName: String,
+)
+
 data class DownloadResult(
     /** 真正写进相册的条数。 */
     val succeeded: Int,
@@ -67,6 +83,13 @@ data class DownloadResult(
      */
     val skipped: Int = 0,
     val failures: List<String>,
+    /**
+     * 这一批里**在相册里躺着、可以分享**的那些，按 Switch 给的顺序排。
+     *
+     * 成功存下的和因为重复跳过都在里面（两者都已经在相册里），失败的没有。
+     * 分享面板拿它当列表：勾哪张、发给谁，都从这份地址出发。
+     */
+    val saved: List<SavedMedia> = emptyList(),
 )
 
 data class TransferUiState(
@@ -541,12 +564,14 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
             var succeeded = 0
             var skipped = 0
             val failures = mutableListOf<String>()
+            // 已经躺在相册里、可以分享的那些。成功和「重复跳过」都往里放，顺序跟着 Switch 给的那批
+            val saved = mutableListOf<SavedMedia>()
             state = state.copy(result = null, message = null, cancelled = false)
 
-            // 相册里已有的文件名（已归一，`xxx (1).jpg` 和 `xxx.jpg` 视为同一份）。
+            // 相册里已有的文件（已归一，`xxx (1).jpg` 和 `xxx.jpg` 视为同一份）→ 地址。
             // 一批只会是一种类型（要么截图要么录像），按第一项判断查哪个目录就够了。
-            val savedNames = withContext(Dispatchers.IO) {
-                MediaStoreSink.savedFileNames(resolver, targets.first().isVideo)
+            val savedEntries = withContext(Dispatchers.IO) {
+                MediaStoreSink.savedEntries(resolver, targets.first().isVideo)
             }
 
             try {
@@ -555,7 +580,11 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
 
                     // 相册里已经有同名文件：这张图传过，直接跳过。
                     // 进度条要跟着往前走一格，否则下一张开始时进度会突然窜一大截
-                    if (key in savedNames) {
+                    if (key in savedEntries) {
+                        // 跳过不等于不能用：相册里那一份就在那儿，分享列表里照样要有它
+                        savedEntries[key]?.let { uri ->
+                            saved += SavedMedia(uri, item.isVideo, item.fileName)
+                        }
                         skipped++
                         state = state.copy(
                             download = DownloadProgress(
@@ -595,8 +624,12 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                             }
                         }
                         succeeded++
-                        // 记进集合：同一批里如果出现两次同名文件，第二份也不会再存一次
-                        savedNames += key
+                        // 存下来的地址就是分享要用的那个；顺手记进 entries ——
+                        // 同一批里如果出现两次同名文件，第二份会走上面的「跳过」，不会连着存两遍
+                        sink.uri?.let { uri ->
+                            saved += SavedMedia(uri, item.isVideo, item.fileName)
+                            savedEntries[key] = uri
+                        }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (error: Throwable) {
@@ -610,6 +643,7 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                         failed = failures.size,
                         skipped = skipped,
                         failures = failures,
+                        saved = saved,
                     ),
                 )
                 // 使用统计：这一批完整走完了，算一次传输 —— 一批不管几张都只记一次。

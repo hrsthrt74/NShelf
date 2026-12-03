@@ -1,7 +1,11 @@
 package com.hrsthrt74.nshelf.ui.transfer
 
+import android.net.Uri
+import android.util.Size
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -12,7 +16,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -26,34 +32,48 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.hrsthrt74.nshelf.data.GalleryImageCache
+import com.hrsthrt74.nshelf.data.ShareMode
 import com.hrsthrt74.nshelf.data.SwitchMediaItem
 import com.hrsthrt74.nshelf.data.ThumbnailLoader
 import com.hrsthrt74.nshelf.data.WifiCredentials
+import com.hrsthrt74.nshelf.data.decodeUri
 import com.hrsthrt74.nshelf.ui.scan.ScanBody
+import com.hrsthrt74.nshelf.ui.share.ShareApp
+import com.hrsthrt74.nshelf.ui.share.ShareEntry
+import com.hrsthrt74.nshelf.ui.share.ShareTargetsRow
+import com.hrsthrt74.nshelf.ui.share.shareMedia
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import ui.feice.mochi.basic.MochiActivityIndicator
 import ui.feice.mochi.basic.MochiBarButton
 import ui.feice.mochi.basic.MochiBarIconButton
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.MochiButtonDefaults
-import ui.feice.mochi.basic.MochiButtonStyle
+import ui.feice.mochi.basic.MochiCheckbox
+import ui.feice.mochi.basic.MochiCheckboxDefaults
 import ui.feice.mochi.basic.MochiProgressRing
 import ui.feice.mochi.basic.MochiSheet
-import ui.feice.mochi.basic.MochiSheetContent
 import ui.feice.mochi.basic.MochiSheetHeader
 import ui.feice.mochi.basic.MochiSheetState
 import ui.feice.mochi.basic.MochiSkeleton
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.effect.content.MochiBlurCrossfade
 import ui.feice.mochi.effect.content.MochiBlurTransition
+import ui.feice.mochi.effect.mask.mochiScrollFadeMask
 import ui.feice.mochi.icons.MochiIconStyle
 import ui.feice.mochi.icons.MochiIonicon
+import ui.feice.mochi.shape.MochiRoundedRectangle
 import ui.feice.mochi.theme.MochiTheme
+import ui.feice.mochi.utils.rememberMochiHaptics
 
 /** Switch 的截图和录像都是 16:9。 */
 private const val SCREENSHOT_ASPECT = 16f / 9f
@@ -62,13 +82,33 @@ private const val SCREENSHOT_ASPECT = 16f / 9f
 private const val FAN_MAX = 4
 
 /**
- * 每一张的倾角。第一张逆时针歪出去，后面依次顺时针多一点，
- * 像一只手捏着一沓刚洗出来的照片，越靠后越往右倒。
+ * 扇形里第 [index] 张的倾角（这一撮共 [count] 张）。
+ *
+ * 张数不同，摊开的形状也该不一样：四张那套是「越靠后越往右倒」的一沓照片；
+ * 两三张时要是还沿用四张的前几项（−11°、3°），两张就会一颗歪在左边、一颗几乎摆正，
+ * 看着像整堆被推到了左边。所以张数少的几档各给一套对称的角度：中间那张摆正，两边对称张开。
  */
-private val FAN_ANGLES = floatArrayOf(-11f, 3f, 9f, 15f)
+private fun fanAngle(index: Int, count: Int): Float = when (count) {
+    2 -> FAN_ANGLES_TWO[index]
+    3 -> FAN_ANGLES_THREE[index]
+    else -> FAN_ANGLES_FOUR[index]
+}
 
-/** 每张横向错开多少（相对卡片宽度）。错得够开，每张才都露出一条边。 */
-private val FAN_SHIFTS = floatArrayOf(-0.30f, -0.10f, 0.10f, 0.30f)
+private val FAN_ANGLES_TWO = floatArrayOf(-7f, 7f)
+private val FAN_ANGLES_THREE = floatArrayOf(-10f, 0f, 10f)
+private val FAN_ANGLES_FOUR = floatArrayOf(-11f, 3f, 9f, 15f)
+
+/** 相邻两张横向错开多少（相对卡片宽度）：错得够开，每张才都露出一条边。 */
+private const val FAN_SHIFT_STEP = 0.20f
+
+/**
+ * 扇形里第 [index] 张的横向错位（相对卡片宽度），按这一撮的张数整体居中。
+ *
+ * 以前是固定取 [−0.30, −0.10, 0.10, 0.30] 的前几项，于是两张只剩 −0.30 / −0.10 —— 两张照片
+ * 全都落在中线左边。现在按「张数 − 1」平分：两张 ±0.10、三张 −0.20 / 0 / 0.20、四张 ±0.30，
+ * 四张的结果和原来那套完全一致。
+ */
+private fun fanShift(index: Int, count: Int): Float = (index - (count - 1) / 2f) * FAN_SHIFT_STEP
 
 /**
  * 取景框 ↔ 状态内容的过渡：只淡、不糊、不缩。
@@ -80,15 +120,33 @@ private val FAN_SHIFTS = floatArrayOf(-0.30f, -0.10f, 0.10f, 0.30f)
 private val SheetFade = MochiBlurTransition(blur = 0.dp, scale = 1f)
 
 /**
+ * 面板正文左右的留白。
+ *
+ * 以前这块由 [MochiSheetContent] 按「面板圆角 − 半个按钮」算出来（为了和顶栏按钮同心），
+ * 副作用是正文被整块测成「面板宽 − 两侧内缩」，横滑列表的滚动视口也跟着缩在里头 ——
+ * 滑到边上会停在一块留白上，两端的渐隐也落在半空。
+ *
+ * 传输面板的正文要摆两条横滑列表，视口必须贴着面板两边，所以这里不用 MochiSheetContent，
+ * 自己排：左右留白由每块内容自己加，横滑列表那两块不加（它们自己把留白写进滚动区里）。
+ * 20dp 是这类面板正文的常规留白，和顶栏那两颗按钮的视觉重心对得上。
+ */
+private val SHEET_CONTENT_INSET = 20.dp
+
+/**
  * 传输面板：整个传输过程只开这一个半屏 sheet。
  *
  * 以前是两块地方各说一半：页面上一行状态卡，扫码是另一张 sheet，扫码成功就把它收掉。
- * 现在收成一块 —— 面板里先给取景框，扫到码**不收起**，相机让位给状态行和本次内容的相片堆，
+ * 现在收成一块 —— 面板里先给取景框，扫到码**不收起**，相机让位给状态行和本次内容，
  * 传完 / 失败也还是这块面板。首页那边因此只剩一个按钮（状态只在面板里说一遍）。
+ *
+ * 传完之后这一屏干的事是「挑几张发出去」：那沓扇形照片展开成一排横滑的卡片、
+ * 每张右上角一颗勾选圈；下面按设置里选的分享方式给一排应用图标，或者一颗「确定」。
+ * 发完了接着可以「继续传输」，不用退出去重新扫码。
  *
  * 面板显示什么完全由 [state] 推出来，不记「用户是从哪个入口进来的」：
  * - 还没拿到分享列表（没连上、正在连、刚失败）→ 状态行 + 取景框；
- * - 拿到了 → 状态行 + 相片堆 + 这一批能给的操作。
+ * - 拿到了、还在传 → 状态行 + 扇形相片堆；
+ * - 传完了 → 状态行 + 可勾选的横滑列表 + 分享区。
  * 唯一的例外是「继续传输」：本次内容还在，但用户想扫下一批，用 [rescan] 把相机临时叫回来。
  */
 @Composable
@@ -100,7 +158,8 @@ fun TransferSheet(
     onOpenHelp: () -> Unit,
     onCancelDownload: () -> Unit,
     onReconnect: () -> Unit,
-    onGoGallery: () -> Unit,
+    /** 分享走应用内的图标墙，还是直接拉起系统分享。和图片详情共用同一个设置项 */
+    shareMode: ShareMode = ShareMode.InApp,
     /** 面板要收起来了：调用方在这里把这一轮的状态收干净，下次打开才是「可以再扫一次」。 */
     onDismissed: () -> Unit,
     /** 「再传一批」：调用方要清掉「这批传过了」的记忆，否则同样几个文件会被当成传过了跳过。 */
@@ -108,6 +167,7 @@ fun TransferSheet(
 ) {
     val session = state.session
     val scheme = MochiTheme.colorScheme
+    val context = LocalContext.current
 
     // 本次内容还在，但用户点了「继续传输」：把取景框放回来，让他扫下一批。
     // 面板每次重新打开都会忘掉（这是 remember），所以关掉再开不会停在相机上。
@@ -117,13 +177,68 @@ fun TransferSheet(
         if (state.phase != LinkPhase.Idle) rescan = false
     }
 
+    // 这一批里**已经在相册里躺着、能分享**的那些，顺序就是 Switch 给的那批的顺序
+    val savedItems = state.result?.saved.orEmpty()
+    // 只有一张时不摆复选框：没什么可挑的，那张就是全部。图片保持居中
+    val single = savedItems.size == 1
+
+    /**
+     * 是不是已经点了「分享」、进入「挑要发给谁」这一步。
+     *
+     * 多张时要等这一步才把扇形摊成横滑列表 —— 传完就自动摊开的话，
+     * 用户还没想好要不要发，一屏就被一排缩略图占满了。单张没有可挑的，
+     * 这一步只用来决定下面出不出那排应用图标。
+     */
+    var expanded by remember(savedItems) { mutableStateOf(false) }
+    // 勾了哪几张。存地址而不是文件名：分享要的就是地址，而且同一批里文件名还可能撞。
+    //
+    // 换了内容（传了新的一批 / 结果被清掉）就重置成空 —— 默认一个都不选：
+    // 这一批刚落地，用户往往是挑几张发给某个人，全选反而要一个个取消。
+    var selected by remember(savedItems) { mutableStateOf(emptySet<Uri>()) }
+
+    // 真正要发出去的那几张：
+    // - 单张：就是它自己，不需要勾（界面上也没有复选框）
+    // - 多张：按列表顺序把勾上的挑出来。用户勾的先后不重要，
+    //   发出去的照片顺序跟着屏幕上的顺序才不突兀
+    val picked = if (single) savedItems else savedItems.filter { it.uri in selected }
+
+    /**
+     * 把挑出来的那几张交出去。`packageName = null` = 走系统分享。
+     *
+     * 类型按第一张定：Switch 一批只发一类（要么截图要么录像），不存在混着的批。
+     */
+    fun sharePicked(packageName: String?, component: String? = null) {
+        val first = picked.firstOrNull() ?: return
+        shareMedia(
+            context = context,
+            uris = picked.map { it.uri },
+            isVideo = first.isVideo,
+            packageName = packageName,
+            component = component,
+        )
+    }
+
+    /**
+     * 按下「分享」那一刻：多张先摊开列表让人挑；单张走系统分享就直接发 ——
+     * 只有一张，系统选择器本身就是「发给谁」那一步，再让用户点一次「确定」纯属多一层。
+     * 单张走应用内则要展开，好让下面那排图标露出来。
+     */
+    fun startShare() {
+        val only = savedItems.singleOrNull()
+        if (only != null && shareMode == ShareMode.System) {
+            sharePicked(packageName = null)
+        } else {
+            expanded = true
+        }
+    }
+
     // 相机只在「还没开始连」的时候出现：扫到码的那一两秒不该还挂着一个没人看的取景框
     val scanning = rescan ||
         (session == null && state.phase == LinkPhase.Idle && !state.busy)
 
-    // 顶栏右侧那个按钮随状态换人：下载中是「取消下载」（染成警示色，见下），扫码时是「帮助」。
-    // 取消下载放这儿而不是塞在相片堆下面：顶栏是这一屏唯一不会随内容长高的地方，
-    // 传大文件时相片堆会把下面的按钮推出面板，取消就没地方站了。
+    // 顶栏右侧那个按钮随状态换人：下载中是「取消」（染成警示色，见下），扫码时是「帮助」，
+    // 传完之后是「继续传输」。三颗都放这儿，是因为顶栏是这一屏唯一不会随内容长高的地方 ——
+    // 相片堆、摊开的选图列表都会往下顶，塞在正文里的按钮随时可能被推出面板
     val barColors = MochiButtonDefaults.barColors()
     val cancelAction: @Composable () -> Unit = {
         // 顶栏按钮默认是正文色，这一颗染成警示色：它是这一屏唯一会丢东西的按钮
@@ -137,9 +252,23 @@ fun TransferSheet(
     val helpAction: @Composable () -> Unit = {
         MochiBarButton("帮助", onClick = onOpenHelp)
     }
+    // 传完之后的第二条出路：不关面板、直接扫下一批。
+    // 以前它是正下方一颗按钮，和「去图库」并排；那个位置现在让给分享了
+    val continueAction: @Composable () -> Unit = {
+        MochiBarButton(
+            text = "继续传输",
+            onClick = {
+                // 再扫一批之前先让模型忘掉「这批传过了」，否则同样几个文件会被当成传过而跳过
+                onAnotherShare()
+                rescan = true
+            },
+        )
+    }
     val headerAction: (@Composable () -> Unit)? = when {
         state.downloading -> cancelAction
         scanning -> helpAction
+        // 有本次内容、或者刚失败（还没连上）：都留一条「再扫一张码」的路，不然就是死胡同
+        session != null || state.phase == LinkPhase.Failed -> continueAction
         else -> null
     }
 
@@ -153,7 +282,18 @@ fun TransferSheet(
             },
             actions = headerAction,
         )
-        MochiSheetContent {
+        // 正文自己排，不用 MochiSheetContent：它会把整块内容测成「面板宽 − 两侧内缩」，
+        // 横滑列表的滚动视口跟着缩在里头，滑到边上会停在一块留白上（见 [SHEET_CONTENT_INSET]）。
+        // 这里铺满面板宽，左右的留白交给每块内容自己加 —— 横滑那两块把留白写进滚动区里，
+        // 于是能一直滑到面板边缘
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                // 放不下时能竖着滚：滚到顶再往下拖、往上推还没到最高一档时，拖的是面板（见 MochiSheet）
+                .verticalScroll(rememberScrollState())
+                // 顶部留白统一由这一层给：header 下沿到状态区总共 16dp，里面不再叠第二层 padding
+                .padding(top = 16.dp, bottom = SHEET_CONTENT_INSET),
+        ) {
             // 取景框和状态内容是两块完全不同的东西，硬切太突然。
             // 这里用纯淡入淡出（blur = 0、scale = 1）：相机是 AndroidView，Compose 的模糊对它不生效，
             // 半糊半清楚比不糊更难看；尺寸还是由 MochiBlurCrossfade 平滑过渡 —— 两屏高度不同，硬换会跳一下。
@@ -169,30 +309,63 @@ fun TransferSheet(
                         ScanBody(onScanned = onScanned)
                     }
                 } else {
-                    // 状态、相片堆、按钮共用一个缩进过的容器：
-                    // 这几块紧贴在 header 下面会显得挤，往上让一点呼吸空隙
+                    // 状态、相片堆、按钮共用一个容器。
+                    // 顶部不额外留白：header 自己已经带了一段内缩，状态区直接接在它下面
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 12.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                         StatusBlock(state)
 
                         if (session != null) {
-                            MediaFan(session.items)
+                            // 什么时候摊开成横滑列表：点了分享，而且不止一张。
+                            // 单张没得挑，摆正居中就是它，摊成列表反而显得空
+                            val strip = expanded && !single
+
+                            // 摊开这一下要有过渡：扇形是一沓斜着的照片，列表是一排横着的卡片，
+                            // 高度差得多，硬换会跳一下。这里用默认的模糊替换（不是相机那段
+                            // 特意关掉模糊的 [SheetFade]）：两边都是纯 Compose 内容，
+                            // 糊一下再清晰起来，和按钮换成图标行是同一种手感
+                            MochiBlurCrossfade(
+                                targetState = strip,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { asStrip ->
+                                if (asStrip) {
+                                    MediaStrip(
+                                        items = savedItems,
+                                        selected = selected,
+                                        onToggle = { item ->
+                                            selected = if (item.uri in selected) {
+                                                selected - item.uri
+                                            } else {
+                                                selected + item.uri
+                                            }
+                                        },
+                                    )
+                                } else {
+                                    // 默认就是这一沓：一眼看出这一批有几张、都长什么样。
+                                    // 还在传的时候也从这儿看进度。
+                                    // 左右各让一点：扇形是按「可用宽度的一半」算卡片大小的，
+                                    // 不留白的话会跟着面板宽度一起变胖
+                                    MediaFan(
+                                        items = session.items,
+                                        modifier = Modifier.padding(horizontal = SHEET_CONTENT_INSET),
+                                    )
+                                }
+                            }
                         }
 
                         SheetActions(
                             state = state,
+                            shareMode = shareMode,
+                            expanded = expanded,
+                            picked = picked,
                             onReconnect = onReconnect,
-                            onGoGallery = onGoGallery,
-                            onContinue = {
-                                // 再扫一批之前先让模型忘掉「这批传过了」，
-                                // 然后才把取景框放回来
-                                onAnotherShare()
-                                rescan = true
+                            onShareStart = ::startShare,
+                            onShare = { app, entry ->
+                                sharePicked(app.packageName, entry?.component)
                             },
+                            onSystemShare = { sharePicked(packageName = null) },
                         )
                     }
                 }
@@ -280,7 +453,11 @@ private fun StatusContent(state: TransferUiState, kind: StatusKind) {
     val subtitle = state.message?.takeIf { kind == StatusKind.Failed }
 
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            // 正文容器不再统一内缩（见 [SHEET_CONTENT_INSET]），所以这一块自己补左右留白：
+            // 失败说明是一长段话，没有留白会直接顶到面板边上
+            .padding(horizontal = SHEET_CONTENT_INSET),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -367,70 +544,237 @@ private fun resultTitle(result: DownloadResult?): String {
 /**
  * 这一批能给的操作。
  *
- * 一次只给「此刻最该点的那一两个」，不给一长串按钮让用户挑：
- * 下载中什么都不给（取消在顶栏），传完是「去图库 / 继续传输」，失败是「重新连接 / 继续传输」。
+ * 传完之后只有一颗「分享」（它替掉的是原先的「去图库」）；按下它才进入挑发送对象这一步：
+ * - 应用内：换成和图片详情同一排的应用图标，点谁发谁；
+ * - 系统：换成一颗「确定」，点了才拉起系统选择器（单张时没有这一步，直接发）。
+ *
+ * 「继续传输」不在这里 —— 已经搬到顶栏了，那颗按钮不该被相片堆和列表往下挤。
  */
 @Composable
 private fun SheetActions(
     state: TransferUiState,
+    shareMode: ShareMode,
+    /** 已经点过「分享」、进入了「挑要发给谁」这一步 */
+    expanded: Boolean,
+    /** 现在能发出去的那几张（单张时就是那唯一一张） */
+    picked: List<SavedMedia>,
     onReconnect: () -> Unit,
-    onGoGallery: () -> Unit,
-    onContinue: () -> Unit,
+    /** 按下「分享」那一下：多张去摊列表，单张走系统分享则直接发 */
+    onShareStart: () -> Unit,
+    onShare: (app: ShareApp, entry: ShareEntry?) -> Unit,
+    onSystemShare: () -> Unit,
 ) {
-    // 下载中唯一的出口是顶栏那个「取消下载」，面板里不再重复一个
+    // 下载中唯一的出口是顶栏那个「取消」，面板里不再重复一个
     if (state.downloading) return
 
-    // 「去图库」出现的条件得把跳过的重复也算进来：整批都是重复时成功数是 0，
-    // 但那几张图确实在相册里，用户该有的两条路不能一起消失
-    val handled = (state.result?.succeeded ?: 0) + (state.result?.skipped ?: 0)
+    // 有东西真的落进相册了才谈得上分享。整批都是跳过时也算 —— 那几张确实在相册里
+    val canShare = state.result?.saved.orEmpty().isNotEmpty()
+    // 分享出去的永远是挑出来的那几张：多张时一张没勾就点不动，单张时永远是它自己
+    val ready = picked.isNotEmpty()
     val failed = state.phase == LinkPhase.Failed
-    // 有本次内容、或者刚失败：都给一条「再扫一张码」的路，不然传完就走进死胡同
-    val canContinue = state.session != null || failed
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (failed && state.pendingSsid != null) {
-            MochiButton(onClick = onReconnect, modifier = Modifier.fillMaxWidth()) {
+            MochiButton(
+                onClick = onReconnect,
+                // 正文容器是铺满的，这一颗自己把留白让回来
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = SHEET_CONTENT_INSET),
+            ) {
                 MochiIonicon("refresh", size = 20.dp)
                 Text("重新连接")
             }
         }
 
-        // 传完了：两颗按钮并排 —— 「去图库」和「再传一批」是同一件事的两条出路，
-        // 上下摞着会像两个步骤，并排才是一道选择
-        if (handled > 0 && canContinue) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                MochiButton(onClick = onGoGallery, modifier = Modifier.weight(1f)) {
-                    MochiIonicon("images", size = 20.dp)
-                    Text("去图库")
-                }
-                MochiButton(
-                    onClick = onContinue,
-                    style = MochiButtonStyle.Outlined,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    MochiIonicon("qr-code", size = 20.dp)
-                    Text("继续传输")
-                }
-            }
-        } else {
-            // 其余情况一次只有一颗按钮（比如刚失败：先重连，别让它和别的挤）
-            if (handled > 0) {
-                MochiButton(onClick = onGoGallery, modifier = Modifier.fillMaxWidth()) {
-                    MochiIonicon("images", size = 20.dp)
-                    Text("去图库")
-                }
-            }
+        if (canShare) {
+            // 从「一颗分享按钮」变成「一排应用图标 / 一颗确定」时走模糊替换：
+            // 两边的形状和高度都不一样（整宽的一条按钮 vs 一排带字的图标），
+            // 硬切像界面抖了一下。换过去的那一下从糊里清晰起来，是 mochi 一贯的手感。
+            MochiBlurCrossfade(
+                targetState = expanded,
+                modifier = Modifier.fillMaxWidth(),
+                // 两边都从左边起，切换时不会左右平移一下
+                contentAlignment = Alignment.CenterStart,
+            ) { open ->
+                if (!open) {
+                    MochiButton(
+                        onClick = onShareStart,
+                        // 正文容器是铺满的，按钮自己把留白让回来，和上下那些文字对齐
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = SHEET_CONTENT_INSET),
+                    ) {
+                        MochiIonicon("share", size = 20.dp)
+                        Text("分享")
+                    }
+                } else {
+                    when (shareMode) {
+                        // 应用内：和图片详情那张面板同一排去处，点谁发谁。
+                        // 整行铺满面板宽 —— 图标多了要能一直滑到屏幕边，
+                        // 停在内缩线上会像少装了一个
+                        ShareMode.InApp -> ShareTargetsRow(
+                            onShare = onShare,
+                            onMore = onSystemShare,
+                            // 和上面那排缩略图拉开一点：图标行自带文字，
+                            // 紧贴着图片会看成同一块东西
+                            modifier = Modifier.padding(top = 10.dp),
+                            // 第一个图标从留白处开始，和上面的文字对齐
+                            horizontalPadding = SHEET_CONTENT_INSET,
+                            enabled = ready,
+                        )
 
-            if (canContinue) {
-                MochiButton(
-                    onClick = onContinue,
-                    style = MochiButtonStyle.Outlined,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    MochiIonicon("qr-code", size = 20.dp)
-                    Text("继续传输")
+                        // 系统分享：只有一颗「确定」，点了才拉起系统选择器
+                        ShareMode.System -> MochiButton(
+                            onClick = onSystemShare,
+                            enabled = ready,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = SHEET_CONTENT_INSET),
+                        ) {
+                            MochiIonicon("share", size = 20.dp)
+                            Text("确定")
+                        }
+                    }
                 }
             }
+        }
+    }
+}
+
+/** 选图列表里一张卡片的宽度：16:9 的 Switch 截图横着摆，一屏能露出两张多 */
+private val STRIP_CARD_WIDTH = 132.dp
+
+/** 卡片之间的缝 */
+private val STRIP_CARD_GAP = 10.dp
+
+/** 列表两端渐隐的长度：图滑到面板边就淡掉，不会有半张卡片被生硬切断 */
+private val STRIP_FADE_EDGE = 20.dp
+
+/**
+ * 传完之后的可勾选列表：扇形展开成一排横滑的卡片。
+ *
+ * 扇形是「一沓照片」，一眼看出有几张；真要挑哪几张发出去时，扇形就没法点了 ——
+ * 叠在一起的那几张，手指根本碰不到下面那些。所以传完就摊平：一张一格，横着滑。
+ *
+ * 整行铺满面板宽（正文容器不再内缩），左右留白写在滚动区**里面**：
+ * 第一张卡片从内缩线开始、和上面的文字对齐，滑到头时又能一直滑到面板边缘。
+ * 勾选圈压在右上角、卡片整块可点：手指不用去瞄那个小圈。
+ */
+@Composable
+private fun MediaStrip(
+    items: List<SavedMedia>,
+    /** 目前勾上的地址 */
+    selected: Set<Uri>,
+    onToggle: (SavedMedia) -> Unit,
+) {
+    val scroll = rememberScrollState()
+    Row(
+        Modifier
+            .fillMaxWidth()
+            // 两端跟着滚动位置渐隐：滚到头的那一边是实的，只有确实还有内容的那边才遮
+            .mochiScrollFadeMask(state = scroll, extent = STRIP_FADE_EDGE, vertical = false)
+            // 留白写在滚动区里面：滑到头时卡片能一直滑到面板边缘，不会在留白处被硬切一刀
+            .horizontalScroll(scroll)
+            .padding(horizontal = SHEET_CONTENT_INSET),
+        horizontalArrangement = Arrangement.spacedBy(STRIP_CARD_GAP),
+    ) {
+        items.forEach { item ->
+            MediaStripCard(
+                item = item,
+                checked = item.uri in selected,
+                onClick = { onToggle(item) },
+            )
+        }
+    }
+}
+
+/** 列表里的一张：缩略图 + 右上角勾选圈，整张都是点击区。 */
+@Composable
+private fun MediaStripCard(item: SavedMedia, checked: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
+    // 勾上一张、取消一张都给一声轻 click：眼睛盯着图，手指需要一点「点到了」的实感。
+    // 和设置页开关、操作栏那些按钮同一个手感
+    val haptics = rememberMochiHaptics()
+    Box(
+        Modifier
+            .size(STRIP_CARD_WIDTH, STRIP_CARD_WIDTH / SCREENSHOT_ASPECT)
+            .clip(shape)
+            .background(MochiTheme.colorScheme.surfaceContainerHigh)
+            .clickable {
+                haptics.confirm()
+                onClick()
+            },
+    ) {
+        SavedMediaThumb(item, shape)
+
+        // 圈压在图上面，未勾时的细线得换成白色：默认那圈是主题前景色，
+        // 压在深色截图上几乎看不见。这里只要白圈本身，不加阴影 ——
+        // 勾选圈是贴在照片上的一个小标记，带投影反而像浮在图片上面的一块贴纸
+        MochiCheckbox(
+            checked = checked,
+            // 点击交给整张卡片，这里只负责画
+            onCheckedChange = null,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(6.dp),
+            colors = MochiCheckboxDefaults.colors(
+                ring = Color.White.copy(alpha = 0.92f),
+            ),
+        )
+    }
+}
+
+/**
+ * 相册里那张图的缩略图。
+ *
+ * 走图库那份内存缓存：传输面板和图库看的是同一批文件，刚从图库过来时多半已经解好了。
+ * 没命中就现解一张小的（卡片只有一百多 dp 宽，解大了纯属浪费）。
+ * 录像交给系统缩略图服务抽首帧，和网格里一个路子；图还没到的这一两帧用骨架顶着。
+ */
+@Composable
+private fun SavedMediaThumb(item: SavedMedia, shape: Shape) {
+    val context = LocalContext.current
+    val targetPx = with(LocalDensity.current) { STRIP_CARD_WIDTH.roundToPx() }
+    var thumbnail by remember(item.uri) { mutableStateOf(GalleryImageCache.get(item.uri)) }
+
+    LaunchedEffect(item.uri, targetPx) {
+        // 内存里已经是这个尺寸了（典型情况：列表重排导致卡片被重建），不用再解一遍
+        if (GalleryImageCache.isDecodedAt(item.uri, targetPx)) return@LaunchedEffect
+        val decoded = withContext(Dispatchers.IO) {
+            runCatching {
+                if (item.isVideo) {
+                    // 录像不是位图，解不出来：让系统抽首帧。它返回的是补成方图的版本，
+                    // 但卡片是 Crop 着画的，16:9 的画面补边后正好被裁回去
+                    context.contentResolver
+                        .loadThumbnail(item.uri, Size(targetPx, targetPx), null)
+                        .asImageBitmap()
+                } else {
+                    decodeUri(context.contentResolver, item.uri, targetPx)?.asImageBitmap()
+                }
+            }.getOrNull()
+        }
+        if (decoded != null) {
+            thumbnail = decoded
+            // 顺手留一份给图库网格，来回切页不闪白
+            GalleryImageCache.put(item.uri, decoded, targetPx)
+        }
+    }
+
+    MochiSkeleton(
+        loading = thumbnail == null,
+        // 和卡片同形状：骨架的圆角、大小都跟着走，换过来才对得上
+        shape = shape,
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        val image = thumbnail
+        if (image != null) {
+            Image(
+                bitmap = image,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
         }
     }
 }
@@ -442,17 +786,28 @@ private fun SheetActions(
  * 最多摊 [FAN_MAX] 张，多出来的在最后一张上挂一个「+N」。
  */
 @Composable
-private fun MediaFan(items: List<SwitchMediaItem>) {
+private fun MediaFan(items: List<SwitchMediaItem>, modifier: Modifier = Modifier) {
     if (items.isEmpty()) return
     val shown = items.take(FAN_MAX)
-    val shape = RoundedCornerShape(14.dp)
+    // 用 mochi 的连续曲率圆角（G2）而不是 RoundedCornerShape：圆弧和直边相接的地方曲率是跳变的，
+    // 小尺寸卡片上那四个角会显得「有点方」；连续曲率是顺着过去的，缩略图看着更软
+    val shape = MochiRoundedRectangle(14.dp)
 
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
+    BoxWithConstraints(modifier.fillMaxWidth()) {
         // 卡片别太大：半屏面板里它上面是状态、下面是按钮，都要留得住
         val cardWidth = maxWidth * 0.52f
         val cardHeight = cardWidth / SCREENSHOT_ASPECT
-        // 转起来之后外接高度比卡片本身高：按最大倾角补一条斜边，别让照片压到下面的按钮上
-        val fanHeight = cardHeight + cardWidth * 0.26f
+        // 只有一张时摆正居中：扇形是给多张用的，一张还歪着反而像手抖
+        val single = shown.size == 1
+        // 多张要按最大倾角补一条斜边，外接高度比卡片本身高，不然照片会压到下面的按钮上；
+        // 单张不旋转，就没有这条斜边要补 —— 以前两种情况统一加，单张便凭空多出上下各一截空白，
+        // 图片区比实际照片高出一大块，把下面的分享栏往下顶，看着就像要出屏
+        val fanHeight = if (single) cardHeight else cardHeight + cardWidth * 0.26f
+
+        val count = shown.size
+        // 这一撮里最大的倾角：换算「越歪越往下压」时当分母。
+        // 以前固定拿四张那套的 15° 当分母，两张（±7°）就几乎压不下去，看着像没摆好
+        val maxAngle = shown.indices.maxOf { abs(fanAngle(it, count)) }
 
         Box(
             Modifier
@@ -460,21 +815,19 @@ private fun MediaFan(items: List<SwitchMediaItem>) {
                 .height(fanHeight),
             contentAlignment = Alignment.Center,
         ) {
-            // 只有一张时摆正居中：扇形是给多张用的，一张还歪着反而像手抖
-            val single = shown.size == 1
             shown.forEachIndexed { index, item ->
-                // 单张不倾斜（0 度），多张才按扇形依次歪开
-                val angle = if (single) 0f else FAN_ANGLES[index]
+                // 单张不倾斜（0 度），多张才按这一撮的张数摊开
+                val angle = if (single) 0f else fanAngle(index, count)
                 Box(
                     Modifier
                         .size(cardWidth, cardHeight)
                         // 先排版，再整体旋转位移：投影跟着照片一起倒，不会留在原地
                         .graphicsLayer {
                             rotationZ = angle
-                            // 单张不做横向错位，保持居中；多张才依次错开露出每条边
-                            translationX = if (single) 0f else cardWidth.toPx() * FAN_SHIFTS[index]
+                            // 单张不做横向错位，保持居中；多张按张数平分，整撮始终居中
+                            translationX = if (single) 0f else cardWidth.toPx() * fanShift(index, count)
                             // 越歪的越往下压一点，像被手指捏着一角提起来；摆正时不下压
-                            translationY = (abs(angle) / FAN_ANGLES.last()) * 7.dp.toPx()
+                            translationY = (abs(angle) / maxAngle) * 7.dp.toPx()
                         }
                         .shadow(elevation = 6.dp, shape = shape)
                         .clip(shape)

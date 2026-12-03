@@ -527,15 +527,18 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                 onOpenHelp = { helpSheet.show() },
                 onCancelDownload = transfer::cancelDownload,
                 onReconnect = transfer::reconnect,
-                onGoGallery = {
-                    gallery.refresh()
-                    // 去图库是离开传输这件事，顺手把面板收掉
-                    transferSheet.hide()
-                    tabState.select(1)
-                },
+                // 分享走应用内图标墙还是直接拉起系统分享。和图片详情共用设置里那一个开关
+                shareMode = settings.shareMode,
                 // 面板一关，这一轮就算收尾了：下次「扫码连接」回到取景框，
-                // 而不是停在上一轮的「已保存 / 连接失败」上
-                onDismissed = transfer::clearFinished,
+                // 而不是停在上一轮的「已保存 / 连接失败」上。
+                //
+                // 关之前先看一眼这一轮有没有东西落进相册：有就顺手刷一次图库 ——
+                // 以前靠「去图库」那一跳带着刷新，那个按钮换成分享之后，
+                // 不在这里刷的话用户关掉面板切过去，看到的还是传之前那一屏
+                onDismissed = {
+                    if (transfer.state.result?.saved?.isNotEmpty() == true) gallery.refresh()
+                    transfer.clearFinished()
+                },
                 // 「再传一批」：先让模型忘掉「这批传过了」，否则扫到同样几个文件会直接被跳过
                 onAnotherShare = transfer::forgetLastShare,
             )

@@ -1,6 +1,7 @@
 package com.hrsthrt74.nshelf.data
 
 import android.content.ContentResolver
+import android.content.ContentUris
 import android.content.ContentValues
 import android.net.Uri
 import android.os.Environment
@@ -15,7 +16,7 @@ import java.io.OutputStream
  * 用 `IS_PENDING` 标记，别人在写一半时看不到半成品。
  *
  * 去重不在这里做：判断「这张图是不是已经存过」需要一次目录级查询，放在
- * [savedFileNames] 里由调用方（下载循环）一次性读出来，逐张比对即可 ——
+ * [savedEntries] 里由调用方（下载循环）一次性读出来，逐张比对即可 ——
  * 见 [com.hrsthrt74.nshelf.ui.transfer.TransferViewModel.download]。
  */
 class MediaStoreSink(
@@ -126,37 +127,43 @@ class MediaStoreSink(
         }
 
         /**
-         * 读出 NShelf 目录里**已经存在**的文件名（全部归一过），交给下载循环做去重。
+         * 读出 NShelf 目录里**已经存在**的文件：归一后的文件名 → 相册里的 content:// 地址。
          *
          * 一次查完整个目录，而不是每张图各查一次：一批最多 10 个文件，一次游标就够，
          * 查询条数少、也能顺手挡住「同一批里出现两次同名文件」这种重复。
          *
-         * 返回的集合是可变的：调用方每存成功一个就自己加进去，后面的同名文件就不会重复存。
+         * 要地址是因为「跳过的那几张」也要能分享：它们在相册里已经有了，
+         * 只拿文件名拼不回 content:// —— 必须从 MediaStore 里把 _ID 读出来。
+         *
+         * 返回的 map 是可变的：调用方每存成功一个就把新的地址加进去，后面的同名文件就不会重复存。
+         * 同名多份时后出现的会覆盖前面的 —— 反正分享哪一份都一样，能读到就行。
          *
          * 注意能看见的范围：没有媒体读取权限时，这里只看得到本 App 写进去的条目
          * （系统的所有权过滤），所以卸载重装后此前的旧文件不在返回结果里 ——
          * 那种情况下重传同一张图仍会再存一份，这是权限决定的，不是逻辑漏了。
          */
-        fun savedFileNames(resolver: ContentResolver, isVideo: Boolean): MutableSet<String> {
-            val names = mutableSetOf<String>()
+        fun savedEntries(resolver: ContentResolver, isVideo: Boolean): MutableMap<String, Uri> {
+            val entries = mutableMapOf<String, Uri>()
+            val collection = collectionOf(isVideo)
             val selection = "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
             val args = arrayOf("${relativePathOf(isVideo)}%")
             runCatching {
                 resolver.query(
-                    collectionOf(isVideo),
-                    arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
+                    collection,
+                    arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME),
                     selection,
                     args,
                     null,
                 )?.use { cursor ->
-                    val column = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+                    val idColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                    val nameColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
                     while (cursor.moveToNext()) {
-                        val name = cursor.getString(column)?.takeIf { it.isNotBlank() } ?: continue
-                        names += baseNameOf(name)
+                        val name = cursor.getString(nameColumn)?.takeIf { it.isNotBlank() } ?: continue
+                        entries[baseNameOf(name)] = ContentUris.withAppendedId(collection, cursor.getLong(idColumn))
                     }
                 }
             }
-            return names
+            return entries
         }
     }
 }

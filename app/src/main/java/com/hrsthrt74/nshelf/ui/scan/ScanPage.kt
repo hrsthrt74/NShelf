@@ -183,7 +183,9 @@ fun ScanBody(
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Box(
             Modifier
-                .fillMaxWidth(0.8f)
+                // 取景框占面板宽度的比例：0.75 比原来的 0.8 略小一圈，
+                // 半屏面板里上下还能留出标题和提示的位置，不至于顶满
+                .fillMaxWidth(0.75f)
                 .aspectRatio(1f)
                 // 只有拿到相机权限才画这圈框：没权限时这儿是一张「授予权限」的卡片，
                 // 套个镜头框反而像是相机已经开着了
