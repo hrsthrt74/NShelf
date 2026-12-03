@@ -226,6 +226,9 @@ fun SettingsSheet(
                             // 打赏同样推一页进来（内容在 `SettingsDonatePage.kt`）：
                             // 它只是个展示页，不值得为它单开一层面板，也不占宿主的参数表
                             onOpenDonate = { nav.push(SettingsRoute.Donate) },
+                            // 开源许可：第三方组件清单来自构建期生成的 aboutlibraries.json，
+                            // 同样走面板内的导航栈，退一步还回到关于页
+                            onOpenLicense = { nav.push(SettingsRoute.License) },
                         )
 
                         // 帮助页：内容和传输页那张帮助面板共用（[HelpContent]），
@@ -244,6 +247,9 @@ fun SettingsSheet(
 
                         // 打赏页：一张赞赏码，内容自己负责居中
                         SettingsRoute.Donate -> DonateContent(Modifier.fillMaxSize())
+
+                        // 开源许可：第三方组件清单（页面结构见 `SettingsLicensePage.kt`）
+                        SettingsRoute.License -> LicensePage()
 
                         // 剩下的就是根页：目录
                         else -> SettingsMenu(nav)
@@ -276,6 +282,8 @@ private object SettingsRoute {
     const val OtherCategory = "settings/other-category"
     /** 关于页里点进去的「给作者加个鸡腿」 */
     const val Donate = "settings/donate"
+    /** 关于页里点进去的「开源许可」：构建期生成的第三方组件清单 */
+    const val License = "settings/licenses"
 }
 
 /**
@@ -301,6 +309,8 @@ private fun SettingsHeader(route: String, onLeading: () -> Unit) {
             SettingsRoute.OtherCategory -> "关于「其他」分类"
             // 打赏页的标题就是「支持作者」原来那个分组名，分组小标题去掉后由顶栏接手
             SettingsRoute.Donate -> "支持作者"
+            // 开源许可：条目多、要靠顶栏说明这是哪一页，标题不能省
+            SettingsRoute.License -> "开源许可"
             else -> "设置"
         },
         navigationIcon = {

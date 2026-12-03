@@ -118,6 +118,8 @@ internal fun AboutPage(
     onOpenOtherCategory: () -> Unit,
     /** 「给作者加个鸡腿」：在本面板里推进一页，内容是赞赏码（`SettingsDonatePage.kt`） */
     onOpenDonate: () -> Unit,
+    /** 「开源许可」：在本面板里推进一页，内容是构建期生成的第三方组件清单（`SettingsLicensePage.kt`） */
+    onOpenLicense: () -> Unit,
 ) {
     val context = LocalContext.current
     val version = remember(context) {
@@ -170,6 +172,16 @@ internal fun AboutPage(
             MochiListRow(
                 title = "支持作者",
                 onClick = onOpenDonate,
+                chevron = true,
+            )
+        }
+
+        // 开源许可：合规要求，位置放在最后 —— 平时没人看，但必须找得到。
+        // 内容不是手写清单，而是构建期生成的第三方组件表，单独一页（`SettingsLicensePage.kt`）
+        SettingsSection(title = null) {
+            MochiListRow(
+                title = "开源许可",
+                onClick = onOpenLicense,
                 chevron = true,
             )
         }

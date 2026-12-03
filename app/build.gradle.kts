@@ -1,6 +1,9 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    // 构建期扫描依赖树与许可证，生成 res/raw/aboutlibraries.json 供「开源许可」页读取。
+    // 不手写这份清单：依赖一变就必然漂移，而漏掉一个组件的许可在合规上是要出事的。
+    alias(libs.plugins.aboutlibraries.android)
 }
 
 android {
@@ -34,6 +37,12 @@ android {
     buildFeatures {
         compose = true
     }
+}
+
+// AboutLibraries：离线模式。构建时只读本地 Gradle 缓存里的 POM 元数据，
+// 不去 GitHub 抓许可证全文与资助信息 —— 构建不该依赖外网，也不该让发版卡在别人家的服务上。
+aboutLibraries {
+    offlineMode = true
 }
 
 dependencies {
@@ -74,6 +83,9 @@ dependencies {
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.view)
     implementation(libs.mlkit.barcode)
+
+    // 开源许可：解析插件生成的 aboutlibraries.json（只引核心库，UI 用 mochi 自己画）
+    implementation(libs.aboutlibraries.core)
 
     testImplementation(libs.junit)
     testImplementation(libs.json)

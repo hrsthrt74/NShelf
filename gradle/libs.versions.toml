@@ -20,6 +20,8 @@ media3 = "1.11.1"
 camerax = "1.6.2"
 mlkitBarcode = "17.3.0"
 telephoto = "0.19.0"
+# AboutLibraries：构建期扫描依赖并生成 res/raw/aboutlibraries.json（15.2.0 与 AGP 9 / compileSdk 37 配套）
+aboutLibs = "15.2.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -70,6 +72,11 @@ androidx-camera-lifecycle = { group = "androidx.camera", name = "camera-lifecycl
 androidx-camera-view = { group = "androidx.camera", name = "camera-view", version.ref = "camerax" }
 mlkit-barcode = { group = "com.google.mlkit", name = "barcode-scanning", version.ref = "mlkitBarcode" }
 
+# 开源许可：只取核心解析库（读 aboutlibraries.json），页面本身用 mochi 自己画
+aboutlibraries-core = { group = "com.mikepenz", name = "aboutlibraries-core", version.ref = "aboutLibs" }
+
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+# Android 变体的构建插件：随 APK 构建自动生成许可数据，不需要手动跑 export 任务
+aboutlibraries-android = { id = "com.mikepenz.aboutlibraries.plugin.android", version.ref = "aboutLibs" }

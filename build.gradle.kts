@@ -16,4 +16,6 @@ buildscript {
 plugins {
     alias(libs.plugins.android.application) apply false
     alias(libs.plugins.kotlin.compose) apply false
+    // 只在这里登记版本，真正生效在 app 模块：许可数据是按变体生成的，挂在应用模块才有意义
+    alias(libs.plugins.aboutlibraries.android) apply false
 }
