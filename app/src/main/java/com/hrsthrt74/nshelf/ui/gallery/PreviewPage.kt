@@ -3,7 +3,6 @@ package com.hrsthrt74.nshelf.ui.gallery
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.ContentValues
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -13,9 +12,6 @@ import android.provider.MediaStore
 import android.text.format.DateUtils
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.IntentSenderRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -125,9 +121,7 @@ import ui.feice.mochi.basic.MochiBarGroup
 import ui.feice.mochi.basic.MochiBarGroupDropdownItem
 import ui.feice.mochi.basic.MochiBarGroupItem
 import ui.feice.mochi.basic.MochiBarIconButton
-import ui.feice.mochi.basic.MochiBottomToolbar
 import ui.feice.mochi.basic.MochiButtonDefaults
-import ui.feice.mochi.basic.MochiConfirmationDialogBox
 import ui.feice.mochi.basic.MochiDialogAction
 import ui.feice.mochi.basic.MochiDialogActionRole
 import ui.feice.mochi.basic.MochiDropdown
@@ -143,7 +137,6 @@ import ui.feice.mochi.navigation.MochiBackButton
 import ui.feice.mochi.navigation.MochiNavigator
 import ui.feice.mochi.navigation.MochiTitleBar
 import ui.feice.mochi.navigation.MochiTitleBarDefaults
-import ui.feice.mochi.shape.MochiCapsule
 import ui.feice.mochi.theme.MochiDefaults
 import ui.feice.mochi.theme.MochiTheme
 import ui.feice.mochi.utils.rememberMochiHaptics
@@ -473,47 +466,12 @@ fun PreviewPage(
     )
 
     // ---------- 底栏：分享 / 删除 / 更多 ----------
-    // 删除是「移到回收站」：把 MediaStore 的 IS_TRASHED 置 1。
-    // 本应用自己写进相册的文件可以直接改这一列（不需要任何存储权限，也不用弹系统框），
-    // 文件会进系统回收站，30 天后系统自动清理，期间用户能在相册里恢复。
-    // 只有极少数「不归本应用所有」的旧文件改不动，那时候才退回系统的回收站请求
+    // 删除是「移到回收站」，和图库编辑态的批量删除是同一份实现（见 rememberMoveToTrash）
     var deleteMenuExpanded by remember { mutableStateOf(false) }
     // 菜单从「删除」那一格长出来，展开的瞬间把当前这张记下来：
     // 面板开着的时候手指还能翻页，确认时要删的必须是按下那一刻看的那张
     var deleteTarget by remember { mutableStateOf<GalleryItem?>(null) }
-    val trashFallbackLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartIntentSenderForResult(),
-    ) { result ->
-        // 用户在系统框里点了取消（或者系统那边失败）就当没发生过
-        if (result.resultCode == Activity.RESULT_OK) onDeleted()
-    }
-
-    val moveToTrash: (GalleryItem) -> Unit = { item ->
-        scope.launch {
-            val trashed = withContext(Dispatchers.IO) {
-                runCatching {
-                    val values = ContentValues().apply {
-                        put(MediaStore.MediaColumns.IS_TRASHED, 1)
-                    }
-                    context.contentResolver.update(item.uri, values, null, null) > 0
-                }.getOrDefault(false)
-            }
-            if (trashed) {
-                onDeleted()
-            } else {
-                // 改不动（安全异常 / 某些 ROM 不支持这一列）：退回系统请求，让它替我们挪。
-                // 第三个参数 true = 写入 IS_TRASHED 1（移到回收站），false 反而是从回收站恢复
-                val request = runCatching {
-                    MediaStore.createTrashRequest(context.contentResolver, listOf(item.uri), true)
-                }.getOrNull()
-                if (request != null) {
-                    runCatching {
-                        trashFallbackLauncher.launch(IntentSenderRequest.Builder(request).build())
-                    }
-                }
-            }
-        }
-    }
+    val moveToTrash = rememberMoveToTrash(onTrashed = onDeleted)
 
     // 「更多」菜单展开状态
     var moreExpanded by remember { mutableStateOf(false) }
@@ -718,7 +676,7 @@ fun PreviewPage(
             MochiDialogAction("移到回收站", MochiDialogActionRole.Destructive) {
                 val target = deleteTarget
                 deleteTarget = null
-                if (target != null) moveToTrash(target)
+                if (target != null) moveToTrash(listOf(target))
             },
             MochiDialogAction("取消", MochiDialogActionRole.Cancel) {
                 deleteTarget = null
@@ -945,64 +903,41 @@ fun PreviewPage(
                 // 屏幕本来就不高，省下这一条画面能多露一截；图片页在横屏下于是没有任何底栏，
                 // 画面一直铺到屏幕下缘
                 if (!isLandscape) {
-                    MochiBottomToolbar(
+                    // 底栏和图库编辑态共用同一个组件（见 GalleryActionBar）：分享 / 删除两格一样，
+                    // 「更多」这一格只有预览页有，通过 more 挂进来
+                    GalleryActionBar(
+                        onShare = onShareAction,
+                        deleteExpanded = deleteMenuExpanded,
+                        onDeleteExpandedChange = onDeleteExpandedChange,
+                        deleteActions = deleteActions,
                         // 看图上没有可滚动的内容，不需要栏自带的那条往上渐隐底色
                         edgeColor = Color.Transparent,
                     ) {
-                        Spacer(Modifier.weight(1f))
-                        // 图标下面带文字（iOS 相册那种），所以不用固定高度的 MochiBarGroup，
-                        // 自己拼一个胶囊：底色仍是栏按钮那套，跟着主题 / 玻璃走
-                        Row(
-                            modifier = Modifier
-                                .clip(MochiCapsule)
-                                .background(MochiButtonDefaults.barColors().container)
-                                // 两端多留一点：第一格和最后一格的按压区不贴着胶囊边
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            PreviewActionItem(
-                                label = "分享",
-                                icon = "share",
-                                onClick = onShareAction,
-                            )
-                            // 「删除」自己不是按钮：点击从这一格长出一列操作确认（iOS 26 那种），
-                            // 危险项标红、取消在最后，点外面就是取消
-                            DeleteActionSlot(
-                                expanded = deleteMenuExpanded,
-                                onExpandedChange = onDeleteExpandedChange,
-                                actions = deleteActions,
-                                // 底栏这一格的高度由内容自己撑开（图标 + 一行字），不要按钮的最小高度
-                                buttonMinHeight = 0.dp,
+                        // 「更多」自己不是按钮：点击交给下拉，面板从这一格长出来。
+                        // 点掉菜单里的项之后先把下拉摘出组合（见 moreMenuMounted）：
+                        // 不摘的话那层窗口级的浮层会一直飘在升起的面板上
+                        if (moreMenuMounted) {
+                            MoreActionSlot(
+                                expanded = moreExpanded,
+                                onExpandedChange = onMoreExpandedChange,
+                                items = moreItems,
+                                onItemClick = onMoreItemClick,
                             ) {
-                                PreviewActionItem(label = "删除", icon = "trash", onClick = null)
-                            }
-                            // 「更多」自己不是按钮：点击交给下拉，面板从这一格长出来。
-                            // 点掉菜单里的项之后先把下拉摘出组合（见 moreMenuMounted）：
-                            // 不摘的话那层窗口级的浮层会一直飘在升起的面板上
-                            if (moreMenuMounted) {
-                                MoreActionSlot(
-                                    expanded = moreExpanded,
-                                    onExpandedChange = onMoreExpandedChange,
-                                    items = moreItems,
-                                    onItemClick = onMoreItemClick,
-                                ) {
-                                    PreviewActionItem(
-                                        label = "更多",
-                                        icon = "ellipsis-horizontal",
-                                        onClick = null,
-                                    )
-                                }
-                            } else {
-                                // 下拉刚被摘掉、面板还在上面的时候这一格退化成静态格子：
-                                // 尺寸和样式一模一样，胶囊不会忽然少一格
-                                PreviewActionItem(
+                                GalleryActionItem(
                                     label = "更多",
                                     icon = "ellipsis-horizontal",
                                     onClick = null,
                                 )
                             }
+                        } else {
+                            // 下拉刚被摘掉、面板还在上面的时候这一格退化成静态格子：
+                            // 尺寸和样式一模一样，胶囊不会忽然少一格
+                            GalleryActionItem(
+                                label = "更多",
+                                icon = "ellipsis-horizontal",
+                                onClick = null,
+                            )
                         }
-                        Spacer(Modifier.weight(1f))
                     }
                 }
             }
@@ -1321,38 +1256,6 @@ private fun ImmersiveSystemBars(dark: Boolean) {
  *
  * @param onClick null = 这一格本身不是按钮，点击交给外面包着它的下拉菜单
  */
-@Composable
-private fun PreviewActionItem(
-    label: String,
-    icon: String,
-    onClick: (() -> Unit)?,
-) {
-    val content = MochiButtonDefaults.barColors().content
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(1.dp),
-        modifier = Modifier
-            .width(66.dp)
-            // 按压反馈也裁成胶囊：胶囊里的格子再用圆角矩形会显得方
-            .clip(MochiCapsule)
-            // 和分享面板里的格子一样用基础 clickable：要的是整格点击区，不要额外的底色
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(vertical = 6.dp),
-    ) {
-        MochiIonicon(
-            name = icon,
-            size = 25.dp,
-            tint = content,
-            // 下面就有文字，读屏读文字即可
-            contentDescription = null,
-        )
-        Text(
-            text = label,
-            style = MochiTheme.textStyles.labelSmall,
-            color = content,
-        )
-    }
-}
 
 /** 从 Compose 的 Context 往上找出宿主 Activity（状态栏相关只能通过它的 window 拿）。 */
 private tailrec fun Context.findActivityOrNull(): Activity? = when (this) {
@@ -1413,47 +1316,6 @@ private fun PreviewActionGroup(
             // 下拉被摘掉、面板正在升起的那一小会儿：画成静态格子，组的宽度不跳
             BarIconCell(icon = "ellipsis-horizontal", label = "更多")
         }
-    }
-}
-
-/**
- * 「删除」那一格：点一下从格子上方长出一列确认（iOS 26 那种），危险项标红、取消在最后，
- * 点外面就是取消。
- *
- * 横屏时这一格在顶栏、竖屏时在底栏。长出来的确认列、背后真正干的活（移到回收站）必须一模一样，
- * 所以整套包在这里，只有「这一格长什么样」交给调用方（[content]）。
- *
- * @param buttonMinHeight 这一格的最小高度：底栏的格子由内容自己撑开（0dp），
- *   顶栏的要和 44dp 的栏按钮对齐
- */
-@Composable
-private fun DeleteActionSlot(
-    expanded: Boolean,
-    onExpandedChange: (expanded: Boolean) -> Unit,
-    actions: ImmutableList<MochiDialogAction>,
-    buttonMinHeight: Dp,
-    content: @Composable () -> Unit,
-) {
-    MochiConfirmationDialogBox(
-        expanded = expanded,
-        onExpandedChange = onExpandedChange,
-        actions = actions,
-        title = "要移到回收站吗？",
-        message = "30 天后自动清理，期间可以在系统相册里恢复。",
-        // 这一格自己不画底色：底栏那枚胶囊 / 顶栏那枚按钮组已经是底了
-        colors = MochiDropdownDefaults.dropdownColors(
-            buttonColor = Color.Transparent,
-            buttonContentColor = MochiButtonDefaults.barColors().content,
-        ),
-        // Detach：确认列在格子外面长出来，格子本身留在原位不被盖住
-        behavior = MochiDropdownDefaults.iconBehavior(
-            openMode = MochiOpenMode.Detach,
-            align = MochiAlign.Center,
-        ),
-        buttonPadding = PaddingValues(0.dp),
-        buttonMinHeight = buttonMinHeight,
-    ) {
-        content()
     }
 }
 

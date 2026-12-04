@@ -4,8 +4,10 @@ import android.app.Application
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.hrsthrt74.nshelf.data.CaptureId
@@ -133,6 +135,44 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
      */
     var sortOrder: GallerySortOrder by mutableStateOf(GallerySortOrder.Captured)
         private set
+
+    // ---------- 编辑态（长按图片进入的多选）----------
+    // 状态放在这里而不是页面里：删除之后要重读相册（refresh），选中集合得跟着新列表一起收口；
+    // 而且顶栏、网格、底栏三处都要读同一份，页面里 remember 的话切页回来就丢了。
+
+    /** 是不是编辑态。编辑态下网格显示复选框、顶栏换成「已选择 n 项」，筛选和双指缩放都停用。 */
+    var editing: Boolean by mutableStateOf(false)
+        private set
+
+    /**
+     * 编辑态里选中的那几张（存 uri 字符串）。
+     *
+     * 用 uri 而不是下标：图库刷新会让下标整体位移（删掉一张、或者从 Switch 又拉了一批回来），
+     * 同一张图的 uri 不会变——按下标记的话，删完第一张剩下的勾就全错位了。
+     */
+    val selectedUris: SnapshotStateList<String> = mutableStateListOf()
+
+    /** 长按某一张：进入编辑态并把这一张选中（iOS 相册的手感：长按的那张自动打勾）。 */
+    fun enterEdit(uri: String) {
+        editing = true
+        if (!selectedUris.contains(uri)) selectedUris.add(uri)
+    }
+
+    /** 编辑态里点一张：选中 / 取消选中。 */
+    fun toggleSelect(uri: String) {
+        if (!editing) return
+        if (selectedUris.contains(uri)) selectedUris.remove(uri) else selectedUris.add(uri)
+    }
+
+    /** 退出编辑态并清空选择。 */
+    fun exitEdit() {
+        editing = false
+        selectedUris.clear()
+    }
+
+    /** 当前选中的那几张（按 [visibleItems] 的顺序，不是点选的顺序）。 */
+    val selectedItems: List<GalleryItem>
+        get() = visibleItems.filter { selectedUris.contains(it.uri.toString()) }
 
     /**
      * 按 [sortOrder] 排好的全量列表。
@@ -324,6 +364,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             // 否则用户会看到一个空网格，还以为图库坏了
             val stillExists = filterKey == null || filters.any { it.key == filterKey }
             if (!stillExists) filterKey = null
+            pruneSelection()
             loading = false
         }
     }
@@ -344,8 +385,21 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             items = withNames(repository.load(), nameLanguage)
             val stillExists = filterKey == null || filters.any { it.key == filterKey }
             if (!stillExists) filterKey = null
+            pruneSelection()
             loading = false
         }
+    }
+
+    /**
+     * 刷新之后把选中集合收口：已经不在列表里的 uri（刚被删掉的那几张）要摘掉，
+     * 一张都不剩了就连编辑态一起退出 —— 否则底栏会一直摆着「分享 / 删除」，
+     * 点了却没有任何东西可操作。
+     */
+    private fun pruneSelection() {
+        if (!editing) return
+        val alive = items.mapTo(HashSet()) { it.uri.toString() }
+        selectedUris.retainAll { alive.contains(it) }
+        if (selectedUris.isEmpty()) exitEdit()
     }
 
     /**

@@ -2,11 +2,16 @@ package com.hrsthrt74.nshelf
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -24,8 +29,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -43,6 +53,8 @@ import com.hrsthrt74.nshelf.data.hasMediaReadPermission
 import com.hrsthrt74.nshelf.data.openWifiSettings
 import com.hrsthrt74.nshelf.ui.gallery.GALLERY_OPEN_SOURCE_KEY
 import com.hrsthrt74.nshelf.ui.gallery.OTHER_KEY
+import com.hrsthrt74.nshelf.ui.gallery.GalleryEditBar
+import ui.feice.mochi.effect.content.MochiBlurVisibility
 import com.hrsthrt74.nshelf.ui.gallery.GalleryPage
 import com.hrsthrt74.nshelf.ui.gallery.OtherCategoryTipDialog
 import com.hrsthrt74.nshelf.ui.gallery.GalleryViewModel
@@ -59,6 +71,7 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import ui.feice.mochi.anim.MochiMotionTokens
 import ui.feice.mochi.basic.MochiSheetDetent
 import ui.feice.mochi.basic.MochiTabItem
 import ui.feice.mochi.basic.MochiToastHost
@@ -416,85 +429,161 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                     .mochiSheetBackdrop(helpSheet),
             ) { route ->
                 when (route) {
-                    RouteRoot -> MochiTabScaffold(
-                        items = tabs,
-                        state = tabState,
-                        collapseOnScroll = false,
-                        // 用户点/滑到图库时重读一次
-                        onSelect = { index -> if (index == 1) gallery.refresh() },
-                    ) { page ->
-                        // 每页内容外面套一层 Box，好把「底栏渐变」垫在页面和标签栏之间：
-                        // MochiTabScaffold 里 content 先画、标签栏后画，渐变属于 content，所以自然在标签栏下面。
-                        Box(Modifier.fillMaxSize()) {
-                            when (page) {
-                                0 -> TransferPage(
-                                state = transfer.state,
-                                // 三道前置判断（WLAN、VPN）都在 requestScan 里，页面只管按下去
-                                onScan = requestScan,
-                                // 「看进度」不再过前置判断：面板里已经有内容了，直接开
-                                onOpenSheet = { transferSheet.show() },
-                                onOpenSettings = { settingsSheet.show() },
-                                // 帮助面板压在传输页上面，关掉就落回这里
-                                onOpenHelp = { helpSheet.show() },
-                                onRefresh = { transfer.probe() },
-                            )
+                    RouteRoot -> Box(
+                        Modifier
+                            .fillMaxSize()
+                            // 骨架整体下移时，屏幕最上面会露出这一层：垫上和页面一样的底色，
+                            // 滑动途中不会闪出别的颜色（正常状态下被页面盖住，看不见）
+                            .background(MochiDefaults.groupedBackground()),
+                    ) {
+                        // 编辑态（长按多选）：标签栏整条往屏幕下滑出去，就是 iOS `hidesBottomBarWhenPushed`
+                        // 那个位移，也是 demo 里推进新页时标签栏的样子。
+                        //
+                        // 骨架不能摘：一摘图库页就整个重建，缩略图重新解码，全屏会闪一下。
+                        // 所以反过来做 —— 骨架（连同它画的标签栏）整体往下挪，再把页面内容原样挪回来，
+                        // 画面上只有标签栏在动，网格、顶栏、滚动位置一步都不动
+                        val density = LocalDensity.current
+                        // 标签栏（连同底部导航栏、上下留白）占的那一条有多高
+                        val tabBarArea = tabBarAreaHeight()
+                        val barSlide by animateFloatAsState(
+                            targetValue = if (gallery.editing) with(density) { tabBarArea.toPx() } else 0f,
+                            animationSpec = MochiMotionTokens.Control,
+                        )
+                        MochiTabScaffold(
+                            // 骨架连同标签栏一起往下滑（只画不动布局：网格不会重新排版）
+                            modifier = Modifier.graphicsLayer { translationY = barSlide },
+                            items = tabs,
+                            state = tabState,
+                            collapseOnScroll = false,
+                            // 用户点/滑到图库时重读一次
+                            // 编辑态（长按多选）时关掉左右滑切标签：手指在网格上横着划是在挑图，
+                            // 带着一堆勾滑到传输页去只会让人找不到刚才选的东西
+                            swipeBetweenTabs = !gallery.editing,
+                            onSelect = { index -> if (index == 1) gallery.refresh() },
+                        ) { page ->
+                            // 每页内容外面套一层 Box，好把「底栏渐变」垫在页面和标签栏之间：
+                            // MochiTabScaffold 里 content 先画、标签栏后画，渐变属于 content，所以自然在标签栏下面。
+                            //
+                            // 上面把骨架整个往下挪了 barSlide，这里原样挪回来：页面这一刻还在原来的位置，
+                            // 动的只有标签栏。只是画面上平移（graphicsLayer），布局、触摸、滚动都不受影响
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer { translationY = -barSlide },
+                            ) {
+                                when (page) {
+                                    0 -> TransferPage(
+                                    state = transfer.state,
+                                    // 三道前置判断（WLAN、VPN）都在 requestScan 里，页面只管按下去
+                                    onScan = requestScan,
+                                    // 「看进度」不再过前置判断：面板里已经有内容了，直接开
+                                    onOpenSheet = { transferSheet.show() },
+                                    onOpenSettings = { settingsSheet.show() },
+                                    // 帮助面板压在传输页上面，关掉就落回这里
+                                    onOpenHelp = { helpSheet.show() },
+                                    onRefresh = { transfer.probe() },
+                                )
 
-                            else -> GalleryPage(
-                                // visibleItems：已按顶栏筛选过滤过的列表，网格和预览都跟它走
-                                items = gallery.visibleItems,
-                                filters = gallery.filters,
-                                activeFilter = gallery.filterKey,
-                                onSelectFilter = gallery::setFilter,
-                                mediaFilter = gallery.mediaFilter,
-                                onSelectMediaFilter = gallery::chooseMediaFilter,
-                                groupByApp = gallery.groupByApp,
-                                onToggleGroupByApp = gallery::toggleGroupByApp,
-                                // 排序：默认按拍摄时间，三点菜单里可切成按加入时间
-                                sortOrder = gallery.sortOrder,
-                                onSelectSort = gallery::chooseSort,
-                                // 分组：空列表 = 不分段（没开开关，或者筛到了某一组）
-                                groups = gallery.groups,
-                                loading = gallery.loading,
-                                columns = gallery.columns,
-                                onStepColumns = gallery::stepColumns,
-                                onSetColumns = gallery::setColumnCount,
-                                // 双指切完一档弹个提示，确认手势生效了
-                                onColumnsCommitted = { count -> toast.show("$count 列") },
-                                activeSourceUri = previewSourceUri,
-                                showHistoricalMedia = settings.showHistoricalMedia,
-                                onOpen = { index ->
-                                    previewIndex = index
-                                    // 被点的那一格立刻接管来源 key，再 push：整页（含顶栏）从这一格
-                                    // 的位置、圆角放大到整屏，返回时原路缩回去
-                                    previewSourceUri = gallery.visibleItems[index].uri.toString()
-                                    nav.push(RoutePreview, from = GALLERY_OPEN_SOURCE_KEY)
-                                },
+                                else -> GalleryPage(
+                                    // visibleItems：已按顶栏筛选过滤过的列表，网格和预览都跟它走
+                                    items = gallery.visibleItems,
+                                    filters = gallery.filters,
+                                    activeFilter = gallery.filterKey,
+                                    onSelectFilter = gallery::setFilter,
+                                    mediaFilter = gallery.mediaFilter,
+                                    onSelectMediaFilter = gallery::chooseMediaFilter,
+                                    groupByApp = gallery.groupByApp,
+                                    onToggleGroupByApp = gallery::toggleGroupByApp,
+                                    // 排序：默认按拍摄时间，三点菜单里可切成按加入时间
+                                    sortOrder = gallery.sortOrder,
+                                    onSelectSort = gallery::chooseSort,
+                                    // 分组：空列表 = 不分段（没开开关，或者筛到了某一组）
+                                    groups = gallery.groups,
+                                    loading = gallery.loading,
+                                    columns = gallery.columns,
+                                    onStepColumns = gallery::stepColumns,
+                                    onSetColumns = gallery::setColumnCount,
+                                    // 双指切完一档弹个提示，确认手势生效了
+                                    onColumnsCommitted = { count -> toast.show("$count 列") },
+                                    activeSourceUri = previewSourceUri,
+                                    showHistoricalMedia = settings.showHistoricalMedia,
+                                    onOpen = { index ->
+                                        previewIndex = index
+                                        // 被点的那一格立刻接管来源 key，再 push：整页（含顶栏）从这一格
+                                        // 的位置、圆角放大到整屏，返回时原路缩回去
+                                        previewSourceUri = gallery.visibleItems[index].uri.toString()
+                                        nav.push(RoutePreview, from = GALLERY_OPEN_SOURCE_KEY)
+                                    },
+                                    // ---------- 编辑态（长按多选）----------
+                                    editing = gallery.editing,
+                                    selectedUris = gallery.selectedUris,
+                                    onEnterEdit = gallery::enterEdit,
+                                    onToggleSelect = gallery::toggleSelect,
+                                    onExitEdit = gallery::exitEdit,
+                                )
+                            }
+
+                            // 底栏背景渐变：上透下不透，颜色跟顶栏同款（都是页面底色 groupedBackground）。
+                            // MochiTabScaffold 里 content 先画、标签栏后画，渐变写在 content 内，自然落在标签栏下面；
+                            // 内容滚到底栏后面时被这层渐变柔和盖住，不会在胶囊边缘硬切。
+                            val bottomFade = MochiDefaults.groupedBackground()
+                            Box(
+                                Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    // 高度覆盖标签栏那一条，并往上多延伸一截专门做渐隐
+                                    .height(MochiTabScaffoldDefaults.contentBottomPadding() + 16.dp)
+                                    .drawBehind {
+                                        // 顶部全透明 → 底部实色；只变 alpha、色相恒为页面底色，避免半透明处发灰
+                                        drawRect(
+                                            Brush.verticalGradient(
+                                                colors = listOf(bottomFade.copy(alpha = 0f), bottomFade),
+                                                startY = 0f,
+                                                endY = size.height,
+                                            ),
+                                        )
+                                    }
                             )
                         }
+                        }
 
-                        // 底栏背景渐变：上透下不透，颜色跟顶栏同款（都是页面底色 groupedBackground）。
-                        // MochiTabScaffold 里 content 先画、标签栏后画，渐变写在 content 内，自然落在标签栏下面；
-                        // 内容滚到底栏后面时被这层渐变柔和盖住，不会在胶囊边缘硬切。
-                        val bottomFade = MochiDefaults.groupedBackground()
-                        Box(
-                            Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                // 高度覆盖标签栏那一条，并往上多延伸一截专门做渐隐
-                                .height(MochiTabScaffoldDefaults.contentBottomPadding() + 16.dp)
-                                .drawBehind {
-                                    // 顶部全透明 → 底部实色；只变 alpha、色相恒为页面底色，避免半透明处发灰
-                                    drawRect(
-                                        Brush.verticalGradient(
-                                            colors = listOf(bottomFade.copy(alpha = 0f), bottomFade),
-                                            startY = 0f,
-                                            endY = size.height,
-                                        ),
-                                    )
-                                }
-                        )
+                        // 编辑态（长按多选）的底栏：和图片详情页共用同一个组件（GalleryActionBar）。
+                        // 画在标签页骨架之后 = 盖在标签栏上面；进出走 mochi 的模糊显隐
+                        //（demo 的 ListEditPage 就是这么摆底部工具栏的）
+                        MochiBlurVisibility(
+                            visible = gallery.editing,
+                            modifier = Modifier.align(Alignment.BottomCenter),
+                        ) {
+                            // 标签栏只是「画」到屏幕外去了，它的点击区还留在原地（布局没动）。
+                            // 这一层按标签栏那一条的高来，把落在那儿的点击吃掉 ——
+                            // 不然手指戳到看不见的标签栏，页面会莫名其妙地切走。
+                            // 操作栏贴在它底部，胶囊里的按钮照常先拿到事件
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(tabBarArea)
+                                    .pointerInput(Unit) {
+                                        awaitPointerEventScope {
+                                            while (true) {
+                                                awaitPointerEvent(PointerEventPass.Main)
+                                                    .changes.forEach { it.consume() }
+                                            }
+                                        }
+                                    },
+                                contentAlignment = Alignment.BottomCenter,
+                            ) {
+                                GalleryEditBar(
+                                    selectedItems = gallery.selectedItems,
+                                    onToast = { toast.show(it) },
+                                    onTrashed = {
+                                        // 删完就退出编辑态，再重读一遍相册
+                                        gallery.exitEdit()
+                                        gallery.refresh()
+                                    },
+                                )
+                            }
+                        }
                     }
-                }
 
                     RoutePreview -> PreviewPage(
                         // 和网格同一份列表：筛选到某个游戏后，预览里翻页也只在这个游戏里翻
@@ -691,6 +780,25 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
         }
     }
 }
+
+/**
+ * 标签栏那一条占多高：胶囊 + 上下留白 + 系统底部导航栏。
+ *
+ * 标签栏是 `MochiTabScaffold` 画在底边的那一块：默认胶囊 64dp，上下各 12dp 留白，
+ * 再往下是系统的底部导航栏，三样加起来就是它实际占的区域。编辑态要把它整条滑出屏幕，
+ * 滑这么远刚好彻底出屏；顺带也用这个高度去挡掉它留在原地的点击区。
+ *
+ * 这么算是没办法的办法：`MochiTabScaffold` 没有把标签栏高度、也没有把「手动滑出」暴露出来
+ * （它自带的位移只跟着「从格子打开新页」的转场走）。库里的数值变了的话改 [TAB_BAR_HEIGHT]。
+ */
+@Composable
+private fun tabBarAreaHeight(): Dp {
+    val navigationBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    return navigationBar + TAB_BAR_HEIGHT
+}
+
+/** 标签栏那一块（不含导航栏）的高度：胶囊 64dp + 上下留白 2 × 12dp，再多给几 dp 余量。 */
+private val TAB_BAR_HEIGHT = 96.dp
 
 /**
  * 按用户选的外观装主题。
