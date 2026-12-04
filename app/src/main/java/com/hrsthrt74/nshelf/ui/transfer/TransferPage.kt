@@ -68,7 +68,7 @@ fun TransferPage(
     onScan: () -> Unit,
     onOpenSheet: () -> Unit,
     onOpenSettings: () -> Unit,
-    /** 打开「关于上传功能」帮助面板。按钮贴在「设置」左边 */
+    /** 打开帮助中心（三条帮助的目录）。按钮贴在「设置」左边 */
     onOpenHelp: () -> Unit,
     onRefresh: () -> Unit,
 ) {

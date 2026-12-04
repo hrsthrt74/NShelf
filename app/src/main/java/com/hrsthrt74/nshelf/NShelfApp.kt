@@ -59,6 +59,7 @@ import com.hrsthrt74.nshelf.ui.gallery.GalleryPage
 import com.hrsthrt74.nshelf.ui.gallery.OtherCategoryTipDialog
 import com.hrsthrt74.nshelf.ui.gallery.GalleryViewModel
 import com.hrsthrt74.nshelf.ui.gallery.PreviewPage
+import com.hrsthrt74.nshelf.ui.settings.HelpCenterSheet
 import com.hrsthrt74.nshelf.ui.settings.HelpSheet
 import com.hrsthrt74.nshelf.ui.settings.SettingsSheet
 import com.hrsthrt74.nshelf.ui.transfer.LinkPhase
@@ -198,8 +199,15 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                 detents = listOf(MochiSheetDetent.Large),
                 initial = MochiSheetDetent.Large,
             )
-            // 帮助面板：同样全屏，从传输页底部的「帮助」按钮进来
+            // 「如何发送截图」面板：全屏，只由传输面板（取景框顶栏那颗「帮助」）打开。
+            // 首页那颗「帮助」改开下面的帮助中心了，这里只留一条直达四步流程的路
             val helpSheet = rememberMochiSheetState(
+                detents = listOf(MochiSheetDetent.Large),
+                initial = MochiSheetDetent.Large,
+            )
+            // 帮助中心：首页「帮助」按钮打开的全屏面板，目录里是从「关于」搬过来的三条帮助。
+            // 里面点「扫码连接」要先收起它自己，再走 requestScan
+            val helpCenterSheet = rememberMochiSheetState(
                 detents = listOf(MochiSheetDetent.Large),
                 initial = MochiSheetDetent.Large,
             )
@@ -426,7 +434,8 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                     .mochiSheetBackdrop(transferSheet)
                     .mochiSheetBackdrop(settingsSheet)
                     // 帮助面板也是全屏 sheet，漏掉这一行后面那页就不缩、也没有压暗
-                    .mochiSheetBackdrop(helpSheet),
+                    .mochiSheetBackdrop(helpSheet)
+                    .mochiSheetBackdrop(helpCenterSheet),
             ) { route ->
                 when (route) {
                     RouteRoot -> Box(
@@ -479,8 +488,9 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                                     // 「看进度」不再过前置判断：面板里已经有内容了，直接开
                                     onOpenSheet = { transferSheet.show() },
                                     onOpenSettings = { settingsSheet.show() },
-                                    // 帮助面板压在传输页上面，关掉就落回这里
-                                    onOpenHelp = { helpSheet.show() },
+                                    // 首页「帮助」打开帮助中心（三条帮助的目录），关掉就落回这里。
+                                    // 和传输面板顶栏那颗「帮助」不同：那条路仍直达四步发送流程
+                                    onOpenHelp = { helpCenterSheet.show() },
                                     onRefresh = { transfer.probe() },
                                 )
 
@@ -720,12 +730,6 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                 },
                 // 分享走应用内面板还是系统分享。预览页按分享 / 上滑那一刻读最新设置
                 onShareMode = { mode -> scope.launch { settingsRepo.setShareMode(mode) } },
-                // 关于 → 如何发送截图 → 第四步「扫码连接」：先把设置面板收掉，
-                // 扫码面板才好盖上来（前置判断都在 requestScan 里）
-                onStartScan = {
-                    settingsSheet.hide()
-                    requestScan()
-                },
                 // 直接交给设置页自己的协程去等（suspend），转圈、结果文案都由它管。
                 // 真删掉了东西就顺手刷一次图库：不然回到图库那几张副本还挂在网格里
                 onCleanDuplicates = {
@@ -769,9 +773,17 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
             )
 
             // 放在设置之后组合，才会画在它上面
+            // 传输面板顶栏那颗「帮助」打开的「如何发送截图」面板，保持原样
             HelpSheet(
                 helpSheet,
                 // 「扫码连接」走和传输页同一个入口：WLAN 没开、VPN 在跑这些前置判断都在 requestScan 里
+                onStartScan = { requestScan() },
+            )
+
+            // 首页「帮助」打开的帮助中心。面板内部点「扫码连接」会先收起自己再调这里，
+            // 前置判断仍统一走 requestScan
+            HelpCenterSheet(
+                sheet = helpCenterSheet,
                 onStartScan = { requestScan() },
             )
 

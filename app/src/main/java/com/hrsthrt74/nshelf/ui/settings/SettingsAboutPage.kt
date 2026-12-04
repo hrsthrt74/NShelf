@@ -90,7 +90,7 @@ internal fun joinQQGroup(context: android.content.Context) {
 private val AboutHeaderVerticalPadding = 20.dp
 
 /**
- * 关于：图标 + 应用名 + 版本，下面接帮助入口和支持作者。
+ * 关于：图标 + 应用名 + 版本，下面接 QQ 群、支持作者和开源许可。
  *
  * 顶部这一块是这一页的「封面」：一张**不带小标题**的分组卡片，里面居中竖排
  * 图标 / 应用名 / 版本三行。以前是「关于」分组里一行「版本」——小标题、卡片框、
@@ -100,22 +100,15 @@ private val AboutHeaderVerticalPadding = 20.dp
  * 画法和「个性化」里的色卡共用 [AppIconFace]：用户刚在那儿选完，切回这一页看到的必须是同一张脸。
  *
  * 版本号每次进面板现读一次（`getPackageInfo` 走 binder，放在 remember 里只读一次）。
- * 两条帮助都不再另开一张帮助面板，而是让调用方在设置面板里推进一页：
- * 「如何发送截图」的内容仍是 `HelpSheet.kt` 里的 `HelpContent`（和传输页那颗「帮助」同一份），
- * 「关于『其他』分类」则是 `SettingsOtherCategoryPage.kt` 里单独的一页。
+ * 帮助那三条已经整体搬到首页「帮助」打开的帮助中心（`HelpCenterSheet.kt`），
+ * 这一页只留应用信息和「用不着也得看一眼」的东西，不再复述怎么用。
  *
- * 打赏那一行排在最后：先讲怎么用（帮助），再讲怎么谢（打赏），
- * 而且打赏是这一页唯一和「用不着也得看一眼」无关的东西，垫底才不挡道。
+ * 打赏排在最后：它是这一页唯一和「用不着也得看一眼」无关的东西，垫底才不挡道。
  */
 @Composable
 internal fun AboutPage(
     /** 当前正在用的桌面图标，和「个性化」页色卡里选中的是同一套 */
     currentIcon: AppIcon,
-    onOpenHelp: () -> Unit,
-    /** 「无法发送截图？」：发送走不通时的排查页，推进本面板里的单独一页 */
-    onOpenTrouble: () -> Unit,
-    /** 「关于『其他』分类」：另一条独立的帮助条目，推进本面板里的单独一页 */
-    onOpenOtherCategory: () -> Unit,
     /** 「给作者加个鸡腿」：在本面板里推进一页，内容是赞赏码（`SettingsDonatePage.kt`） */
     onOpenDonate: () -> Unit,
     /** 「开源许可」：在本面板里推进一页，内容是构建期生成的第三方组件清单（`SettingsLicensePage.kt`） */
@@ -133,27 +126,6 @@ internal fun AboutPage(
         // 卡片本身留着——它和其它设置页用同一套容器，翻页、滚动时的节奏才对得上
         SettingsSection(title = null) {
             AboutHeader(icon = currentIcon, version = version)
-        }
-
-        SettingsSection(title = "帮助") {
-            MochiListRow(
-                title = "如何发送截图？",
-                onClick = onOpenHelp,
-                chevron = true,
-            )
-            // 流程走不通时的排查页：紧跟标准流程，用户卡住了顺手就能找到
-            MochiListRow(
-                title = "无法发送截图？",
-                onClick = onOpenTrouble,
-                chevron = true,
-            )
-            // 和上面那条是并列的两份帮助，不是「如何发送截图」里的一节：
-            // 那一页讲的是传输步骤，这一页讲图库里「其他」分组装的是什么
-            MochiListRow(
-                title = "关于「其他」分类",
-                onClick = onOpenOtherCategory,
-                chevron = true,
-            )
         }
 
         // QQ 交流群：只有一行，同样不挂小标题。点击的完整动作（复制群号 + 系统提示 +
