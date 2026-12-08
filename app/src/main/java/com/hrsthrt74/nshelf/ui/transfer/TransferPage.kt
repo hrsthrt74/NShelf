@@ -6,24 +6,21 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import com.hrsthrt74.nshelf.R
 import ui.feice.mochi.basic.MochiBarIconButton
@@ -32,13 +29,17 @@ import ui.feice.mochi.basic.MochiButtonStyle
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.icons.MochiIonicon
 import ui.feice.mochi.list.MochiListDefaults
-import ui.feice.mochi.navigation.MochiLargeTitleScaffold
 import ui.feice.mochi.navigation.MochiTabScaffoldDefaults
 import ui.feice.mochi.navigation.MochiTitleBarDefaults
 import ui.feice.mochi.theme.MochiTheme
 
-/** 页面标题。大标题、顶栏折叠后的小标题、量高度都要用它，所以只留一份。 */
-private const val TITLE = "传输"
+/**
+ * 标题不再是文字，而是应用标签图（[R.drawable.ic_app_label]）：一条左直角、右圆角的红色标签。
+ *
+ * 图本身按 120×36dp 出的，左边是直角 —— 设计上就是要贴着屏幕左边缘挂，所以这一页的标题不做
+ * 正文那样的 16dp 缩进（见下面 [TransferPage] 里顶栏那一行的注释）。
+ */
+private val TITLE_LABEL_HEIGHT = 36.dp
 
 /**
  * 插图最少要占这么高才画。
@@ -51,7 +52,13 @@ private val ILLUSTRATION_MIN_HEIGHT = 220.dp
 /**
  * 传输页。
  *
- * 版式：中间一张插图（水平撑满、在余下的空间里竖直居中），操作按钮贴底。
+ * 版式：左上角挂一张应用标签图当标题（[R.drawable.ic_app_label]，左边距 0），
+ * 中间一张插图（水平撑满、贴着标题往下排），操作按钮贴底。
+ *
+ * 标题为什么不用 [ui.feice.mochi.navigation.MochiLargeTitleScaffold]：那个脚手架的大标题只收
+ * `String`，画出来一定是文字；这一页要的是一条图片标签，只能自己搭这条顶栏。
+ * 代价是没有了大标题的下拉吸附和滚动淡出 —— 这一页正文本来就不滚动（内容撑满一屏、
+ * 按钮贴底），这两件事在这里都用不上；重新检查连接的入口仍然是右上角那颗刷新按钮。
  *
  * 这里只剩两个入口：开面板（扫码 / 看进度）和设置。
  * 连接状态、下载进度、本次内容和失败原因全部搬进了 [TransferSheet] ——
@@ -78,46 +85,51 @@ fun TransferPage(
     // 两种情况点开的都是同一块面板，区别只是面板里此刻该显示相机还是状态。
     val hasActivity = state.busy || state.downloading || state.session != null
 
-    val density = LocalDensity.current
-    // 只是拿来读滚动容器的可见高度，滚动本身由脚手架管
-    val scroll = rememberScrollState()
-    val textMeasurer = rememberTextMeasurer()
-
-    MochiLargeTitleScaffold(
-        title = TITLE,
-        scrollState = scroll,
-        // 显式写出来：下面算正文高度时要减掉同一个值，不能一边吃默认值一边自己猜
-        contentSpacing = MochiListDefaults.SectionSpacing,
-        actions = {
+    // 整页自己铺：顶栏（图片标签 + 刷新）自己画，正文占满余下的高度。
+    // 状态栏和底部标签栏的留白也自己让出来 —— 这两段以前是 MochiLargeTitleScaffold 替我们加的。
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .padding(bottom = MochiTabScaffoldDefaults.contentBottomPadding()),
+    ) {
+        // ---------- 顶栏：左上角挂应用标签图，右上角刷新 ----------
+        //
+        // 图片左边距 0：标签图左边是直角、右边是圆角，本来就是设计成贴着屏幕左边缘挂的，
+        // 所以这一行不加 start 内边距（右端仍留 16dp，和正文、其它页卡片的外边对齐）。
+        //
+        // 行高沿用库里的顶栏高度：换掉标题样式之后，标题那一行的上下位置和其它页保持一致，
+        // 不会因为这里是图片就整体错位。
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(MochiTitleBarDefaults.Height)
+                .padding(end = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Image(
+                painter = painterResource(R.drawable.ic_app_label),
+                // 标签上印的就是应用名，读屏读「NShelf」就够了，不必再描述一遍图形
+                contentDescription = "NShelf",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.height(TITLE_LABEL_HEIGHT),
+            )
+            // 刷新按钮推到最右：标签宽度由图片自己的比例决定，用固定外边距会随图变形
+            Spacer(Modifier.weight(1f))
             MochiBarIconButton(onClick = onRefresh, contentKey = "transfer.refresh") {
                 MochiIonicon("refresh", contentDescription = "重新检查连接")
             }
-        },
-    ) {
-        // 正文可见高度 = 滚动容器量出来的高度 − 它自己给状态栏 / 顶栏 / 标签栏留的边
-        // − 大标题占的那一行 − 大标题和正文之间的段间距。
-        //
-        // 为什么要自己减：大标题脚手架把正文塞进一个可滚动的 Column，孩子在竖直方向拿到的是「无限高」，
-        // weight / fillMaxSize 在这种父级里撑不出「底边」，也就没法把按钮压到屏幕底部。
-        // 这几个数全是脚手架自己用的同一套（含 MochiListDefaults.SectionSpacing），它的默认值变了我这边跟着变。
-        val viewportHeight = with(density) { scroll.viewportSize.toDp() }
-        val titleHeight = with(density) {
-            textMeasurer.measure(TITLE, MochiTheme.textStyles.largeTitle, maxLines = 1)
-                .size.height.toDp()
         }
-        val bodyHeight = (
-            viewportHeight
-                - WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-                - MochiTitleBarDefaults.Height
-                - MochiTabScaffoldDefaults.contentBottomPadding()
-                - titleHeight
-                - MochiListDefaults.SectionSpacing
-            ).coerceAtLeast(0.dp)
 
+        // ---------- 正文 ----------
+        // 外边和原来一致：左右 16dp（图片标题是唯一不缩进的东西），顶部隔一个段间距；
+        // 底部留白上面已经让过了，这里不再重复。
         Column(
             modifier = Modifier
+                .weight(1f)
                 .fillMaxWidth()
-                .height(bodyHeight),
+                .padding(start = 16.dp, end = 16.dp)
+                .padding(top = MochiListDefaults.SectionSpacing),
         ) {
             // 插图贴着大标题往下排（不竖直居中），按钮那一块固定在底边，中间剩下的空白就让它空着。
             // 竖向放不下（横屏这类矮窗口）时这一块会只剩一百来 dp，插图压成一条反而难看 —— 干脆不画。
