@@ -23,7 +23,7 @@ import ui.feice.mochi.theme.MochiTheme
 /**
  * 设置页的公共件。
  *
- * 通用 / 个性化 / 关于三页都要用同一套分组容器和行尾控件，所以统一放这里：
+ * 传输 / 图库 / 个性化等各页都要用同一套分组容器和行尾控件，所以统一放这里：
  * 塞进任意一页都会让那一页变成别页的依赖，读起来别扭。各页自己的分组都留在各自的文件里。
  */
 
@@ -58,6 +58,13 @@ internal fun <T> SettingToggles(
     onChange: (T) -> Unit,
     /** 行下方的补充说明。null = 单行高度（标题自己就能说清时不用它） */
     subtitle: String? = null,
+    /**
+     * 整行置灰、分段控件也不能拨。
+     *
+     * 用在「这一项现在拨了也没有意义」的时候（典型场景：它依赖的另一项选了别的值）。
+     * 置灰比在下面写一段解释更直接 —— 看得见但按不动，比读一行字更快明白当前不该管它。
+     */
+    enabled: Boolean = true,
 ) {
     val labels = remember(options) { options.map { it.first }.toImmutableList() }
     val cardWidth = LocalSettingsCardWidth.current
@@ -65,11 +72,15 @@ internal fun <T> SettingToggles(
     MochiListRow(
         title = label,
         subtitle = subtitle,
+        // 整行一起淡下去（MochiListRow 内部按 enabled 取 DisabledAlpha）
+        enabled = enabled,
         trailing = {
             MochiSegmentedControl(
                 selectedIndex = options.indexOfFirst { it.second == value }.coerceAtLeast(0),
                 onSelect = { onChange(options[it].second) },
                 items = labels,
+                // 行置灰时控件自己也要禁掉：控件有独立的点击处理，光靠行上的 enabled 拦不住
+                enabled = enabled,
                 modifier = if (maxWidth != null) Modifier.widthIn(max = maxWidth) else Modifier,
                 // 设置行里的控件比默认矮一点，和 iOS 设置里的一致
                 behavior = MochiSegmentedDefaults.behavior(height = 32.dp, segmentPadding = 12.dp),

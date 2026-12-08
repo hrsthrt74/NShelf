@@ -69,7 +69,9 @@ import ui.feice.mochi.theme.PaletteStyle
  * 设置面板的外壳：导航、顶栏、目录页，以及三页共用的页面骨架。
  *
  * 具体每一页的内容按「一页一个文件」拆开了：
- * - 通用 → `SettingsGeneralPage.kt`
+ * - 传输 → `SettingsTransferPage.kt`（下载限速 + 扫码前的 VPN/热点提醒）
+ * - 图库 → `SettingsGalleryPage.kt`（游戏名语言 / 分享方式 / 上滑手势 / 显示以前的图片 /
+ *   录像播放 / 清理重复文件）
  * - 个性化 → `SettingsAppearancePage.kt`（配色 / 实验性）+ `SettingsIconSection.kt`（图标色卡）
  * - 使用统计 → `SettingsUsagePage.kt`（「省下的时间」卡片 + 带确认弹窗的「删除记录」）
  * - 数据管理 → `SettingsStoragePage.kt`（相册里 NShelf 文件夹的占用：图片/视频构成、合计、本机剩余）
@@ -82,7 +84,7 @@ import ui.feice.mochi.theme.PaletteStyle
  * 这里只留「不管哪一页都要走一遍」的东西，所以改一页内容时基本不用打开这个文件。
  *
  * 分页方式是「目录 + 二级页」，和 iOS 的设置一样：打开面板先看到几个入口
- * （通用 / 个性化 / 使用统计 / 数据管理 / 关于），点进去从右侧推进一页，顶栏左边的关闭按钮就地变成返回。
+ * （传输 / 图库 / 个性化 / 使用统计 / 数据管理 / 关于），点进去从右侧推进一页，顶栏左边的关闭按钮就地变成返回。
  * 面板内的返回栈由 [MochiNavigator] 管：系统返回、右滑返回都先退页，退到目录页才关面板。
  *
  * 面板本身是全屏 sheet（只有 Large 一档），不是半屏：设置要一屏一屏地读，半屏会一直要你往上拉。
@@ -172,19 +174,23 @@ fun SettingsSheet(
                         onLeading = { if (nav.canPop) nav.pop() else sheet.hide() },
                     )
                     when (route) {
-                        SettingsRoute.General -> GeneralPage(
+                        SettingsRoute.Transfer -> TransferPage(
+                            settings = settings,
+                            onDownloadThrottle = onDownloadThrottle,
+                            onVpnHintDismissed = onVpnHintDismissed,
+                            onHotspotHintDismissed = onHotspotHintDismissed,
+                        )
+
+                        SettingsRoute.Gallery -> GalleryPage(
                             settings = settings,
                             onShowHistoricalMedia = onShowHistoricalMedia,
                             onGalleryOtherTipVisible = onGalleryOtherTipVisible,
-                            onVpnHintDismissed = onVpnHintDismissed,
-                            onHotspotHintDismissed = onHotspotHintDismissed,
-                            onDownloadThrottle = onDownloadThrottle,
-                            onLoopVideo = onLoopVideo,
-                            onAutoPlayVideo = onAutoPlayVideo,
-                            onMuteVideo = onMuteVideo,
                             onGameNameLanguage = onGameNameLanguage,
                             onPreviewSwipeUpPanel = onPreviewSwipeUpPanel,
                             onShareMode = onShareMode,
+                            onLoopVideo = onLoopVideo,
+                            onAutoPlayVideo = onAutoPlayVideo,
+                            onMuteVideo = onMuteVideo,
                             onCleanDuplicates = onCleanDuplicates,
                         )
 
@@ -242,7 +248,10 @@ fun SettingsSheet(
  */
 private object SettingsRoute {
     const val Root = "settings"
-    const val General = "settings/general"
+    /** 传输：下载限速 + 扫码前的网络提醒 */
+    const val Transfer = "settings/transfer"
+    /** 图库：显示 / 分享 / 播放 / 清理 */
+    const val Gallery = "settings/gallery"
     const val Appearance = "settings/appearance"
     /** 使用统计：传输省下的时间等本地累计数据 */
     const val Usage = "settings/usage"
@@ -267,7 +276,8 @@ private fun SettingsHeader(route: String, onLeading: () -> Unit) {
     val icon = if (root) "close" else "chevron-back"
     MochiSheetHeader(
         title = when (route) {
-            SettingsRoute.General -> "通用"
+            SettingsRoute.Transfer -> "传输"
+            SettingsRoute.Gallery -> "图库"
             SettingsRoute.Appearance -> "个性化"
             SettingsRoute.Usage -> "使用统计"
             SettingsRoute.Storage -> "数据管理"
@@ -291,16 +301,20 @@ private fun SettingsHeader(route: String, onLeading: () -> Unit) {
 }
 
 /**
- * 目录页：五个入口。
+ * 目录页：六个入口。
  *
  * 每条各占一张胶囊卡片（不是一个分组里排四行）：条目之间留出明确的缝，指下去不会串行，
  * 视觉上也更像「几个不同的去处」，而不是同一件事的几个选项。
  *
- * 顺序：前面两个是「改行为」的设置，后面三个是「看信息」的页面（使用统计、数据管理、关于）。
- * 两个统计类的排在一起、都在关于前面：它们是用户自己的数据，比版本号更值得先看到；
- * 数据管理接在使用统计后面 —— 一个讲「省了多少」，一个讲「存了多少」，都是这台手机的账。
+ * 顺序：前面三个是「改行为」的设置（传输、图库、个性化），后面三个是「看信息」的页面
+ * （使用统计、数据管理、关于）。两个统计类的排在一起、都在关于前面：它们是用户自己的数据，
+ * 比版本号更值得先看到；数据管理接在使用统计后面 —— 一个讲「省了多少」，一个讲「存了多少」，
+ * 都是这台手机的账。
  *
- * 每多一行，这一组卡片就往下长一截，但目录仍然是「一眼扫完」的量级（五条），
+ * 「传输」和「图库」原本是同一页「通用」里的两组：两件事只在「文件从哪来、到哪去」上沾边，
+ * 里面却各有五六项互不相干的开关，拆成两页后每页都短到一屏放得下，找东西不用再滚过别人的设置。
+ *
+ * 每多一行，这一组卡片就往下长一截，但目录仍然是「一眼扫完」的量级（六条），
  * 再往上加就该考虑分组了。
  *
  * 图标不带底块，图形的颜色就是主题强调色，再垫一层底色反而脏。
@@ -308,9 +322,10 @@ private fun SettingsHeader(route: String, onLeading: () -> Unit) {
 @Composable
 private fun SettingsMenu(nav: MochiNavigator) {
     SettingsPageColumn {
-        // 五张卡片算一组，间距比分组之间小一档（和「配色」里那两张卡片同一个节奏）
+        // 六张卡片算一组，间距比分组之间小一档（和「配色」里那两张卡片同一个节奏）
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            SettingsEntry(title = "通用", icon = "options") { nav.push(SettingsRoute.General) }
+            SettingsEntry(title = "传输", icon = "swap-horizontal") { nav.push(SettingsRoute.Transfer) }
+            SettingsEntry(title = "图库", icon = "images") { nav.push(SettingsRoute.Gallery) }
             SettingsEntry(title = "个性化", icon = "color-palette") { nav.push(SettingsRoute.Appearance) }
             SettingsEntry(title = "使用统计", icon = "stats-chart") { nav.push(SettingsRoute.Usage) }
             SettingsEntry(title = "数据管理", icon = "pie-chart") { nav.push(SettingsRoute.Storage) }
