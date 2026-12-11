@@ -59,6 +59,14 @@ data class AppSettings(
      * 几乎不发热点，共用一个的话热点那条就永远等不到了。
      */
     val hotspotHintDismissed: Boolean = false,
+    /**
+     * 取景框缩放预设：扫码时默认几倍、双击在那几档之间轮换。
+     *
+     * 默认便携模式（1× 起步，1/2/5）：手持手机对着 Switch 扫，1 倍视野最宽、最容易找到码。
+     * TV 模式（1.5× 起步，1.5/3/6）是给投到电视上、离得远的场景用的 ——
+     * 那种情况下码在画面里很小，起步就放大一档，双击再按同样的节奏往上推。
+     */
+    val viewfinderZoomPreset: ViewfinderZoomPreset = ViewfinderZoomPreset.Portable,
     /** 配色模式：明暗（跟随系统 / 浅 / 深）× 是否从壁纸取色，合起来就是 mochi 的 ColorSchemeMode。 */
     val colorSchemeMode: ColorSchemeMode = ColorSchemeMode.MonetSystem,
     /** 种子色的 ARGB。null = 用户还没挑过，用库的默认种子色。 */
@@ -173,6 +181,27 @@ enum class AppAppearance {
 }
 
 /**
+ * 取景框缩放预设：一组「起步倍数 + 双击档位」。
+ *
+ * 做成枚举而不是两个独立设置项：用户要的是两个成套的用法，分开存会导致
+ * 「TV 模式却还停在 1 倍」这种半吊子组合。档位直接挂在枚举上，扫码那边
+ * 只读 [zoomSteps] / [initialZoom]，不用再写一遍 when 判断。
+ *
+ * @param zoomSteps 双击轮换的档位，从小到大；相机到不了的高档位会被扫码页跳过。
+ */
+enum class ViewfinderZoomPreset(val zoomSteps: List<Float>) {
+    /** 便携模式：1 倍起步，双击 1 → 2 → 5 → 1。手持近距离扫，默认那档视野最宽。 */
+    Portable(listOf(1f, 2f, 5f)),
+
+    /** TV 模式：1.5 倍起步，双击 1.5 → 3 → 6 → 1.5。投屏后离得远，码本来就小。 */
+    Tv(listOf(1.5f, 3f, 6f)),
+    ;
+
+    /** 打开取景框时的默认倍数，也就是这组档位的第一档。 */
+    val initialZoom: Float get() = zoomSteps.first()
+}
+
+/**
  * 分享走哪条路。
  *
  * 枚举存进 DataStore 时写的是 `name`，改项名等于丢用户已存的设置。
@@ -279,6 +308,9 @@ class SettingsRepository(private val context: Context) {
                 appearance = prefs[Keys.Appearance].toEnum(AppAppearance.Mochi),
                 vpnHintDismissed = prefs[Keys.VpnHintDismissed] ?: false,
                 hotspotHintDismissed = prefs[Keys.HotspotHintDismissed] ?: false,
+                // 默认便携模式：老用户没有这个键时，取景框行为和以前一模一样
+                viewfinderZoomPreset = prefs[Keys.ViewfinderZoomPreset]
+                    .toEnum(ViewfinderZoomPreset.Portable),
                 colorSchemeMode = prefs[Keys.ColorSchemeMode].toEnum(ColorSchemeMode.MonetSystem),
                 keyColor = prefs[Keys.KeyColor],
                 paletteStyle = prefs[Keys.PaletteStyle].toEnum(PaletteStyle.TonalSpot),
@@ -324,6 +356,16 @@ class SettingsRepository(private val context: Context) {
     /** 记住「热点提示别再弹了」。和 VPN 那条各存各的，理由见 [AppSettings.hotspotHintDismissed]。 */
     suspend fun setHotspotHintDismissed(dismissed: Boolean) = write { prefs ->
         prefs[Keys.HotspotHintDismissed] = dismissed
+    }
+
+    /**
+     * 记住取景框用哪套缩放档位。
+     *
+     * 下次打开扫码面板就按新预设起步；如果面板正开着，扫码页也会立刻把倍数
+     * 重置到新预设的默认档（见 ScanPage 里挂预设的那个 effect）。
+     */
+    suspend fun setViewfinderZoomPreset(preset: ViewfinderZoomPreset) = write { prefs ->
+        prefs[Keys.ViewfinderZoomPreset] = preset.name
     }
 
     /** 换整体外观（Mochi / iOS）。写完设置流推回去，整棵树按新外观重装。 */
@@ -454,6 +496,8 @@ class SettingsRepository(private val context: Context) {
         val Appearance = stringPreferencesKey("appearance")
         val VpnHintDismissed = booleanPreferencesKey("vpn_hint_dismissed")
         val HotspotHintDismissed = booleanPreferencesKey("hotspot_hint_dismissed")
+        /** 取景框缩放预设（portable / tv）。键名别动，改了等于把用户选的预设退回默认。 */
+        val ViewfinderZoomPreset = stringPreferencesKey("viewfinder_zoom_preset")
         val ColorSchemeMode = stringPreferencesKey("color_scheme_mode")
         val KeyColor = intPreferencesKey("key_color")
         val PaletteStyle = stringPreferencesKey("palette_style")

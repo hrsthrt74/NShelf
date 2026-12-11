@@ -96,6 +96,7 @@ import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
+import com.hrsthrt74.nshelf.data.ViewfinderZoomPreset
 import com.hrsthrt74.nshelf.data.WifiCredentials
 import com.hrsthrt74.nshelf.data.WifiQrParser
 import com.hrsthrt74.nshelf.data.hasLocalNetworkAccess
@@ -131,6 +132,8 @@ import kotlin.math.sin
  */
 @Composable
 fun ScanBody(
+    /** 取景框用哪套缩放档位；设置 → 传输里换预设时，这里会跟着换档 */
+    zoomPreset: ViewfinderZoomPreset,
     onScanned: (WifiCredentials) -> Unit,
 ) {
     val context = LocalContext.current
@@ -246,6 +249,7 @@ fun ScanBody(
                 CameraPreview(
                     lifecycleOwner = lifecycleOwner,
                     scanner = scanner,
+                    zoomPreset = zoomPreset,
                     modifier = Modifier.fillMaxSize(),
                     onRawValue = { raw ->
                         if (raw == null) {
@@ -406,6 +410,8 @@ fun ScanBody(
 private fun CameraPreview(
     lifecycleOwner: androidx.lifecycle.LifecycleOwner,
     scanner: BarcodeScanner,
+    /** 决定起步倍数和双击档位；换预设时会把倍数重置到新预设的第一档 */
+    zoomPreset: ViewfinderZoomPreset,
     modifier: Modifier,
     /** 每帧一次：认出码是内容，没认出是 null —— 见 [QrAnalyzer] */
     onRawValue: (String?) -> Unit,
@@ -426,9 +432,10 @@ private fun CameraPreview(
     var provider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
     // 相机本体要 bind 完才拿得到，变焦得从它身上走
     var camera by remember { mutableStateOf<Camera?>(null) }
-    // 当前倍数（1 = 没放大）。这个数自己记着，不去读相机的 zoomRatio：
-    // setZoomRatio 是异步的，紧跟的两帧捏合都去读相机那个还没跟上的值，手指张开了画面却不动
-    var zoom by remember { mutableFloatStateOf(1f) }
+    // 当前倍数。这个数自己记着，不去读相机的 zoomRatio：
+    // setZoomRatio 是异步的，紧跟的两帧捏合都去读相机那个还没跟上的值，手指张开了画面却不动。
+    // 起步是预设的第一档（便携 1、TV 1.5），真正写到相机上在下面那个 effect 里
+    var zoom by remember { mutableFloatStateOf(zoomPreset.initialZoom) }
     // 这台机器能放到几倍、能不能低于 1 倍，bind 完才知道；没拿到之前锁在 1 倍，捏了也不动
     var zoomRange by remember { mutableStateOf(1f..1f) }
     // 双击换档时那一小段过渡动画。手指捏合要抢回控制权，所以得能随时取消
@@ -448,10 +455,18 @@ private fun CameraPreview(
         val bound = camera ?: return@DisposableEffect onDispose { }
         val zoomState = bound.cameraInfo.zoomState
         val observer = Observer<ZoomState> { state ->
-            zoomRange = state.minZoomRatio..state.maxZoomRatio
+            val bounds = state.minZoomRatio..state.maxZoomRatio
+            zoomRange = bounds
+            // setZoomRatio 传超上限的值时相机会悄悄夹回去，本地记的数也得跟着夹：
+            // 不然角标写着 1.5×、画面却还停在 1×（TV 的 6× 在不少机型上同样会超）
+            val clamped = zoom.coerceIn(bounds)
+            if (clamped != zoom) {
+                zoom = clamped
+                bound.cameraControl.setZoomRatio(clamped)
+            }
         }
-        // 先直接读一次现成的值（多数机型 bind 完就有了），再挂观察等后续变化
-        zoomState.value?.let { zoomRange = it.minZoomRatio..it.maxZoomRatio }
+        // 先直接喂一次现成的值（多数机型 bind 完就有了），再挂观察等后续变化
+        zoomState.value?.let { observer.onChanged(it) }
         // 用 observeForever 而不是 observe(lifecycleOwner)：面板宿主窗口的生命周期不好猜，
         // 观察者一旦被判成「没启动」就永远收不到值，表现就是捏半天相机不动
         zoomState.observeForever(observer)
@@ -478,10 +493,26 @@ private fun CameraPreview(
                 analysis,
             )
         }.onSuccess { bound ->
-            // 每次重新绑定都从 1 倍起步：面板收起再打开，不该记得上一次捏到几倍
-            zoom = 1f
             camera = bound
         }
+    }
+
+    // 相机绑好、或者用户在设置里换了预设：把倍数落到这一档的起步值。
+    // 面板收起再打开时相机是重新 bind 的，这里也会跟着重跑，所以不会记着上一次捏到的倍数。
+    LaunchedEffect(camera, zoomPreset) {
+        val bound = camera ?: return@LaunchedEffect
+        // 有的机型 zoomState 一 bind 就有范围：先按它夹一次，免得预设的 1.5× 落到只支持 1× 的机器上；
+        // 还没拿到范围时就按预设写下去，后面 observer 拿到真值会把显示的倍数夹回来。
+        val bounds = bound.cameraInfo.zoomState.value?.let { it.minZoomRatio..it.maxZoomRatio }
+        val initial = if (bounds != null) {
+            zoomPreset.initialZoom.coerceIn(bounds)
+        } else {
+            zoomPreset.initialZoom
+        }
+        // 换预设那一刻若还有双击动画在跑，先让路：两条控制链同时往相机塞倍数会打架
+        zoomAnimation?.cancel()
+        zoom = initial
+        bound.cameraControl.setZoomRatio(initial)
     }
 
     // 手势挂在这一层，不挂在 AndroidView 上：取景框下面就是底部面板，
@@ -490,10 +521,12 @@ private fun CameraPreview(
         modifier
             .doubleTapZoom {
                 val bounds = zoomRange
-                // 下一档取「比现在大的第一档」；已经到头、或者这台机器到不了那么远，就绕回 1 倍。
-                // 所以是 1 → 2 → 5 → 1 循环，捏到 3.4 这种中间值也会往上进 5
-                val next = ZoomSteps.firstOrNull { it > zoom + 0.01f && it <= bounds.endInclusive }
-                    ?: ZoomSteps.first()
+                val steps = zoomPreset.zoomSteps
+                // 下一档取「比现在大的第一档」；已经到头、或者这台机器到不了那么远，就绕回预设第一档。
+                // 便携是 1 → 2 → 5 → 1，TV 是 1.5 → 3 → 6 → 1.5；
+                // 捏到 3.4 这种中间值也会往上进下一档
+                val next = steps.firstOrNull { it > zoom + 0.01f && it <= bounds.endInclusive }
+                    ?: steps.first()
                 // 双击是「按下去就该动」，可硬切会让画面猛地一跳、连是推近还是拉远都看不清。
                 // 240ms 的缓动既跟得上手，又看得清方向
                 zoomAnimation?.cancel()
@@ -589,9 +622,6 @@ private fun Modifier.pinchZoom(
         } while (event.changes.any { it.pressed })
     }
 }
-
-/** 双击取景框轮转的档位。超出这台机器变焦范围的档位会自动跳过，见 [doubleTapZoom] 的用法 */
-private val ZoomSteps = listOf(1f, 2f, 5f)
 
 /**
  * 取景框上的双击换档。

@@ -67,6 +67,7 @@ import com.hrsthrt74.nshelf.data.MEDIA_READ_PERMISSIONS
 import com.hrsthrt74.nshelf.data.MediaUsageReader
 import com.hrsthrt74.nshelf.data.SettingsRepository
 import com.hrsthrt74.nshelf.data.SwitchApi
+import com.hrsthrt74.nshelf.data.ViewfinderZoomPreset
 import com.hrsthrt74.nshelf.data.hasMediaReadPermission
 import com.hrsthrt74.nshelf.data.openWifiSettings
 import com.hrsthrt74.nshelf.ui.gallery.GALLERY_OPEN_SOURCE_KEY
@@ -646,6 +647,8 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                 onReconnect = transfer::reconnect,
                 // 分享走应用内图标墙还是直接拉起系统分享。和图片详情共用设置里那一个开关
                 shareMode = settings.shareMode,
+                // 取景框缩放档位：设置里换成 TV 模式后，下次扫码从 1.5× 起步
+                zoomPreset = settings.viewfinderZoomPreset,
                 // 面板一关，这一轮就算收尾了：下次「扫码连接」回到取景框，
                 // 而不是停在上一轮的「已保存 / 连接失败」上。
                 //
@@ -735,6 +738,10 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                 onVpnHintDismissed = { dismissed -> scope.launch { settingsRepo.setVpnHintDismissed(dismissed) } },
                 onHotspotHintDismissed = { dismissed -> scope.launch { settingsRepo.setHotspotHintDismissed(dismissed) } },
                 onDownloadThrottle = { rate -> scope.launch { settingsRepo.setDownloadThrottle(rate) } },
+                // 缩放预设写进 DataStore：设置流推回来后，扫码页立刻按新档位起步
+                onViewfinderZoomPreset = { preset ->
+                    scope.launch { settingsRepo.setViewfinderZoomPreset(preset) }
+                },
                 onLoopVideo = { enabled -> scope.launch { settingsRepo.setLoopVideo(enabled) } },
                 onAutoPlayVideo = { enabled -> scope.launch { settingsRepo.setAutoPlayVideo(enabled) } },
                 onMuteVideo = { enabled -> scope.launch { settingsRepo.setMuteVideo(enabled) } },

@@ -65,6 +65,7 @@ import com.hrsthrt74.nshelf.data.GameNameLanguage
 import com.hrsthrt74.nshelf.data.MediaUsage
 import com.hrsthrt74.nshelf.data.PreviewSwipeUpPanel
 import com.hrsthrt74.nshelf.data.ShareMode
+import com.hrsthrt74.nshelf.data.ViewfinderZoomPreset
 import ui.feice.mochi.basic.MochiBarIconButton
 import ui.feice.mochi.basic.MochiSheet
 import ui.feice.mochi.basic.MochiSheetHeader
@@ -87,7 +88,7 @@ import ui.feice.mochi.theme.PaletteStyle
  * 设置面板的外壳：导航、顶栏、目录页，以及三页共用的页面骨架。
  *
  * 具体每一页的内容按「一页一个文件」拆开了：
- * - 传输 → `SettingsTransferPage.kt`（下载限速 + 扫码前的 VPN/热点提醒）
+ * - 传输 → `SettingsTransferPage.kt`（下载限速 + 取景框缩放预设 + 扫码前的 VPN/热点提醒）
  * - 图库 → `SettingsGalleryPage.kt`（游戏名语言 / 分享方式 / 上滑手势 / 显示以前的图片 /
  *   录像播放 / 清理重复文件）
  * - 个性化 → `SettingsAppearancePage.kt`（配色 / 实验性）+ `SettingsIconSection.kt`（图标色卡）
@@ -129,6 +130,8 @@ fun SettingsSheet(
     onGalleryOtherTipVisible: (Boolean) -> Unit,
     /** 下载限速（字节/秒），0 = 不限速。调试用。 */
     onDownloadThrottle: (Long) -> Unit,
+    /** 取景框缩放预设：便携 1/2/5，TV 1.5/3/6 */
+    onViewfinderZoomPreset: (ViewfinderZoomPreset) -> Unit,
     /** 录像循环播放 */
     onLoopVideo: (Boolean) -> Unit,
     /** 打开录像就自动播 */
@@ -195,6 +198,7 @@ fun SettingsSheet(
                         SettingsRoute.Transfer -> TransferPage(
                             settings = settings,
                             onDownloadThrottle = onDownloadThrottle,
+                            onViewfinderZoomPreset = onViewfinderZoomPreset,
                             onVpnHintDismissed = onVpnHintDismissed,
                             onHotspotHintDismissed = onHotspotHintDismissed,
                         )

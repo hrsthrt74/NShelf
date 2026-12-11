@@ -25,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.hrsthrt74.nshelf.data.AppSettings
 import com.hrsthrt74.nshelf.data.DOWNLOAD_THROTTLE_STEPS
+import com.hrsthrt74.nshelf.data.ViewfinderZoomPreset
 import kotlin.math.roundToInt
 import ui.feice.mochi.basic.MochiSwitch
 import ui.feice.mochi.list.MochiListRow
@@ -34,29 +35,62 @@ import ui.feice.mochi.list.MochiListSliderRow
  * 设置 → 传输页。
  *
  * 从原来的「通用」里拆出来：这一页只回答「文件和网络怎么走」——
- * 一头是本机下载限速，另一头是扫码接收前那两条网络提醒。
+ * 一头是本机下载限速，中间是扫码取景框的缩放档位，另一头是扫码接收前那两条网络提醒。
  *
  * 图库那边的事（游戏名、分享、播放、清理）都在 `SettingsGalleryPage.kt`，
  * 两页各自独立，改一边不用读另一边的代码。
  */
 
 /**
- * 传输：本机下载限速 + 扫码前的网络提醒。
+ * 传输：本机下载限速 + 取景框缩放档位 + 扫码前的网络提醒。
  *
- * 顺序仍然按「多久用一次」排：限速在前（调试时天天动），提醒在后（更像一句补充说明，
- * 平时不碰）。限速不带分组小标题 —— 它排第一，行标题「下载限速」已经说清楚，
- * 再顶一行「传输」就是和页面名重复。
+ * 顺序仍然按「多久用一次」排：限速在前（调试时天天动），缩放档位居中（扫码前偶尔换一次），
+ * 提醒在后（更像一句补充说明，平时不碰）。限速不带分组小标题 —— 它排第一，
+ * 行标题「下载限速」已经说清楚，再顶一行「传输」就是和页面名重复。
  */
 @Composable
 internal fun TransferPage(
     settings: AppSettings,
     onDownloadThrottle: (Long) -> Unit,
+    onViewfinderZoomPreset: (ViewfinderZoomPreset) -> Unit,
     onVpnHintDismissed: (Boolean) -> Unit,
     onHotspotHintDismissed: (Boolean) -> Unit,
 ) {
     SettingsPageColumn {
         ThrottleSection(settings.downloadThrottleBytesPerSecond, onDownloadThrottle)
+        ZoomSection(settings.viewfinderZoomPreset, onViewfinderZoomPreset)
         OtherSection(settings, onVpnHintDismissed, onHotspotHintDismissed)
+    }
+}
+
+/**
+ * 扫码的取景框缩放预设。
+ *
+ * 单独占一个「扫码」分组，不塞进下面的「其他」：这两件事一个是扫码时的手感设置，
+ * 一个是扫码前的网络提醒，混在一张卡片里会让「其他」变成什么都往里扔的抽屉。
+ *
+ * footer 把两套具体档位写出来：只写「便携 / TV」用户得自己猜差在哪，
+ * 双击取景框换档又是藏起来的手势，不写清楚就没人会发现 6× 那一档。
+ * 档位单独占一行：和上面那句挤一行太长，窄屏上会被截掉。
+ */
+@Composable
+private fun ZoomSection(
+    preset: ViewfinderZoomPreset,
+    onPresetChange: (ViewfinderZoomPreset) -> Unit,
+) {
+    SettingsSection(
+        title = "扫码",
+        footer = "设置双击取景框时，快速缩放的档位。\n便携 1× / 2× / 5×，TV 1.5× / 3× / 6×",
+    ) {
+        SettingToggles(
+            label = "取景框缩放预设",
+            options = listOf(
+                "便携模式" to ViewfinderZoomPreset.Portable,
+                "TV模式" to ViewfinderZoomPreset.Tv,
+            ),
+            value = preset,
+            onChange = onPresetChange,
+        )
     }
 }
 

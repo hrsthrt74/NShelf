@@ -61,6 +61,7 @@ import com.hrsthrt74.nshelf.data.GalleryImageCache
 import com.hrsthrt74.nshelf.data.ShareMode
 import com.hrsthrt74.nshelf.data.SwitchMediaItem
 import com.hrsthrt74.nshelf.data.ThumbnailLoader
+import com.hrsthrt74.nshelf.data.ViewfinderZoomPreset
 import com.hrsthrt74.nshelf.data.WifiCredentials
 import com.hrsthrt74.nshelf.data.decodeUri
 import com.hrsthrt74.nshelf.ui.scan.ScanBody
@@ -178,6 +179,8 @@ fun TransferSheet(
     onReconnect: () -> Unit,
     /** 分享走应用内的图标墙，还是直接拉起系统分享。和图片详情共用同一个设置项 */
     shareMode: ShareMode = ShareMode.InApp,
+    /** 取景框缩放档位：便携 1/2/5，TV 1.5/3/6。设置 → 传输里换完，下次扫码就按新的起步 */
+    zoomPreset: ViewfinderZoomPreset = ViewfinderZoomPreset.Portable,
     /** 面板要收起来了：调用方在这里把这一轮的状态收干净，下次打开才是「可以再扫一次」。 */
     onDismissed: () -> Unit,
     /** 「再传一批」：调用方要清掉「这批传过了」的记忆，否则同样几个文件会被当成传过了跳过。 */
@@ -324,7 +327,10 @@ fun TransferSheet(
                     // 取景框自己不带容器（原来直接摆在面板的 Column 里），这里给它垫一个
                     Column(Modifier.fillMaxWidth()) {
                         // 取景框自己带留白（方框居中），不再额外缩进
-                        ScanBody(onScanned = onScanned)
+                        ScanBody(
+                            onScanned = onScanned,
+                            zoomPreset = zoomPreset,
+                        )
                     }
                 } else {
                     // 状态、相片堆、按钮共用一个容器。
