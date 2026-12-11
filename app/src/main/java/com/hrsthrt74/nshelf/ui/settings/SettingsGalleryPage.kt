@@ -109,10 +109,6 @@ private fun GallerySection(
     onPreviewSwipeUpPanel: (PreviewSwipeUpPanel) -> Unit,
     onShareMode: (ShareMode) -> Unit,
 ) {
-    // 分享方式选了「系统」时，上滑必然直接拉起系统分享，这一项拨成「分享」还是「信息」都不再生效，
-    // 所以整行置灰：比在卡片下面写一句解释更快让人看明白「现在这项不用管」
-    val swipeUpDisabled = settings.shareMode == ShareMode.System
-
     // 游戏名语言：行标题自己够用，footer 只补一句「取不到会怎么办」
     SettingsSection(
         title = null,
@@ -146,8 +142,8 @@ private fun GallerySection(
         )
     }
 
-    // 图片上滑打开：分享方式选「系统」时整行置灰（原因见上面的 swipeUpDisabled），
-    // 置灰本身就是说明，所以这张卡下面不再挂任何 footer
+    // 图片上滑打开：分享方式选「系统」时这一项只对「分享」失效（上滑会直接拉起系统分享），
+    // 但「信息」依然有效，所以不置灰、照常可点 —— 拨到「信息」照样能开信息面板
     SettingsSection(title = null) {
         SettingToggles(
             label = "图片上滑打开",
@@ -157,7 +153,6 @@ private fun GallerySection(
             ),
             value = settings.previewSwipeUpPanel,
             onChange = onPreviewSwipeUpPanel,
-            enabled = !swipeUpDisabled,
         )
     }
 
