@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.hrsthrt74.nshelf.R
 import com.hrsthrt74.nshelf.data.AppIcon
@@ -175,6 +176,21 @@ internal fun AboutPage(
                 chevron = true,
             )
         }
+
+        // 整页最后一行署名：不进卡片、不可点，纯粹留一句作者的话垫底。
+        // 放在 SettingsPageColumn 的末尾，是为了让它排在开源许可之后 —— 列表滚动到底
+        // 看见它，就知道这页真的到头了；塞进任何一张卡片里都会让它看起来像个可点的设置项。
+        //
+        // 字号用 footnote（和封面版本号同一档），颜色取次要色压低存在感：这句是给愿意
+        // 翻到底的人看的彩蛋，不该跟「QQ 交流群」「开源许可」这些正经入口抢注意力。
+        // 居中靠 style 里的 textAlign：mochi 的 Text 没有 textAlign 参数（和帮助页一致），
+        // 再配 fillMaxWidth 把宽度撑满，否则文字会贴着左边，读起来像漏了缩进的正文。
+        Text(
+            text = "Made with a ❤️ of a gamer",
+            modifier = Modifier.fillMaxWidth(),
+            style = MochiTheme.textStyles.footnote.copy(textAlign = TextAlign.Center),
+            color = MochiTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
