@@ -52,11 +52,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.app.ActivityCompat
@@ -74,6 +82,8 @@ import com.hrsthrt74.nshelf.data.WifiCredentials
 import com.hrsthrt74.nshelf.data.WifiQrParser
 import com.hrsthrt74.nshelf.data.hasLocalNetworkAccess
 import com.hrsthrt74.nshelf.data.requiresLocalNetworkPermission
+import com.hrsthrt74.nshelf.ui.rememberRotation
+import com.hrsthrt74.nshelf.ui.switchGradient
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -87,7 +97,6 @@ import ui.feice.mochi.effect.content.MochiBlurVisibility
 import ui.feice.mochi.icons.MochiIonicon
 import ui.feice.mochi.shape.MochiConcentric
 import ui.feice.mochi.shape.MochiRoundedRectangle
-import ui.feice.mochi.shape.mochiBorder
 import ui.feice.mochi.theme.MochiTheme
 import java.util.concurrent.Executors
 import kotlin.coroutines.resume
@@ -179,6 +188,10 @@ fun ScanBody(
     // 不减的话两条弧不是同一个圆心画的，四个角上的空当会比四条边宽，看着就是「角上胖出来一块」
     val contentShape = MochiRoundedRectangle(MochiConcentric.inner(frameRadius, frameInset))
 
+    // 取景框那一圈 Switch 渐变顺时针转：时长、方向、减弱动态效果的处理都在通用函数里，
+    // 别处要转圈也直接用它（见 rememberRotation）
+    val gradientTurn = rememberRotation()
+
     // 相机区域
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Box(
@@ -197,7 +210,10 @@ fun ScanBody(
                             // 圆角那一圈会出锯齿台阶；mochiBorder 是把轮廓缩半个线宽再直接画，
                             // 边线是干净的，外缘也正好贴着形状边缘。
                             // 它只是绘制，不参与命中测试，双指缩放照样穿过去
-                            .mochiBorder(frameStroke, scheme.primary, frameShape)
+                            .mochiGradientBorder(frameStroke, frameShape) {
+                                // 进度在绘制阶段读，触发重绘但不重组：相机预览和识别器不会跟着一遍遍重建
+                                switchGradient(gradientTurn.value)
+                            }
                             // 把画面往里收，框和画面之间才空出那段距离
                             .padding(frameInset)
                     } else {
@@ -300,7 +316,8 @@ fun ScanBody(
 
     // 只有「扫描第一张二维码」这一句会呼吸：它是叫用户动手的引导，闪一闪比干等着显眼。
     // 权限提示和扫码报错是要读的内容，一直闪反而看不完，所以那几句一动不动。
-    // 系统开了「减弱动态效果」就不呼吸了 —— 一直明暗往复对前庭敏感的人不友好
+    // 系统开了「减弱动态效果」就不呼吸了 —— 一直明暗往复对前庭敏感的人不友好。
+    // 取景框那圈渐变也读这个开关停转（在 rememberRotation 里），一处设置管住所有动效。
     val reduceMotion = mochiReduceMotion()
     val waiting = waitingForCode && !reduceMotion
 
@@ -681,6 +698,34 @@ private fun Context.openAppSettings() {
         .setData(Uri.fromParts("package", packageName, null))
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     runCatching { startActivity(intent) }
+}
+
+/**
+ * 沿轮廓描一圈渐变线。
+ *
+ * 和 mochi 的 `mochiBorder` 画法一样：把轮廓缩进半个线宽再描边，
+ * 圆角处才不会有 `clipPath` 挖空留下的锯齿；区别是颜色交给 [brush] 现算 ——
+ * 取景框用它画会转的 Switch 渐变。
+ *
+ * [brush] 在绘制阶段调用，里面读到的动画状态只会重绘这一圈线，不会触发重组。
+ * 这一点要紧：取景框里挂着相机预览和逐帧识别器，重组它们代价太大。
+ */
+private fun Modifier.mochiGradientBorder(
+    width: Dp,
+    shape: Shape,
+    brush: () -> Brush,
+): Modifier = drawWithCache {
+    val w = width.toPx().coerceAtLeast(0f)
+    val inner = Size((size.width - w).coerceAtLeast(0f), (size.height - w).coerceAtLeast(0f))
+    // 轮廓只跟尺寸/形状有关，缓存下来，别每帧重算
+    val outline = shape.createOutline(inner, layoutDirection, this)
+    val stroke = Stroke(w)
+    onDrawWithContent {
+        drawContent()
+        if (w > 0f) {
+            translate(w / 2f, w / 2f) { drawOutline(outline, brush(), style = stroke) }
+        }
+    }
 }
 
 /**
