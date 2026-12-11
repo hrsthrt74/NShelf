@@ -24,6 +24,8 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Paint as AndroidPaint
+import android.graphics.Path as AndroidPath
 import android.net.Uri
 import android.os.SystemClock
 import android.provider.Settings
@@ -72,12 +74,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.drawOutline
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -113,9 +116,11 @@ import ui.feice.mochi.anim.mochiReduceMotion
 import ui.feice.mochi.effect.content.MochiBlurText
 import ui.feice.mochi.effect.content.MochiBlurTransitions
 import ui.feice.mochi.effect.content.MochiBlurVisibility
+import ui.feice.mochi.effect.shadow.drawMochiShadow
 import ui.feice.mochi.icons.MochiIonicon
 import ui.feice.mochi.shape.MochiConcentric
 import ui.feice.mochi.shape.MochiRoundedRectangle
+import ui.feice.mochi.theme.MochiShadowLevel
 import ui.feice.mochi.theme.MochiTheme
 import java.util.concurrent.Executors
 import kotlin.coroutines.resume
@@ -198,11 +203,13 @@ fun ScanBody(
 
     // 取景框的形状用 mochi 的连续曲率圆角（G2）：直边到圆角曲率连续，比普通圆弧「顺着」得多
     val frameRadius = 20.dp
-    // 线宽和「线与画面之间的空当」分开写：描边是贴着边界往里画的，
-    // 所以画面要按「线宽 + 空当」往里收，肉眼看到的那条间隙才正好是 frameGap
-    val frameStroke = 3.dp
-    val frameGap = 6.dp
-    val frameInset = frameStroke + frameGap
+    // 边框是「两条同宽的线」摞起来的：外圈渐变、内圈最低表面层级的实色。
+    // 描边都是贴着边界往里画的，两圈合起来正好占掉 2 × 线宽，
+    // 所以画面按这个总厚度往里收 —— 里面那圈实色就直接贴着画面，中间不再留空当。
+    // 5dp 一圈：两圈加起来 10dp，视觉上够「实」，也和原来「一圈线 + 一段空当」占的 9dp 差不多，
+    // 取景框和画面的比例不会因为加厚而突然变小
+    val frameStroke = 5.dp
+    val frameInset = frameStroke * 2
 
     val frameShape = MochiRoundedRectangle(frameRadius)
     // 圆角同心：画面比边框往里收了 frameInset，内圈圆角就得减掉同样的量。
@@ -212,6 +219,10 @@ fun ScanBody(
     // 取景框那一圈 Switch 渐变顺时针转：时长、方向、减弱动态效果的处理都在通用函数里，
     // 别处要转圈也直接用它（见 rememberRotation）
     val gradientTurn = rememberRotation()
+
+    // 取景框整体浮在面板上一层的淡淡影子。档位取 raised（常驻浮动栏那一档，环境影只有 8% 左右，很淡）；
+    // 深浅色的系数在档位里分开配，深色背景上会自动加重一点才看得出
+    val frameShadow = MochiTheme.shadows.raised
 
     // 相机区域
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -226,16 +237,29 @@ fun ScanBody(
                 .then(
                     if (hasCamera) {
                         Modifier
-                            // 描边用 mochiBorder 而不是 Modifier.border：连续圆角的轮廓是任意路径，
+                            // 阴影垫在框的外面（画在框之前，框连同两圈描边随后整体盖上去），
+                            // 所以它只会从边缘往外散，不会糊住画面
+                            .mochiFrameShadow(
+                                cornerRadius = frameRadius,
+                                level = frameShadow,
+                                dark = scheme.isDark,
+                                color = scheme.shadow,
+                            )
+                            // 两圈描边是自己算的几何路径，不用 Modifier.border：连续圆角的轮廓是任意路径，
                             // border 会拿 clipPath 把内侧挖掉，而 Android 的 clipPath 不做抗锯齿，
-                            // 圆角那一圈会出锯齿台阶；mochiBorder 是把轮廓缩半个线宽再直接画，
-                            // 边线是干净的，外缘也正好贴着形状边缘。
+                            // 圆角那一圈会出锯齿台阶；这里是直接填充算出来的环带，边线是干净的。
+                            // 画两圈：外圈渐变，内圈最低表面层级的实色，同宽首尾相接（没有间隙）。
                             // 它只是绘制，不参与命中测试，双指缩放照样穿过去
-                            .mochiGradientBorder(frameStroke, frameShape) {
-                                // 进度在绘制阶段读，触发重绘但不重组：相机预览和识别器不会跟着一遍遍重建
-                                switchGradient(gradientTurn.value)
-                            }
-                            // 把画面往里收，框和画面之间才空出那段距离
+                            .mochiGradientBorder(
+                                width = frameStroke,
+                                shape = frameShape,
+                                innerColor = scheme.surfaceContainerLowest,
+                                brush = {
+                                    // 进度在绘制阶段读，触发重绘但不重组：相机预览和识别器不会跟着一遍遍重建
+                                    switchGradient(gradientTurn.value)
+                                },
+                            )
+                            // 把画面往里收，让出两圈描边占掉的厚度
                             .padding(frameInset)
                     } else {
                         Modifier
@@ -749,29 +773,101 @@ private fun Context.openAppSettings() {
 }
 
 /**
- * 沿轮廓描一圈渐变线。
+ * 给整块取景框垫一层柔和的阴影。
  *
- * 和 mochi 的 `mochiBorder` 画法一样：把轮廓缩进半个线宽再描边，
- * 圆角处才不会有 `clipPath` 挖空留下的锯齿；区别是颜色交给 [brush] 现算 ——
- * 取景框用它画会转的 Switch 渐变。
+ * 用 mochi 的阴影档位（[MochiShadowLevel]）：往里收、半径大的环境影 + 很小很淡的接触影，
+ * 边缘是高斯模糊、没有 Material 来源阴影那种发硬的过渡。
+ *
+ * 形状按圆角矩形画而不是走连续曲率的路径版本：阴影已经糊开了，看不出 G2 和圆弧的差别；
+ * 而圆角矩形这条路在 Android 13+ 是着色器解析着画的，不给每个形状生成模糊遮罩纹理，也不会留着不释放。
+ *
+ * 绘制顺序是先阴影后内容 —— 框（背景 + 两圈描边）会完整盖住阴影的内侧，
+ * 所以只在框外留一圈淡淡的晕，不会把画面压暗。
+ */
+private fun Modifier.mochiFrameShadow(
+    /** 圆角半径，和取景框的 G2 圆角取同一个值，阴影的转角才跟得上 */
+    cornerRadius: Dp,
+    /** 用哪一档阴影（见 MochiTheme.shadows） */
+    level: MochiShadowLevel,
+    /** 深色主题下档位里的系数会换一套，得告诉它现在是哪套 */
+    dark: Boolean,
+    color: Color,
+): Modifier = drawWithCache {
+    // 换算成像素参数：这里在绘制域里，密度直接从 CacheDrawScope 拿；尺寸/档位不变就不会重算
+    val shadow = level.resolve(this, dark)
+    val radius = cornerRadius.toPx()
+    val box = Rect(Offset.Zero, size)
+    onDrawWithContent {
+        drawMochiShadow(box, radius, shadow, color)
+        drawContent()
+    }
+}
+
+/**
+ * 沿轮廓画两圈同宽的环带：外圈渐变、内圈实色。
+ *
+ * 不用「画一条描边」的办法：描边的粗细写在轮廓路径上，而两条各自按同心圆角缩进去的形状
+ * 并不是彼此的平行曲线 —— 直边上正好差一个线宽，转到圆角处间距就变了，
+ * 两圈叠在一起时外圈会显得胖、内圈显得瘦（G2 连续曲率圆角尤其明显）。
+ *
+ * 这里改成几何上等距：先拿形状外轮廓，用「描边环带」把边缘啃掉 d 得到严格内缩的形状
+ * （`Path.op` 求差集，纯几何运算、不做 clip，所以渲染时照常有抗锯齿），
+ * 再让两圈各占一层差集 —— 外圈 `形状 − 内缩 w`、内圈 `内缩 w − 内缩 2w`。
+ * 这样直边和圆角处两圈的厚度都精确等于 w。
  *
  * [brush] 在绘制阶段调用，里面读到的动画状态只会重绘这一圈线，不会触发重组。
  * 这一点要紧：取景框里挂着相机预览和逐帧识别器，重组它们代价太大。
  */
 private fun Modifier.mochiGradientBorder(
+    /** 每一圈的厚度；两圈同宽，总厚度是它的两倍 */
     width: Dp,
+    /** 外轮廓的形状；MochiRoundedRectangle 给的是 Outline.Generic，正好能拿路径出来算 */
     shape: Shape,
+    /** 内圈的实色：取景框用最低表面层级，好让画面和渐变之间隔一层「实体」 */
+    innerColor: Color,
     brush: () -> Brush,
 ): Modifier = drawWithCache {
     val w = width.toPx().coerceAtLeast(0f)
-    val inner = Size((size.width - w).coerceAtLeast(0f), (size.height - w).coerceAtLeast(0f))
-    // 轮廓只跟尺寸/形状有关，缓存下来，别每帧重算
-    val outline = shape.createOutline(inner, layoutDirection, this)
-    val stroke = Stroke(w)
+    // 形状外轮廓。G2 圆角是任意路径，所以这里拿到的一定是 Outline.Generic
+    val outline = (shape.createOutline(size, layoutDirection, this) as Outline.Generic).path
+    val src = outline.asAndroidPath()
+
+    // 只用来把轮廓「两侧各撑开 d」：strokeWidth 给 2d，getFillPath 得到的就是那条环带，
+    // 形状减去环带就剩往里收了 d 的轮廓。转角用圆接头，免得以后换成直角形状时撑出尖刺
+    val pen = AndroidPaint().apply {
+        style = AndroidPaint.Style.STROKE
+        strokeJoin = AndroidPaint.Join.ROUND
+        strokeCap = AndroidPaint.Cap.ROUND
+    }
+
+    /** 形状往里收 d 的结果（严格等距；曲线段由 Skia 数值求偏移，误差远小于一像素） */
+    fun insetBy(d: Float): AndroidPath {
+        val band = AndroidPath()
+        pen.strokeWidth = 2f * d
+        pen.getFillPath(src, band)
+        // 环带是「外圈 + 内圈」两条嵌套轮廓，用奇偶填充保证中间那个洞真的被挖掉；
+        // 这样 op 求差时减掉的才是这一圈，而不是整块
+        band.fillType = AndroidPath.FillType.EVEN_ODD
+        return AndroidPath().apply { op(src, band, AndroidPath.Op.DIFFERENCE) }
+    }
+
+    // 两条分界：往里一个线宽是「渐变 / 实色」的界线，两个线宽是实色和画面的交界
+    val edge = insetBy(w)
+    val inside = insetBy(2f * w)
+    // 两圈环带各自是两条线之间的那个窄条
+    val gradientBand = AndroidPath().apply { op(src, edge, AndroidPath.Op.DIFFERENCE) }
+    val innerBand = AndroidPath().apply { op(edge, inside, AndroidPath.Op.DIFFERENCE) }
+    // 环带路径只在尺寸/形状变了才要重算，缓存在这里是必要的：Path.op 不便宜
+    val gradientPath = gradientBand.asComposePath()
+    val innerPath = innerBand.asComposePath()
+
     onDrawWithContent {
         drawContent()
         if (w > 0f) {
-            translate(w / 2f, w / 2f) { drawOutline(outline, brush(), style = stroke) }
+            // 两圈严丝合缝、不重叠，先后无所谓。渐变的 brush 按整个绘制区域铺开（和原来 drawOutline 一致），
+            // 所以旋转的 Switch 渐变看起来还是绕框走一圈，不会因为换成路径填充而变形
+            drawPath(gradientPath, brush())
+            drawPath(innerPath, innerColor)
         }
     }
 }
