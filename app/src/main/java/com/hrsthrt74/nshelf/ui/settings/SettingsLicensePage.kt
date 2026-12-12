@@ -180,8 +180,10 @@ private fun Library.repoUrl(): String? =
  * 不用 Custom Tabs：这一页点出去的多半是 GitHub，用户十有八九装着对应的 App，
  * 交给系统解析能直接落到 App 里；没有 App 才退到浏览器。跑不起来时静默放弃 ——
  * 许可页点不动不算致命，不值得为它弹一个崩溃提示。
+ *
+ * internal：关于页的「GitHub 仓库」行也是同一个动作，共用这一份，别各写一遍。
  */
-private fun android.content.Context.openExternalLink(url: String) {
+internal fun android.content.Context.openExternalLink(url: String) {
     runCatching {
         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
     }

@@ -81,6 +81,11 @@ private const val QQ_GROUP_URL = "https://qm.qq.com/q/L9LWOFM2Mc"
 private const val QQ_GROUP_NUMBER = "903256563"
 
 /**
+ * 项目仓库地址，点击时交给系统打开（多半落到 GitHub App，没有则退到浏览器）。
+ */
+private const val GITHUB_URL = "https://github.com/hrsthrt74/NShelf/"
+
+/**
  * 加 QQ 交流群的完整动作：复制群号 → 系统提示 → 打开加群短链。
  *
  * 有两处入口（关于页的「QQ 交流群」行、排查页的「点我反馈」行），动作完全一样，抽出来共用。
@@ -109,7 +114,7 @@ internal fun joinQQGroup(context: android.content.Context) {
 private val AboutHeaderVerticalPadding = 20.dp
 
 /**
- * 关于：图标 + 应用名 + 版本，下面接 QQ 群、支持作者和开源许可。
+ * 关于：图标 + 应用名 + 版本，下面接 QQ 群、GitHub 仓库、支持作者和开源许可。
  *
  * 顶部这一块是这一页的「封面」：一张**不带小标题**的分组卡片，里面居中竖排
  * 图标 / 应用名 / 版本三行。以前是「关于」分组里一行「版本」——小标题、卡片框、
@@ -153,6 +158,18 @@ internal fun AboutPage(
             MochiListRow(
                 title = "QQ 交流群",
                 onClick = { joinQQGroup(context) },
+                chevron = true,
+            )
+        }
+
+        // GitHub 仓库：紧跟在 QQ 交流群后面，这两行是同一类入口 —— 都是「去找这个项目」，
+        // 一行去群里问人，一行去看源码和 issue，排在一起用户一眼就知道该点哪一行。
+        // 打开动作复用许可页那份 [openExternalLink]：同样是丢给系统解析，失败静默，
+        // 不为了一个外链让整页崩掉
+        SettingsSection(title = null) {
+            MochiListRow(
+                title = "GitHub 仓库",
+                onClick = { context.openExternalLink(GITHUB_URL) },
                 chevron = true,
             )
         }
