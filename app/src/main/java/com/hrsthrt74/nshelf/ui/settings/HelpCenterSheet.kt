@@ -44,8 +44,9 @@ import ui.feice.mochi.theme.MochiDefaults
 /**
  * 帮助中心面板：首页（传输页）那颗「帮助」按钮打开的就是它。
  *
- * 原先这三条散在「设置 → 关于 → 帮助」分组里，现在整体搬到这里，关于页只留应用信息和
- * 支持作者那一类东西。目录页是「帮助」两个字的入口，点一条在面板内部推一页进去，
+ * 原先这几条散在「设置 → 关于 → 帮助」分组里，现在整体搬到这里，关于页只留应用信息和
+ * 支持作者那一类东西。目录页是「帮助」两个字的入口，条目按「传输」「图库」两组摆，
+ * 点一条在面板内部推一页进去，
  * 顶栏的关闭就地变成返回，退到目录页再关面板 —— 和设置面板是同一套「目录 + 二级页」。
  *
  * 传输面板（扫码取景框）里那颗「帮助」不归它管：那条路继续打开 [HelpSheet]，
@@ -99,6 +100,7 @@ fun HelpCenterSheet(
 
                         HelpCenterRoute.UploadTrouble -> UploadTroublePage()
                         HelpCenterRoute.OtherCategory -> OtherCategoryPage()
+                        HelpCenterRoute.Recognize -> RecognizePage()
 
                         // 剩下的就是目录页
                         else -> HelpCenterMenu(nav)
@@ -109,14 +111,21 @@ fun HelpCenterSheet(
     }
 }
 
-/** 面板内的路由。根页是三条帮助的目录，其余是点进去的二级页。 */
+/** 面板内的路由。根页是分两组排的帮助目录，其余是点进去的二级页。 */
 private object HelpCenterRoute {
     const val Root = "help"
+
+    // —— 传输 ——
+    /** 扫码发送截图的标准流程 */
     const val HowToSend = "help/how-to-send"
     /** 发送走不通时的排查页 */
     const val UploadTrouble = "help/upload-trouble"
+
+    // —— 图库 ——
     /** 图库里「其他」分组是什么 */
     const val OtherCategory = "help/other-category"
+    /** 截图是怎么被认成哪款游戏的 */
+    const val Recognize = "help/recognize"
 }
 
 /**
@@ -134,6 +143,7 @@ private fun HelpCenterHeader(route: String, onLeading: () -> Unit) {
             HelpCenterRoute.HowToSend -> "如何发送截图"
             HelpCenterRoute.UploadTrouble -> "无法发送截图"
             HelpCenterRoute.OtherCategory -> "关于「其他」分类"
+            HelpCenterRoute.Recognize -> "关于截图识别"
             else -> "帮助"
         },
         navigationIcon = {
@@ -149,16 +159,20 @@ private fun HelpCenterHeader(route: String, onLeading: () -> Unit) {
 }
 
 /**
- * 目录页：从「关于」搬过来的那三条帮助。
+ * 目录页：四条帮助，按「传输」「图库」两组摆。
  *
- * 沿用它们在关于页里的样子 —— 一张不带小标题的分组卡片、三行带 › 的列表行：
- * 「帮助」两个字已经在顶栏上，卡片里再写一遍是重复。顺序也照旧，
- * 先讲正常流程，再讲走不通怎么办，最后是最容易困惑的「其他」分组。
+ * 这张卡片原先是从「关于」整块搬过来的，那时三行不带小标题 —— 条目少，一眼扫完，
+ * 加标题只是多一层噪音。加到四条之后正好能一分为二：前两条讲「怎么把截图传进来」，
+ * 后两条讲「传进来之后图库里看到的那些名字、图标和分组是怎么来的」。两组各两行，
+ * 每行都还在一屏之内，不用滚。
+ *
+ * 组内顺序沿用原来的逻辑：先讲正常流程，再讲走不通 / 看不懂的情况。
  */
 @Composable
 private fun HelpCenterMenu(nav: MochiNavigator) {
     SettingsPageColumn {
-        SettingsSection(title = null) {
+        // 传输：从 Switch 到手机这条路上会遇到的事
+        SettingsSection(title = "传输") {
             MochiListRow(
                 title = "如何发送截图？",
                 onClick = { nav.push(HelpCenterRoute.HowToSend) },
@@ -169,9 +183,18 @@ private fun HelpCenterMenu(nav: MochiNavigator) {
                 onClick = { nav.push(HelpCenterRoute.UploadTrouble) },
                 chevron = true,
             )
+        }
+
+        // 图库：传进来之后，应用是怎么看懂这些文件的
+        SettingsSection(title = "图库") {
             MochiListRow(
                 title = "关于「其他」分类",
                 onClick = { nav.push(HelpCenterRoute.OtherCategory) },
+                chevron = true,
+            )
+            MochiListRow(
+                title = "关于截图识别",
+                onClick = { nav.push(HelpCenterRoute.Recognize) },
                 chevron = true,
             )
         }

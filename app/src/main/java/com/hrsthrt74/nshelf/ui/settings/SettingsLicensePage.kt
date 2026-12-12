@@ -22,8 +22,10 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -38,13 +40,19 @@ import com.mikepenz.aboutlibraries.entity.Library
 import com.mikepenz.aboutlibraries.util.withContext
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.effect.mask.mochiScrollFadeMask
+import ui.feice.mochi.list.MochiListDefaults
 import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.list.mochiListSection
 import ui.feice.mochi.list.rows
 import ui.feice.mochi.theme.MochiTheme
 
 /**
- * 设置 → 关于 → 「开源许可」推进来的这一页：应用里用到的第三方组件清单。
+ * 设置 → 关于 → 「开源许可」推进来的这一页：第三方组件清单 + 游戏数据来源。
+ *
+ * 页面分两块，因为出处不一样：下面那张长清单是**代码依赖**，由 AboutLibraries 扫依赖树生成；
+ * 最前面那张「数据来源」是**数据依赖**（游戏名来自社区项目 TitleDB、图标来自 nlib 的公开接口），
+ * 插件扫不到它们 —— 它们是 JSON 和图片，不是 Gradle 依赖 —— 所以只能手写，
+ * 而手写的东西只有在用户点得到链接时才有意义，因此两行都挂了 ↗。
  *
  * 数据不是手写的，而是 AboutLibraries 插件在 **构建期** 扫依赖树生成的
  * `res/raw/aboutlibraries.json`（见 `app/build.gradle.kts` 里的插件与 `offlineMode`）。
@@ -91,6 +99,33 @@ internal fun LicensePage() {
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 24.dp),
         ) {
+            // 数据来源卡：上面这张清单是「代码依赖」，这一张是「数据依赖」，出处不同所以分开。
+            // 放在最前：清单几十行，想知道「图库里的名字和图标哪来的」的人不该先滚完整份组件表
+            item(key = "data-sources") {
+                SettingsSection(
+                    title = "数据来源",
+                    footer = "游戏名与图标来自社区项目，非任天堂官方提供。",
+                ) {
+                    MochiListRow(
+                        title = "游戏名 · TitleDB",
+                        subtitle = "blawar/titledb",
+                        chevron = true,
+                        onClick = {
+                            context.openExternalLink("https://github.com/blawar/titledb")
+                        },
+                    )
+                    MochiListRow(
+                        title = "游戏图标 · nlib",
+                        subtitle = "api.nlib.cc",
+                        chevron = true,
+                        onClick = { context.openExternalLink("https://api.nlib.cc") },
+                    )
+                }
+                // LazyColumn 的 item 之间没有自动间距，所以卡片后面自己补一段：
+                // 跟设置页各分组之间的 28dp 对齐，不补就会和下面那张组件卡贴在一起
+                Spacer(Modifier.height(MochiListDefaults.SectionSpacing))
+            }
+
             if (libraries.isEmpty()) {
                 // 理论上不会走到：JSON 是构建期生成的，跟着 APK 一起装进来。
                 // 真为空多半是插件没跑（比如手工改了工程），给一句话比给一片空白强

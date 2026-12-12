@@ -35,7 +35,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.hrsthrt74.nshelf.R
-import ui.feice.mochi.basic.Text
 import ui.feice.mochi.list.MochiListDefaults
 import ui.feice.mochi.shape.MochiRoundedRectangle
 import ui.feice.mochi.theme.MochiDefaults
@@ -75,11 +74,9 @@ internal fun OtherCategoryPage() {
                 )
 
                 Spacer(Modifier.height(16.dp))
-                Text(
-                    text = "无法识别的软件、部分系统软件，以及体验版游戏等会在此显示。",
-                    style = MochiTheme.textStyles.body,
-                    color = MochiTheme.colorScheme.onSurface,
-                )
+                // 正文样式和另外两页的帮助文案统一（15sp + 次要色，见 HelpCommon.kt）；
+                // 这张卡上面有插图，排版是自定义的，所以只共用 [HelpBody] 而不套 HelpNoteCard
+                HelpBody("无法识别的软件、部分系统软件，以及体验版游戏等会在此显示。")
             }
         }
     }
