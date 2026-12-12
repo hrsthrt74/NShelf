@@ -40,11 +40,13 @@ import com.hrsthrt74.nshelf.data.MediaStoreSink
 import com.hrsthrt74.nshelf.data.SettingsRepository
 import com.hrsthrt74.nshelf.data.SwitchApi
 import com.hrsthrt74.nshelf.data.SwitchSession
+import com.hrsthrt74.nshelf.data.VideoPoster
 import com.hrsthrt74.nshelf.data.WifiCredentials
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -97,7 +99,7 @@ data class DownloadResult(
      *
      * 同一张截图在 Switch 上「发送到智能设备」两次，文件名完全一样（以拍摄时间戳开头），
      * 这里就是用来把这些重复挡在相册外面的计数。全部跳过时 [succeeded] 会是 0，
-     * 界面据此显示「这些之前都存过了」而不是「已保存 0 项」。
+     * 界面据此显示「N 项已在相册中」而不是「已保存 0 项」。
      */
     val skipped: Int = 0,
     val failures: List<String>,
@@ -592,7 +594,73 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                 MediaStoreSink.savedEntries(resolver, targets.first().isVideo)
             }
 
+            // 录像要先花一秒去切片解封面（见下），这段时间界面不能停在「已连接」上 ——
+            // 一颗静止的 Wi-Fi 图标看着就像卡死了。
+            //
+            // 这一段也算进总进度，占前面的 [PREPARE_SHARE]：切片没有字节数可报，
+            // 就按时间让它**慢慢爬**上去（每 [PREPARE_TICK_MS] 蹭一点），
+            // 爬到 9% 左右停住等切片结束，补满 10% 之后再由真实字节接管剩下的 90%。
+            // 一下跳满 10% 再干等，和卡在 0% 是同一个观感，只是数字好看点。
+            val first = targets.first()
+            val willProbe = first.isVideo && MediaStoreSink.baseNameOf(first.fileName) !in savedEntries
+            val baseShare = if (willProbe) PREPARE_SHARE else 0f
+
+            /** 把「第 [index] 项走到 [fraction]」折算成整体百分比（含前面那一段准备期）。 */
+            fun overallAt(index: Int, fraction: Float): Float =
+                baseShare + (1f - baseShare) * ((index + fraction) / targets.size)
+
             try {
+                // 准备期：切片取封面。进度自己往上蹭，蹭的幅度只到 90% 的位置，
+                // 剩下那一点留给「真正的下载刚开始」—— 那一下的推进才说明链路真的在跑。
+                if (willProbe) {
+                    state = state.copy(
+                        download = DownloadProgress(
+                            index = 0,
+                            total = targets.size,
+                            fileName = first.fileName,
+                            fraction = 0f,
+                            overall = 0f,
+                        ),
+                    )
+                    var creeped = 0f
+                    val creep = launch {
+                        val ceiling = baseShare * CREEP_LIMIT
+                        while (isActive) {
+                            delay(PREPARE_TICK_MS.toLong())
+                            // 渐近而不是匀速：每一格只走「离上限还差的那段」的 [CREEP_RATE]。
+                            // 于是前面走得顺、越接近 9% 越慢，切片拖多久都一直在动 ——
+                            // 匀速会爬到顶然后死死停住，那又变成「卡住」了。
+                            creeped += (ceiling - creeped) * CREEP_RATE
+                            state = state.copy(
+                                download = DownloadProgress(
+                                    index = 0,
+                                    total = targets.size,
+                                    fileName = first.fileName,
+                                    fraction = 0f,
+                                    overall = creeped,
+                                ),
+                            )
+                        }
+                    }
+                    // 录像的封面：把首尾两小块要过来切片解一帧（见 [VideoPoster]）。
+                    // 必须排在真正下载前面 —— Switch 的服务一次只伺候一个请求，
+                    // 排在后面就等于排在整段视频后面，封面还是要等到最后才出。
+                    runCatching {
+                        VideoPoster.captureRemote(first.fileName, getApplication<Application>().cacheDir)
+                    }
+                    creep.cancel()
+                    // 准备期收尾：补满这 10%，后面按真实字节接着走
+                    state = state.copy(
+                        download = DownloadProgress(
+                            index = 0,
+                            total = targets.size,
+                            fileName = first.fileName,
+                            fraction = 0f,
+                            overall = baseShare,
+                        ),
+                    )
+                }
+
                 targets.forEachIndexed { index, item ->
                     val key = MediaStoreSink.baseNameOf(item.fileName)
 
@@ -602,6 +670,10 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                         // 跳过不等于不能用：相册里那一份就在那儿，分享列表里照样要有它
                         savedEntries[key]?.let { uri ->
                             saved += SavedMedia(uri, item.isVideo, item.fileName)
+                            // 录像之前就存过：相册里那份是完整的，封面直接从这里取
+                            if (item.isVideo) {
+                                runCatching { VideoPoster.captureSaved(resolver, uri, item.fileName) }
+                            }
                         }
                         skipped++
                         state = state.copy(
@@ -610,7 +682,7 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                                 total = targets.size,
                                 fileName = item.fileName,
                                 fraction = 1f,
-                                overall = (index + 1) / targets.size.toFloat(),
+                                overall = overallAt(index, 1f),
                             ),
                         )
                         return@forEachIndexed
@@ -622,7 +694,7 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                             total = targets.size,
                             fileName = item.fileName,
                             fraction = 0f,
-                            overall = index / targets.size.toFloat(),
+                            overall = overallAt(index, 0f),
                         ),
                     )
                     val sink = MediaStoreSink(resolver, item)
@@ -636,7 +708,7 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                                         total = targets.size,
                                         fileName = item.fileName,
                                         fraction = fraction,
-                                        overall = (index + fraction) / targets.size,
+                                        overall = overallAt(index, fraction),
                                     ),
                                 )
                             }
@@ -647,6 +719,10 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                         sink.uri?.let { uri ->
                             saved += SavedMedia(uri, item.isVideo, item.fileName)
                             savedEntries[key] = uri
+                            // 文件完整了，封面这一步必成：途中没抽到（索引在尾部）的那些就等这一下
+                            if (item.isVideo) {
+                                runCatching { VideoPoster.captureSaved(resolver, uri, item.fileName) }
+                            }
                         }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
@@ -697,6 +773,8 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
         if (state.phase == LinkPhase.Connecting || state.phase == LinkPhase.Reading) return
         // 「这批传过了」的记忆跟着这一轮一起作废，否则下一批挑到同样的文件会被跳过
         autoDownloadedShare = null
+        // 这一批的录像封面也一并扔掉：下一个分享换个视频，留着旧封面只会在文件名相撞时张冠李戴
+        VideoPoster.clear()
         state = state.copy(
             phase = LinkPhase.Idle,
             session = null,
@@ -788,6 +866,29 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
             Http.Transport.ProcessBound to 1,
             Http.Transport.UrlConnection to 1,
         )
+
+        /**
+         * 录像切封面那一步占总进度的多少。
+         *
+         * 切片要 4MB、大概一秒，而整段视频二三十 MB —— 按字节算不到 20%，按时间算也就几十分之一。
+         * 定成 10% 是为了让进度圈一开始就明确「动起来了」，又不至于把后面真实字节的刻度压得太扁：
+         * 这个数越大，剩下 90% 里每一格代表的字节就越多，进度条反而更不跟手。
+         */
+        const val PREPARE_SHARE = 0.1f
+
+        /** 准备期的刷新间隔。60ms 一格，2~3 倍屏上看着是连续的，也不至于把主线程刷爆。 */
+        const val PREPARE_TICK_MS = 60
+
+        /**
+         * 准备期每格往上蹭多少：每次只走「离上限还差的那一段」的这个比例。
+         *
+         * 60ms 一格、0.07 的系数，时间常数大约半秒多 —— 开头走得顺，之后越来越慢，但**一直在动**。
+         * 匀速会爬到顶然后死死停住，那又变成「卡住」了。这个数调小 = 更慢更含蓄，调大 = 更快。
+         */
+        const val CREEP_RATE = 0.07f
+
+        /** 自己蹭的上限（占 [PREPARE_SHARE] 的比例）：剩下的留给「真下载刚开始」那一下。 */
+        const val CREEP_LIMIT = 0.9f
     }
 }
 

@@ -61,6 +61,7 @@ import com.hrsthrt74.nshelf.data.GalleryImageCache
 import com.hrsthrt74.nshelf.data.ShareMode
 import com.hrsthrt74.nshelf.data.SwitchMediaItem
 import com.hrsthrt74.nshelf.data.ThumbnailLoader
+import com.hrsthrt74.nshelf.data.VideoPoster
 import com.hrsthrt74.nshelf.data.ViewfinderZoomPreset
 import com.hrsthrt74.nshelf.data.WifiCredentials
 import com.hrsthrt74.nshelf.data.decodeUri
@@ -137,6 +138,14 @@ private fun fanShift(index: Int, count: Int): Float = (index - (count - 1) / 2f)
  * [MochiBlurCrossfade] 按进度插值（相机那屏和状态那屏高度不一样，硬换会跳）。
  */
 private val SheetFade = MochiBlurTransition(blur = 0.dp, scale = 1f)
+
+/**
+ * 录像封面的出现方式：只淡、不糊、不缩。
+ *
+ * 它是一张已经定好的静帧，没必要「从糊里清晰起来」那么强调（那是给状态切换用的）；
+ * 但直接硬切又太生硬，所以只要一次干净的淡入。
+ */
+private val PosterFade = MochiBlurTransition(blur = 0.dp, scale = 1f)
 
 /**
  * 面板正文左右的留白。
@@ -545,7 +554,7 @@ private fun StatusContent(state: TransferUiState, kind: StatusKind) {
  *
  * 三种信息都可能同时出现（存了几项 / 跳过几项重复 / 失败几项），
  * 按「有没有、值不值一提」依次拼，别让「成功 0 项 · 失败 0 项」这种半成品口径露出来：
- * - 全部重复 → 「这 3 项之前都存过了」比「已保存 0 项」更像人话
+ * - 全部重复 → 「N 项已在相册中」，比「已保存 0 项」说得清楚，也不像口语
  * - 有失败 → 失败永远要说出来，跳过的重复跟在后面
  * - 什么都没有 → 老老实实报存了几项
  */
@@ -560,7 +569,7 @@ private fun resultTitle(result: DownloadResult?): String {
             if (skipped > 0) append(" · 跳过 $skipped 项重复")
         }
     }
-    if (succeeded == 0 && skipped > 0) return "这 $skipped 项之前都存过了"
+    if (succeeded == 0 && skipped > 0) return "$skipped 项已在相册中，未重复保存"
     if (skipped > 0) return "已保存 $succeeded 项 · 跳过 $skipped 项重复"
     return "已保存 $succeeded 项到相册"
 }
@@ -804,6 +813,29 @@ private fun SavedMediaThumb(item: SavedMedia, shape: Shape) {
 }
 
 /**
+ * 录像角标：右下角一小块半透明黑底 + 摄像机。
+ *
+ * 抄的是图库网格格子里那一枚（`GalleryPage` 的 `GalleryCell`）：尺寸、圆角、底色透明度都一样，
+ * 同一段录像在图库和传输面板里出现时应该长得一模一样。
+ *
+ * 只给已经出画面的封面用。还在转摄像机图标的时候不加 —— 中间一个大摄像机、
+ * 右下角再挂一个小的，纯属重复。
+ */
+@Composable
+private fun VideoBadge(modifier: Modifier = Modifier) {
+    Box(
+        modifier
+            .padding(6.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(Color.Black.copy(alpha = 0.45f))
+            .padding(3.dp),
+    ) {
+        // optical = false：角标要的是实打实的 12dp，光学对齐那套微调只会让它显得更小
+        MochiIonicon("videocam", size = 12.dp, tint = Color.White, optical = false)
+    }
+}
+
+/**
  * 本次内容的扇形相片堆。
  *
  * 一眼就能看出「这一批有几张、都长什么样」，比一行行缩略图格子更有「刚传完一沓照片」的感觉。
@@ -879,24 +911,53 @@ private fun MediaFan(items: List<SwitchMediaItem>, modifier: Modifier = Modifier
 }
 
 /**
- * 一张照片的内容：视频给个摄像机，截图给缩略图。
+ * 一张照片的内容：截图给缩略图，录像给封面（封面还没抽到时给一台摄像机）。
  *
  * 缩略图还没到的时候不空着，用 [MochiSkeleton] 在原位画一块同形状的灰底、让一道柔光扫过去；
  * 图到了骨架淡出、照片淡入（两个动作都由 MochiSkeleton 自己做，尺寸完全一样，不会跳）。
  * Switch 一次只吃一个请求，四张照片的缩略图是一张一张来的，这道闪光正好把等待说清楚。
+ *
+ * 录像为什么不走 [ThumbnailLoader]：Switch 的 `/img/` 对录像只会吐 mp4 本体，没有一张现成的小图。
+ * 首帧得从视频文件里解，而这件事由 [VideoPoster] 负责 —— 下载过程中就开始试，
+ * 抽到的那一刻它会通知到这里（那是一份 Compose 状态），这张卡片自己换成封面，不用等整批传完。
+ * 封面出现时淡入，右下角再压一枚和图库网格同款的摄像机角标（见 [VideoBadge]）：
+ * 静止的画面分不出是录像还是截图，角标一句话说完，又不像播放键那样骗人去点。
  */
 @Composable
 private fun PhotoContent(item: SwitchMediaItem, shape: Shape) {
     val scheme = MochiTheme.colorScheme
 
     if (item.isVideo) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            MochiIonicon(
-                "videocam",
-                style = MochiIconStyle.Filled,
-                size = 28.dp,
-                tint = scheme.onSurfaceVariant,
-            )
+        // 读到的是 Compose 状态：VideoPoster 抽到首帧的瞬间这里会自动重组
+        val poster = VideoPoster.get(item.fileName)
+        // 摄像机 → 封面只是一次淡入：硬切太生硬，糊着清晰起来又太强调，
+        // 这是一张已经定好的静帧，安安静静出现就够了
+        MochiBlurCrossfade(
+            targetState = poster,
+            transition = PosterFade,
+            modifier = Modifier.fillMaxSize(),
+        ) { image ->
+            if (image != null) {
+                Box(Modifier.fillMaxSize()) {
+                    Image(
+                        bitmap = image,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    VideoBadge(Modifier.align(Alignment.BottomEnd))
+                }
+            } else {
+                // 还没抽到：卡片底色上摆一台摄像机，至少能看出这一格是录像而不是图没加载出来
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    MochiIonicon(
+                        "videocam",
+                        style = MochiIconStyle.Filled,
+                        size = 28.dp,
+                        tint = scheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
         return
     }

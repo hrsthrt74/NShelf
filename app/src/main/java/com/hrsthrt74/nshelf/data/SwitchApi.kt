@@ -21,6 +21,7 @@ package com.hrsthrt74.nshelf.data
 import android.net.Network
 import android.net.Uri
 import android.os.SystemClock
+import android.util.Log
 import com.hrsthrt74.nshelf.data.SwitchApi.PROGRESS_INTERVAL_MS
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -61,6 +62,9 @@ object SwitchApi {
 
     /** 一次连接最多等多久。Switch 就在隔壁，5 秒连不上基本就是这条链路有问题。 */
     private const val CONNECT_TIMEOUT_MS = 5_000
+
+    /** 一次读最多等多久。分段请求也用它 —— 要不到就走人，别把传输卡在后面。 */
+    private const val READ_TIMEOUT_MS = 30_000
 
     /**
      * 下载限速，单位**字节/秒**，0 表示不限速（默认）。
@@ -105,6 +109,64 @@ object SwitchApi {
     suspend fun fetchBytes(fileName: String): ByteArray = withContext(Dispatchers.IO) {
         openStream(mediaUrl(fileName)).use { body -> body.stream.readBytes() }
     }
+
+    /** 分段请求拿回来的一段：[bytes] 是这一段的内容，[totalSize] 是整份文件多大。 */
+    data class RangeSlice(val bytes: ByteArray, val totalSize: Long)
+
+    /**
+     * 只取文件的一小段（HTTP `Range`）。
+     *
+     * 唯一的用途是录像封面：mp4 的索引写在文件尾部，不把整段视频下下来就解不出首帧。
+     * 分别要到「开头」和「结尾」两小段之后，把它们按**原始偏移**拼进一个稀疏文件，
+     * 媒体框架就能把它当完整文件来解第一帧（见 [VideoPoster]）。
+     *
+     * 返回 null 表示 Switch 不支持分段 —— 它回了 200 整份而不是 206 部分内容。
+     * 这是信号而不是错误：这条路走不通时封面只能等文件落盘之后再说。
+     * 所以这里一看到不是 206 就立刻放手，绝不让它把整份视频吐过来。
+     */
+    suspend fun fetchRange(fileName: String, start: Long, endInclusive: Long): RangeSlice? =
+        withContext(Dispatchers.IO) {
+            val url = mediaUrl(fileName)
+            val range = "bytes=$start-$endInclusive"
+
+            if (Http.transport == Http.Transport.UrlConnection) {
+                val network: Network = Http.network ?: return@withContext null
+                val connection = network.openConnection(URL(url)) as HttpURLConnection
+                return@withContext try {
+                    connection.connectTimeout = CONNECT_TIMEOUT_MS
+                    connection.readTimeout = READ_TIMEOUT_MS
+                    connection.setRequestProperty("Range", range)
+                    connection.useCaches = false
+                    if (connection.responseCode != 206) return@withContext null
+                    val total = totalOf(connection.getHeaderField("Content-Range"))
+                        ?: return@withContext null
+                    RangeSlice(connection.inputStream.use { it.readBytes() }, total)
+                } finally {
+                    runCatching { connection.disconnect() }
+                }
+            }
+
+            val response = Http.client
+                .newCall(Request.Builder().url(url).header("Range", range).build())
+                .execute()
+            try {
+                // 这两行日志是给「视频封面出不来」排查用的：能一眼看出是服务端不支持分段，
+                // 还是支持但索引没落在要来的那一段里
+                if (response.code != 206) {
+                    Log.i("NShelfTransfer", "分段请求被拒（HTTP ${response.code}），Switch 不支持 Range")
+                    return@withContext null
+                }
+                Log.i("NShelfTransfer", "分段成功：$range（总长 ${response.header("Content-Range")}）")
+                val total = totalOf(response.header("Content-Range")) ?: return@withContext null
+                RangeSlice(response.body.bytes(), total)
+            } finally {
+                response.close()
+            }
+        }
+
+    /** 从 `Content-Range: bytes 0-1048575/20481920` 里读出文件总长。 */
+    private fun totalOf(contentRange: String?): Long? =
+        contentRange?.substringAfterLast('/', "")?.toLongOrNull()?.takeIf { it > 0 }
 
     /**
      * 下载单个文件写进相册。失败或取消会清掉半成品。
@@ -166,7 +228,7 @@ object SwitchApi {
             val network: Network = Http.network ?: throw IOException("网络还没准备好")
             val connection = network.openConnection(URL(url)) as HttpURLConnection
             connection.connectTimeout = CONNECT_TIMEOUT_MS
-            connection.readTimeout = 30_000
+            connection.readTimeout = READ_TIMEOUT_MS
             connection.instanceFollowRedirects = false
             connection.useCaches = false
             val code = connection.responseCode
