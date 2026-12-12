@@ -1,5 +1,5 @@
 /*
- * NShelf - A personal shelf app for Android.
+ * NShelf
  * Copyright (C) 2026 hrsthrt74 <193000961@qq.com>
  *
  * This program is free software: you can redistribute it and/or modify
