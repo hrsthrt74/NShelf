@@ -128,7 +128,6 @@ import java.time.ZoneId
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.ln
-import kotlin.math.min
 
 @Composable
 fun GalleryPage(
@@ -158,7 +157,13 @@ fun GalleryPage(
     onStepColumns: (Int) -> Unit,
     /** 直接设成某一档列数（顶栏菜单选的绝对值，可能一次跨两档） */
     onSetColumns: (Int) -> Unit,
-    /** 列数真的变了（形变走完并提交）时，把新的列数报给外面——用来弹 toast 提示 */
+    /**
+     * 列数真的变了（形变走完并提交）时，把新的列数报给外面。
+     *
+     * 只有菜单选列走这条路（弹 toast 确认一次）。双指手势不走：它在手指还按着的时候
+     * 就已经震过了（见 handlePinch），播完再提示一遍是重复的，而且 toast 自带触感，
+     * 会紧跟着多震一下
+     */
     onColumnsCommitted: (Int) -> Unit,
     /** 预览页当前显示的那张图的 uri（字符串）；那一格会临时戴上 [GALLERY_OPEN_SOURCE_KEY] */
     activeSourceUri: String?,
@@ -208,6 +213,9 @@ fun GalleryPage(
     // 菜单选的列数是绝对值，可能一次跨两档（1↔3），direction 那个 ±1 表达不了，
     // 所以菜单动画期间单独记一个目标；0 = 没有菜单动画在跑
     var explicitTarget by remember { mutableIntStateOf(0) }
+    // 形变是围绕「屏幕中心那一项」做的，提交那一刻滚动位置要挪同样的像素数，
+    // 内容才不会弹回按旧行高算出来的位置。网格每帧把它报上来（见 MorphingGrid 的 onCenterShift）
+    var centerShift by remember { mutableIntStateOf(0) }
     // 本次形变的目标列数；都没有的时候就是自己
     val toColumns = if (explicitTarget != 0) {
         explicitTarget
@@ -217,6 +225,11 @@ fun GalleryPage(
 
     // 菜单动画的协程：手指一介入就让位给双指，所以留个引用好取消
     var morphJob by remember { mutableStateOf<Job?>(null) }
+
+    // 触感：列数切换的确认感提前到「手指还在屏幕上」的时候给（见 handlePinch），
+    // 一次手势只给一次，松手时复位
+    val haptics = rememberMochiHaptics()
+    var hapticFired by remember { mutableStateOf(false) }
 
     // 手势进度：正数 = 张开（想看更大 → 少一列），负数 = 捏合（多一列），绝对值就是形变进度。
     // 中途不提交，进度允许超过 1（那部分画成轻微过冲），松手时才吸附 + 提交，
@@ -229,11 +242,22 @@ fun GalleryPage(
         val dir = if (signed > 0f) -1 else 1
         val target = (columns + dir).coerceIn(GALLERY_COLUMN_RANGE)
         direction = dir
+        val amount = abs(signed)
         if (target == columns) {
             // 到头了：已经 1 列还想更大 / 3 列还想更小，没有下一档可以插值，干脆不形变
             if (morph.value != 0f) scope.launch { morph.snapTo(0f) }
         } else {
-            scope.launch { morph.snapTo(abs(signed)) }
+            // 越过「基本确定要切」那条线就震一下：手指还在屏幕上，这时候的反馈才是实时的，
+            // 等动画播完再震就只是事后通知了。一次手势只震一次；退回去再越过来可以再震
+            if (amount >= HAPTIC_THRESHOLD) {
+                if (!hapticFired) {
+                    hapticFired = true
+                    haptics.tick()
+                }
+            } else {
+                hapticFired = false
+            }
+            scope.launch { morph.snapTo(amount) }
         }
     }
 
@@ -241,16 +265,24 @@ fun GalleryPage(
     // 用弹簧而不是 tween：tween 走匀速加一点缓动，看着很"机械"；
     // 弹簧自带先快后慢 + 轻微过冲，收尾有回弹，跟系统里的手势动画一个味道
     val handlePinchEnd: () -> Unit = {
+        // 下一次捏合重新算：这一次已经震过了，松手不影响下一轮
+        hapticFired = false
         val dir = direction
         val target = (columns + dir).coerceIn(GALLERY_COLUMN_RANGE)
         val canCommit = dir != 0 && target != columns
         scope.launch {
             if (canCommit && morph.value >= COMMIT_THRESHOLD) {
                 morph.animateTo(1f, SETTLE_SPRING)
-                // 动画走到底再提交：布局已经落在目标列数上，切换本身不会跳
-                onStepColumns(dir)
-                onColumnsCommitted(target)
+                // 先把方向清掉再提交：否则 columns 变了、direction 还在，
+                // toColumns 会算出「再跨一档」的布局，闪一帧别人的排布
                 direction = 0
+                onStepColumns(dir)
+                // 形变以屏幕中心为锚，滚动位置得跟着挪同样的量。
+                // 放在进度归零之前：两者同一帧生效，画面不会先跳一下再被人拽回去
+                if (centerShift != 0) scrollState.scrollTo(scrollState.value + centerShift)
+                // 手势这条路径不再弹 toast：手指还按着的时候已经震过了，
+                // 播完再弹一次既是重复提示，也会跟着多震一下（toast 自带触感）
+                // 动画走到底再提交：布局已经落在目标列数上，切换本身不会跳
                 morph.snapTo(0f)
             } else {
                 morph.animateTo(0f, SETTLE_SPRING)
@@ -293,8 +325,9 @@ fun GalleryPage(
                 direction = 0
                 morph.snapTo(0f)
                 morph.animateTo(1f, SETTLE_SPRING)
-                // 走到目标布局才提交，切换那一下看不出来
+                // 和双指那条路径一样：提交前把滚动位置按「中心锚点」补偿掉，再落位
                 onSetColumns(target)
+                if (centerShift != 0) scrollState.scrollTo(scrollState.value + centerShift)
                 onColumnsCommitted(target)
                 explicitTarget = 0
                 morph.snapTo(0f)
@@ -401,13 +434,21 @@ fun GalleryPage(
                 // 网格只负责给那一格多留一行的高度。标题跟着内容一起滚走，不 sticky
                 sectionStarts = groupStarts,
                 headerHeight = GALLERY_HEADER_HEIGHT,
-            ) { index, imageWidth ->
+                // 形变以屏幕中心为锚，网格把「提交时该补多少滚动」报上来
+                onCenterShift = { centerShift = it },
+            ) { index, layer, imageWidth ->
+                // 这一格属于哪一层：新层（正在收窄、右边挤进来那一套）用目标列数那一档的圆角，
+                // 其余用当前档位。两层圆角不一样看不出来 —— 交叉时两层本来就错着
+                val layerColumns = if (layer == MorphLayer.To) toColumns else columns
                 GalleryCell(
                     item = items[index],
                     // 这一段的第一张：头顶带一行分组标题
                     header = headerByStart[index],
                     // 段首那一格是整行宽，图片要靠这个宽度（跟着形变走）收回格子大小
                     imageWidth = imageWidth,
+                    // 旧层不登记转场来源：两层同时在场时同一个来源 key 会被注册两次，
+                    // 返回动画就不知道该缩回哪一格。形变过程中本来也点不开预览
+                    registerSource = layer != MorphLayer.From,
                     // 预览打开时，当前那张戴 GALLERY_OPEN_SOURCE_KEY（返回时缩到它），
                     // 其余各格用自己的 key。key 由 uri 而不是下标算出来：
                     // 图库刷新会让下标整体位移，同一张图的 uri 不会变
@@ -419,16 +460,13 @@ fun GalleryPage(
                     // 转场起点 / 终点的圆角与底色要和格子此刻长的一模一样，
                     // 所以圆角直接用当前列数那一档（手指捏合形变时不会去点开预览）
                     sourceCorner = galleryCorner(columns),
-                    // 形变过程中按「较小的列数」解码：格子正在放大，先按大的给，才不会糊
-                    targetPx = thumbnailTargetPx(min(columns, toColumns)),
-                    // 圆角跟着形变走：和格子缩放用同一个进度，密集档位时看着更利落
-                    cornerRadius = {
-                        lerpDp(
-                            galleryCorner(columns),
-                            galleryCorner(toColumns),
-                            easedMorphProgress(morph.value),
-                        )
-                    },
+                    // 相册里一律按 720p 解：所有档位共用同一份缓存。
+                    // 以前 1 列按 1080 解，1↔2 切过去就得重解一次，那一帧的锐度变化看着就像闪；
+                    // 现在尺寸恒定，isDecodedAt 永远命中，切换过程一次解码都不会有
+                    targetPx = GALLERY_THUMBNAIL_PX,
+                    // 圆角按层给：两层各自用自己那一档。跟着进度插值的话，
+                    // 收缩中的格子会比圆角变得快或慢，边缘看着会「错开」
+                    cornerRadius = { galleryCorner(layerColumns) },
                     // 编辑态：格子右上角显示复选框，点整格都是「选中 / 取消」；
                     // 非编辑态才是打开预览
                     editing = editing,
@@ -713,6 +751,14 @@ private fun GalleryCell(
      * 用 lambda 是因为它要跟着列数形变一帧一帧变，在测量阶段读进度才不会和别的格子脱节。
      */
     imageWidth: () -> Dp,
+    /**
+     * 这一格要不要在导航里登记成「打开预览的来源」。
+     *
+     * 形变中两层同时在场，同一张图会出现在两层里；来源 key 是按 uri 算的，两层注册同一个
+     * key 会让返回动画不知道该缩回哪一格。所以只有「画面上唯一的那一层」才登记，
+     * 淡出中的旧层不登记（那时也不会有人点开预览）。
+     */
+    registerSource: Boolean,
     /** 这一格在导航里登记成「打开预览的来源」用的 key，见 [gallerySourceKey] */
     sourceKey: String,
     /** 转场起点 / 终点的圆角，必须等于格子此刻看上去的圆角 */
@@ -785,20 +831,28 @@ private fun GalleryCell(
             }
         }
 
+        // 来源登记：从这一格「打开应用」式地长出预览页，返回时缩回这一格。
+        // 放在图片这一层，录下来的画面才是图片本身（含圆角裁切和底色），
+        // 不会把头上的分组标题也一起录进去；
+        // 页面打开期间这一格自己不画——视觉上就是它变成了那一页。
+        // 不登记时用空 Modifier 顶上：条件写在 Modifier 链里会让整格被当成不同的调用点，
+        // 滚动搬家就失效了，所以只换这一个修饰符
+        val sourceModifier = if (registerSource) {
+            Modifier.mochiNavSource(
+                key = sourceKey,
+                cornerRadius = sourceCorner,
+                color = scheme.surfaceContainerHigh,
+            )
+        } else {
+            Modifier
+        }
+
         Box(
             imageBoxModifier
                 // 有标题时这一格比图片高一行，用 weight 让图片吃掉剩下的高度，
                 // 于是图片永远和网格的格子严丝合缝地重合
                 .weight(1f)
-                // 来源登记：从这一格「打开应用」式地长出预览页，返回时缩回这一格。
-                // 放在图片这一层，录下来的画面才是图片本身（含圆角裁切和底色），
-                // 不会把头上的分组标题也一起录进去；
-                // 页面打开期间这一格自己不画——视觉上就是它变成了那一页
-                .mochiNavSource(
-                    key = sourceKey,
-                    cornerRadius = sourceCorner,
-                    color = scheme.surfaceContainerHigh,
-                )
+                .then(sourceModifier)
                 // 圆角是连续量，Modifier.clip 要组合阶段就给死值，跟不上手；
                 // 放到 graphicsLayer 的 block 里读，只更新这一层，重组和测量都不用重跑。
                 // 形状用 MochiRoundedRectangle（G2 连续曲率，iOS 那种平滑圆角），
@@ -1077,7 +1131,13 @@ fun gallerySourceKey(item: GalleryItem): String = "gallery:${item.uri}"
  */
 const val GALLERY_OPEN_SOURCE_KEY = "gallery:open"
 
-private val GRID_SIDE_PADDING = 16.dp
+/**
+ * 网格左右留白。
+ *
+ * 和格间距一起决定「疏密」：3 列时间距只有 4dp，左右再留 16dp 会让两侧显得空，
+ * 整块看着比中间稀。12dp 和 3 列的间距比例更顺，1 列时也不至于贴到屏幕边缘。
+ */
+private val GRID_SIDE_PADDING = 12.dp
 
 /** 筛选菜单里图标的边长：菜单行高 52dp，20dp 的方块和 20sp 的行内文字视觉上齐平。 */
 private val ICON_SIZE = 20.dp
@@ -1100,10 +1160,6 @@ private fun galleryCorner(columns: Int): Dp = when (columns) {
     3 -> 6.dp
     else -> 10.dp
 }
-
-/** Dp 线性插值：圆角要跟着形变进度连续变，两端是两档列数各自的圆角。 */
-private fun lerpDp(start: Dp, stop: Dp, fraction: Float): Dp =
-    Dp(start.value + (stop.value - start.value) * fraction)
 
 /**
  * 筛选按钮 / 菜单项的图标：按筛选 key 画。
@@ -1363,18 +1419,29 @@ private const val MAX_PINCH = 1.6f
 private const val COMMIT_THRESHOLD = 0.5f
 
 /**
+ * 手势进度越过这条线就震一下。
+ *
+ * 比提交阈值（0.5）靠后一点：捏到一半就震等于提前宣布「要切了」，可这时候松手是可能弹回的；
+ * 越过 0.7 之后基本就是一路走到底，这时候的触感才对应得上画面接下来会发生的事。
+ */
+private const val HAPTIC_THRESHOLD = 0.7f
+
+/**
  * 松手后补完 / 弹回的动画：弹簧。
  *
- * 阻尼略小于 1，收尾会轻轻过冲一点再回来（形变那边的进度上限放到 1.15，让这点过冲看得见）。
- * 刚度按 mochi 里那套 iOS 风格来（约 0.3 秒落位），单 tween 出来的直线感就没了。
+ * 阻尼取满（不过冲）：列数切换是靠「两套快照交叉淡化」完成的，进度一旦越过 1 再弹回来，
+ * 画面会先闪出一层目标的轮廓、再退回去，看着像抖了一下。刚度按 mochi 那套 iOS 风格来
+ * （约 0.3 秒落位），单 tween 出来的直线感就没了。
  */
-private val SETTLE_SPRING = spring<Float>(dampingRatio = 0.78f, stiffness = 420f)
+private val SETTLE_SPRING = spring<Float>(dampingRatio = 1f, stiffness = 420f)
 
-/** 缩略图解码上限：列数越少格子越大，得跟着给更大的尺寸，否则 1 列时会糊。 */
-private fun thumbnailTargetPx(columns: Int): Int = when (columns) {
-    1 -> 1080
-    else -> 720
-}
+/**
+ * 网格缩略图一律按这个边长解码。
+ *
+ * 相册里出现的永远是这一档，所以没必要按列数分档：尺寸一恒定，`GalleryImageCache.isDecodedAt`
+ * 永远命中，切列数时一次解码都不会发生（分档的话每次跨档都要重解，重解那一帧看着就是闪）。
+ */
+private const val GALLERY_THUMBNAIL_PX = 720
 
 /** 编辑态里选中的格子，图片缩到这么大（iOS 相册那种「被勾住」的缩进）。 */
 private const val SELECTED_CELL_SCALE = 0.86f
