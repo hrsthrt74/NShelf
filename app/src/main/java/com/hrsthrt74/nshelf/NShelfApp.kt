@@ -93,6 +93,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import ui.feice.mochi.anim.MochiMotionTokens
 import ui.feice.mochi.basic.MochiSheetDetent
+import ui.feice.mochi.basic.MochiTabBarDefaults
 import ui.feice.mochi.basic.MochiTabItem
 import ui.feice.mochi.basic.MochiToastHost
 import ui.feice.mochi.basic.mochiSheetBackdrop
@@ -485,6 +486,8 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                             modifier = Modifier.graphicsLayer { translationY = barSlide },
                             items = tabs,
                             state = tabState,
+                            // 未选中项只显示图标，当前页的标签随切页进度在图标右侧展开。
+                            behavior = MochiTabBarDefaults.iconOnlyBehavior(selectedLabelOnly = true),
                             collapseOnScroll = false,
                             // 用户点/滑到图库时重读一次
                             // 编辑态（长按多选）时关掉左右滑切标签：手指在网格上横着划是在挑图，
