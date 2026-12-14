@@ -138,6 +138,9 @@ fun SettingsSheet(
     onAutoPlayVideo: (Boolean) -> Unit,
     /** 录像默认静音播放 */
     onMuteVideo: (Boolean) -> Unit,
+    /** 图库展示方式与两种模式共用的网格列数。 */
+    onGalleryShelfMode: (Boolean) -> Unit,
+    onGalleryColumns: (Int) -> Unit,
     /** 游戏名优先显示哪门语言（繁中 / 日文 / 英文） */
     onGameNameLanguage: (GameNameLanguage) -> Unit,
     /** 图片详情里上滑叫哪块面板（分享 / 信息） */
@@ -205,6 +208,8 @@ fun SettingsSheet(
 
                         SettingsRoute.Gallery -> GalleryPage(
                             settings = settings,
+                            onGalleryShelfMode = onGalleryShelfMode,
+                            onGalleryColumns = onGalleryColumns,
                             onShowHistoricalMedia = onShowHistoricalMedia,
                             onGalleryOtherTipVisible = onGalleryOtherTipVisible,
                             onGameNameLanguage = onGameNameLanguage,

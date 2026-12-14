@@ -75,7 +75,9 @@ data class AppSettings(
     val paletteStyle: PaletteStyle = PaletteStyle.TonalSpot,
     /** HDR 高光：按压高光等用超过 SDR 白的亮度画。默认关，更耗电。 */
     val hdrHighlight: Boolean = false,
-    /** 图库网格列数：双指缩放切换，1（大图）~ 3（密集），默认 2。 */
+    /** 默认使用展示架，选择标准模式后沿用用户保存的分组偏好。 */
+    val galleryShelfMode: Boolean = DEFAULT_GALLERY_SHELF_MODE,
+    /** 两种模式共用同一档列数，设置和双指缩放都能修改。 */
     val galleryColumns: Int = DEFAULT_GALLERY_COLUMNS,
     /**
      * 图库是否「按软件分组」：开启后网格里按游戏分段，每段头上带一个标题。
@@ -273,6 +275,9 @@ val DOWNLOAD_THROTTLE_STEPS: List<Long> = listOf(
 /** 没存过（或存的值不合法）时用这一档。 */
 const val DEFAULT_GALLERY_COLUMNS = 2
 
+/** 首帧和读取未设置的偏好时共用默认模式，避免首次打开时切换布局。 */
+const val DEFAULT_GALLERY_SHELF_MODE = true
+
 /**
  * 一次传输省下的时间，单位秒。
  *
@@ -317,6 +322,7 @@ class SettingsRepository(private val context: Context) {
                 // 默认关：HDR 会让屏幕提背光，耗电，用户自己开
                 hdrHighlight = prefs[Keys.HdrHighlight] ?: false,
                 // 夹一下范围：万一以后改了档位，旧值也不会把网格撑成 0 列或 7 列
+                galleryShelfMode = prefs[Keys.GalleryShelfMode] ?: DEFAULT_GALLERY_SHELF_MODE,
                 galleryColumns = (prefs[Keys.GalleryColumns] ?: DEFAULT_GALLERY_COLUMNS)
                     .coerceIn(GALLERY_COLUMN_RANGE),
                 // 默认关：分组会打断按时间浏览，用户自己开
@@ -390,7 +396,12 @@ class SettingsRepository(private val context: Context) {
         prefs[Keys.HdrHighlight] = enabled
     }
 
-    /** 记住图库用了几列：双指缩放开一档就写一次，下次冷启动还是这一档。 */
+    /** 单独存模式，避免来回切换时覆盖「按软件分组」。 */
+    suspend fun setGalleryShelfMode(enabled: Boolean) = write { prefs ->
+        prefs[Keys.GalleryShelfMode] = enabled
+    }
+
+    /** 设置页和图库手势都写入原有的列数键，升级后沿用之前的选择。 */
     suspend fun setGalleryColumns(columns: Int) = write { prefs ->
         prefs[Keys.GalleryColumns] = columns.coerceIn(GALLERY_COLUMN_RANGE)
     }
@@ -503,6 +514,7 @@ class SettingsRepository(private val context: Context) {
         val PaletteStyle = stringPreferencesKey("palette_style")
         // serif_display / predictive_back 两个键已经不用了：留着旧值不读，用户再改一次就自然覆盖
         val HdrHighlight = booleanPreferencesKey("hdr_highlight")
+        val GalleryShelfMode = booleanPreferencesKey("gallery_shelf_mode")
         val GalleryColumns = intPreferencesKey("gallery_columns")
         val GalleryGroupByApp = booleanPreferencesKey("gallery_group_by_app")
         /** 图库排序（captured / added）。键名别动，改了等于把用户选的顺序退回默认。 */

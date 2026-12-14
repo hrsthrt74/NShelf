@@ -23,6 +23,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -94,7 +95,6 @@ import com.hrsthrt74.nshelf.data.decodeUri
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ui.feice.mochi.basic.MochiBarButton
@@ -134,7 +134,8 @@ import kotlin.math.ln
 internal fun GalleryPage(
     /** 已经按 [activeFilter] 过滤过的列表，网格和预览都用这一份 */
     items: List<GalleryItem>,
-    /** 顶栏筛选菜单的选项（全部 + 各游戏 + 其他），由 ViewModel 按 title id 分组算出 */
+    /** 展示架和标准模式的筛选菜单共用软件分组，展示架不含「全部」。 */
+    shelfMode: Boolean,
     filters: List<GameFilter>,
     /** 当前筛选；null = 全部。取值和 [GameFilter.key] 一一对应 */
     activeFilter: String?,
@@ -156,16 +157,6 @@ internal fun GalleryPage(
     loading: Boolean,
     columns: Int,
     onStepColumns: (Int) -> Unit,
-    /** 直接设成某一档列数（顶栏菜单选的绝对值，可能一次跨两档） */
-    onSetColumns: (Int) -> Unit,
-    /**
-     * 列数真的变了（形变走完并提交）时，把新的列数报给外面。
-     *
-     * 只有菜单选列走这条路（弹 toast 确认一次）。双指手势不走：它在手指还按着的时候
-     * 就已经震过了（见 handlePinch），播完再提示一遍是重复的，而且 toast 自带触感，
-     * 会紧跟着多震一下
-     */
-    onColumnsCommitted: (Int) -> Unit,
     /** 网格和预览共享当前页及可见图片的位置，翻页后返回也能找到对应的格子。 */
     preview: GalleryPreviewState,
     /** 设置里「显示以前的图片」是不是开着：只用来决定空状态里要不要提一句怎么找回旧文件 */
@@ -190,6 +181,28 @@ internal fun GalleryPage(
 
     MochiTabReselectHandler { scrollState.animateScrollTo(0) }
 
+    // 只改变图片层的透明度。展示架消失或进入多选时复位，防止滚动被打断后网格一直半透明。
+    val gridOpacity = remember(shelfMode) { Animatable(1f) }
+    var shelfScrolling by remember(shelfMode, editing, items.isEmpty()) { mutableStateOf(false) }
+    var nextGame by remember(shelfMode, activeFilter, filters, editing) {
+        // 保存分类对象，区分「没有待切换目标」和「切到 key 为 null 的全部」。
+        mutableStateOf<GameFilter?>(null)
+    }
+    LaunchedEffect(shelfScrolling, nextGame, shelfMode) {
+        val target = nextGame
+        if (shelfScrolling) {
+            // 拖动和惯性阶段保留一半可见度，停稳换游戏时直接从当前透明度继续淡出。
+            gridOpacity.animateTo(0.5f, tween(120))
+        } else if (target != null && target.key != activeFilter) {
+            gridOpacity.animateTo(0f, tween(95))
+            onSelectFilter(target.key)
+            // 下一次重组触发淡入。期间若列表变化或进入多选，待切换游戏会被清空，同样恢复可见。
+            nextGame = null
+        } else if (gridOpacity.value < 1f) {
+            gridOpacity.animateTo(1f, tween(185))
+        }
+    }
+
     // ---------- 游戏图标预热 ----------
     // 筛选菜单的每一行都要图标。等用户展开菜单才开始下载就晚了：展开的那一瞬间
     // 只能看到一排灰色占位块，看起来就像「没有图标」。所以图库一刷新完（filters 变了）
@@ -210,21 +223,11 @@ internal fun GalleryPage(
     val morph = remember { Animatable(0f) }
     // -1 = 正在往「少一列」变（手指张开），+1 = 往「多一列」变（手指捏合），0 = 没方向
     var direction by remember { mutableIntStateOf(0) }
-    // 菜单选的列数是绝对值，可能一次跨两档（1↔3），direction 那个 ±1 表达不了，
-    // 所以菜单动画期间单独记一个目标；0 = 没有菜单动画在跑
-    var explicitTarget by remember { mutableIntStateOf(0) }
     // 形变是围绕「屏幕中心那一项」做的，提交那一刻滚动位置要挪同样的像素数，
     // 内容才不会弹回按旧行高算出来的位置。网格每帧把它报上来（见 MorphingGrid 的 onCenterShift）
     var centerShift by remember { mutableIntStateOf(0) }
-    // 本次形变的目标列数；都没有的时候就是自己
-    val toColumns = if (explicitTarget != 0) {
-        explicitTarget
-    } else {
-        (columns + direction).coerceIn(GALLERY_COLUMN_RANGE)
-    }
-
-    // 菜单动画的协程：手指一介入就让位给双指，所以留个引用好取消
-    var morphJob by remember { mutableStateOf<Job?>(null) }
+    // 双指缩放每次只切一档，到两端就停在当前列数。
+    val toColumns = (columns + direction).coerceIn(GALLERY_COLUMN_RANGE)
 
     // 触感：列数切换的确认感提前到「手指还在屏幕上」的时候给（见 handlePinch），
     // 一次手势只给一次，松手时复位
@@ -235,10 +238,6 @@ internal fun GalleryPage(
     // 中途不提交，进度允许超过 1（那部分画成轻微过冲），松手时才吸附 + 提交，
     // 所以一次手势最多也就切一档
     val handlePinch: (Float) -> Unit = { signed ->
-        // 菜单触发的形变还在跑？手指优先：直接打断它（协程取消后不会提交列数），
-        // 否则两套目标叠在一起，画面会乱跳
-        if (morphJob?.isActive == true) morphJob?.cancel()
-        explicitTarget = 0
         val dir = if (signed > 0f) -1 else 1
         val target = (columns + dir).coerceIn(GALLERY_COLUMN_RANGE)
         direction = dir
@@ -308,32 +307,11 @@ internal fun GalleryPage(
     // ---------- 顶栏按钮组里当前展开的菜单 ----------
     // 两颗按钮共用一个胶囊（MochiBarGroup），同一时刻只能有一个菜单接管这个胶囊，
     // 所以不用两个独立的 Boolean：开一个就关掉另一个。
-    var openBarMenu by remember { mutableStateOf(GalleryBarMenu.None) }
+    var openBarMenu by remember(shelfMode) { mutableStateOf(GalleryBarMenu.None) }
 
     // 进编辑态时先把顶栏那两个菜单收掉：右上角那组会模糊淡出，
     // 菜单还开着的话它会跟着飘在淡出的胶囊上，看着像卡住了
     LaunchedEffect(editing) { if (editing) openBarMenu = GalleryBarMenu.None }
-
-    // 菜单里直接选档位：和双指走同一套形变，只是进度由动画推着走，
-    // 而且可以从 1 列一路演到 3 列（跨两档），所以不经过 direction
-    val selectColumns: (Int) -> Unit = { raw ->
-        val target = raw.coerceIn(GALLERY_COLUMN_RANGE)
-        if (target != columns) {
-            morphJob?.cancel()
-            morphJob = scope.launch {
-                explicitTarget = target
-                direction = 0
-                morph.snapTo(0f)
-                morph.animateTo(1f, SETTLE_SPRING)
-                // 和双指那条路径一样：提交前把滚动位置按「中心锚点」补偿掉，再落位
-                onSetColumns(target)
-                if (centerShift != 0) scrollState.scrollTo(scrollState.value + centerShift)
-                onColumnsCommitted(target)
-                explicitTarget = 0
-                morph.snapTo(0f)
-            }
-        }
-    }
 
     BoxWithConstraints(
         Modifier
@@ -346,7 +324,11 @@ internal fun GalleryPage(
         val density = LocalDensity.current
         val widthPx = with(density) { maxWidth.toPx() }
         val padSidePx = with(density) { GRID_SIDE_PADDING.toPx() }
-        val padTopPx = with(density) { (topInset + MochiTitleBarDefaults.Height + 8.dp).toPx() }
+        // 展示架也在滚动内容里。日期推算和网格用同一个起点，滑过展示架才开始换行。
+        val contentTop = topInset + MochiTitleBarDefaults.Height + 8.dp
+        val shelfUnit = (maxWidth / 2066f).coerceIn(0.215.dp, 0.28.dp)
+        val gridTop = contentTop + if (shelfMode) galleryShelfHeight(shelfUnit) else 0.dp
+        val padTopPx = with(density) { gridTop.toPx() }
         val spacePx = with(density) { gallerySpacing(columns).toPx() }
         val usablePx = (widthPx - padSidePx * 2 - spacePx * (columns - 1)).coerceAtLeast(1f)
         val rowHeightPx = (usablePx / columns / SCREENSHOT_ASPECT + spacePx).coerceAtLeast(1f)
@@ -421,7 +403,7 @@ internal fun GalleryPage(
                 contentPadding = PaddingValues(
                     start = GRID_SIDE_PADDING,
                     end = GRID_SIDE_PADDING,
-                    top = topInset + MochiTitleBarDefaults.Height + 8.dp,
+                    top = gridTop,
                     // 编辑态那条操作栏就盖在标签栏那一条上（标签栏没被摘掉），
                     // 让开标签栏的这份留白正好也给它让开了
                     bottom = MochiTabScaffoldDefaults.contentBottomPadding(),
@@ -436,6 +418,26 @@ internal fun GalleryPage(
                 headerHeight = GALLERY_HEADER_HEIGHT,
                 // 形变以屏幕中心为锚，网格把「提交时该补多少滚动」报上来
                 onCenterShift = { centerShift = it },
+                gridOpacity = { gridOpacity.value },
+                topContent = if (shelfMode) {
+                    {
+                        GalleryShelf(
+                            games = filters,
+                            activeKey = activeFilter,
+                            onScrollingChange = { moving ->
+                                // 上一次淡出还没结束又拨动展示架时，取消旧目标，避免中途切图。
+                                if (moving) nextGame = null
+                                shelfScrolling = moving
+                            },
+                            onSelect = { key ->
+                                nextGame = if (key == activeFilter) null else filters.firstOrNull { it.key == key }
+                            },
+                            enabled = !editing,
+                            unit = shelfUnit,
+                            modifier = Modifier.fillMaxSize().padding(top = contentTop),
+                        )
+                    }
+                } else null,
             ) { index, layer, imageWidth ->
                 // 这一格属于哪一层：新层（正在收窄、右边挤进来那一套）用目标列数那一档的圆角，
                 // 其余用当前档位。两层圆角不一样看不出来 —— 交叉时两层本来就错着
@@ -460,14 +462,16 @@ internal fun GalleryPage(
                     // 非编辑态才是打开预览
                     editing = editing,
                     selected = editing && selectedUris.contains(items[index].uri.toString()),
-                    onClick = {
+                    onClick = click@{
+                        // 旧图淡出时索引马上要换，不能让预览拿这个下标打开新游戏的图片。
+                        if (nextGame != null) return@click
                         if (editing) {
                             onToggleSelect(items[index].uri.toString())
                         } else {
                             preview.index = index
                         }
                     },
-                    onLongPress = { onEnterEdit(items[index].uri.toString()) },
+                    onLongPress = { if (nextGame == null) onEnterEdit(items[index].uri.toString()) },
                 )
             }
         }
@@ -483,9 +487,11 @@ internal fun GalleryPage(
             items = items,
             topIndex = topIndex,
             filters = filters,
-            activeFilter = activeFilter,
+            // 展示架下方单独写游戏名，顶栏始终沿用时间线的日期和当前游戏的项目数。
+            activeFilter = activeFilter.takeUnless { shelfMode },
             activeGroup = activeGroup,
-            loading = loading,
+            // 从后台回来会重读相册。已有内容时保持展示架日期，避免短暂跳成「正在读取相册」。
+            loading = loading && (!shelfMode || items.isEmpty()),
         )
         // 编辑态的顶栏：标题换成「已选择 n 项」，右上角只留「完成」。
         // 筛选 / 更多那两颗按钮在编辑态整个不出现 —— 多选的时候换筛选会让「已选中的那几张」
@@ -512,7 +518,7 @@ internal fun GalleryPage(
                                 // ---------- 按游戏筛选 ----------
                                 // 只有一项（只有「全部」）时没什么可筛的，这一格干脆不出现，
                                 // 组里就只剩「更多」一格
-                                if (filters.size > 1) {
+                                if (!shelfMode && filters.size > 1) {
                                     // filters 是 derivedStateOf 算出来的，同一份内容不会变引用，
                                     // 但语言切换之类的重组会重新进来一次，所以用它做 key 缓存菜单项。
                                     // 组内菜单项要的是 ImmutableList，顺手转过去
@@ -559,59 +565,19 @@ internal fun GalleryPage(
                                     }
                                 }
 
-                                // ---------- 更多（媒体类型 + 列数 + 分组 + 排序）----------
-                                // 组内这一格用 MochiBarGroupDropdownItem 而不是 MochiBarIconDropdown：
-                                // 后者只能给一组固定项，这里要自己拼四段菜单（媒体类型 + 列数 + 分组开关 + 排序）、
-                                // 只有一个打勾位，按钮图标还得跟着媒体过滤走。
-                                // 菜单分四段：前 3 项媒体类型平铺（全部 / 图片 / 视频），接着 3 项是列数，
-                                // 然后是「按软件分组」开关，最后是排序二选一（拍摄时间 / 加入时间）。
-                                // 一个 dropdown 只有一个打勾位（selectedIndex），留给列数；其余各段的
-                                // 当前状态用实心图标 + 主题色自己标记，和列数右边的勾不打架。
-                                val menuItems = remember(mediaFilter, groupByApp, sortOrder) {
-                                    val mediaItems = MEDIA_MENU_ENTRIES.mapIndexed { index, (_, label, iconName) ->
-                                        val selected = mediaFilter.ordinal == index
-                                        MochiItem(
-                                            label = label,
-                                            icon = { tint ->
-                                                MochiIonicon(
-                                                    iconName,
-                                                    size = ICON_SIZE,
-                                                    // 当前档用实心 + 主题色标出来；颜色在绘制时读，主题切换自然跟上
-                                                    tint = if (selected) MochiTheme.colorScheme.primary else tint,
-                                                    style = if (selected) MochiIconStyle.Filled else MochiIconStyle.Outline,
-                                                )
-                                            },
-                                        )
-                                    }
-                                    // 开关项：开 = 实心 + 主题色，和媒体那一段是同一套「当前状态」的表达。
-                                    // 用文字而不是打勾，是因为打勾位被列数占着（见上面 selectedIndex）
-                                    val groupItem = MochiItem(
-                                        label = GROUP_BY_APP_LABEL,
-                                        icon = { tint ->
-                                            MochiIonicon(
-                                                GROUP_BY_APP_ICON,
-                                                size = ICON_SIZE,
-                                                tint = if (groupByApp) MochiTheme.colorScheme.primary else tint,
-                                                style = if (groupByApp) MochiIconStyle.Filled else MochiIconStyle.Outline,
-                                            )
-                                        },
-                                    )
-                                    // 排序二选一：和媒体段一样用实心 + 主题色标出当前那一种
-                                    val sortItems = SORT_MENU_ENTRIES.map { (order, label, iconName) ->
-                                        val selected = sortOrder == order
-                                        MochiItem(
-                                            label = label,
-                                            icon = { tint ->
-                                                MochiIonicon(
-                                                    iconName,
-                                                    size = ICON_SIZE,
-                                                    tint = if (selected) MochiTheme.colorScheme.primary else tint,
-                                                    style = if (selected) MochiIconStyle.Filled else MochiIconStyle.Outline,
-                                                )
-                                            },
-                                        )
-                                    }
-                                    (mediaItems + COLUMN_MENU_ITEMS + groupItem + sortItems).toImmutableList()
+                                // 媒体类型和排序在两种模式下都可用。展示架已按游戏浏览，省去分组开关。
+                                val menuItems = remember(shelfMode, mediaFilter, groupByApp, sortOrder) {
+                                    buildList {
+                                        MEDIA_MENU_ENTRIES.forEach { (type, label, icon) ->
+                                            add(galleryMenuItem(label, icon, mediaFilter == type))
+                                        }
+                                        if (!shelfMode) {
+                                            add(galleryMenuItem("按软件分组", "grid", groupByApp))
+                                        }
+                                        SORT_MENU_ENTRIES.forEach { (order, label, icon) ->
+                                            add(galleryMenuItem(label, icon, sortOrder == order))
+                                        }
+                                    }.toImmutableList()
                                 }
                                 MochiBarGroupDropdownItem(
                                     expanded = openBarMenu == GalleryBarMenu.More,
@@ -619,29 +585,15 @@ internal fun GalleryPage(
                                         openBarMenu = if (expanded) GalleryBarMenu.More else GalleryBarMenu.None
                                     },
                                     items = menuItems,
-                                    // 勾打在列数项上：媒体占 index 0..2，第 n 列在 index (n + 2)
-                                    selectedIndex = columns + 2,
                                     onItemClick = { index ->
                                         openBarMenu = GalleryBarMenu.None
-                                        // 各段在菜单里的起止下标。排序段放在最后，所以只要判断
-                                        // 「排在分组开关后面」就是排序项
-                                        val columnStart = MEDIA_MENU_ENTRIES.size
-                                        val columnEnd = columnStart + COLUMN_MENU_ITEMS.size
-                                        val groupIndex = columnEnd
-                                        val sortStart = groupIndex + 1
+                                        // 排序项始终排在末尾，按实际菜单长度定位，避免隐藏分组后点错一行。
+                                        val sortStart = menuItems.size - SORT_MENU_ENTRIES.size
                                         when {
-                                            index < columnStart ->
-                                                onSelectMediaFilter(MediaFilter.entries[index])
-
-                                            // 媒体段占前 3 项，剩下第 0 项是「1 列」→ 列号 = 索引 − 3 + 1
-                                            index < columnEnd ->
-                                                selectColumns(index - columnStart + 1)
-
-                                            // 「按软件分组」是开关
-                                            index == groupIndex -> onToggleGroupByApp()
-
-                                            // 最后一段是排序，第 0 项就是「按拍摄时间」
-                                            else -> onSelectSort(SORT_MENU_ENTRIES[index - sortStart].first)
+                                            index < MEDIA_MENU_ENTRIES.size ->
+                                                onSelectMediaFilter(MEDIA_MENU_ENTRIES[index].first)
+                                            index >= sortStart -> onSelectSort(SORT_MENU_ENTRIES[index - sortStart].first)
+                                            else -> onToggleGroupByApp()
                                         }
                                     },
                                 ) {
@@ -1135,41 +1087,25 @@ private fun FilterIcon(
     }
 }
 
-/**
- * 顶栏「⋯」菜单里的媒体类型选项，顺序必须和 [MediaFilter] 的声明顺序一致
- * （用 ordinal 把「第几项」映射回枚举）。每项：标签 + 图标名。
- */
+/** 每个选项都携带对应的枚举值，调整显示顺序不会改变点击结果。 */
 private val MEDIA_MENU_ENTRIES = listOf(
     Triple(MediaFilter.All, "全部内容", "images"),
     Triple(MediaFilter.Images, "仅显示图片", "image"),
     Triple(MediaFilter.Videos, "仅显示视频", "videocam"),
 )
 
-/**
- * 「⋯」菜单里的列数选项，第 n 项就是 n 列。
- * 前面还有媒体类型三项（见 GalleryPage 里的 menuItems），所以这里的第 0 项落在 index 3，
- * 第 n 列在 index (3 + n − 1) = 列数 + 2；selectedIndex、点击的列号都按这个偏移算。
- *
- * 这三项没有图标，但菜单是按「有图标」的版式排的（图标 22dp + 12dp 间距），
- * 空着不填的话文字会顶到最左边、和其它项对不齐，所以塞一个同尺寸的空白占位。
- */
-private val COLUMN_MENU_ITEMS = persistentListOf(
-    MochiItem("1 列", icon = { MenuIconPlaceholder() }),
-    MochiItem("2 列", icon = { MenuIconPlaceholder() }),
-    MochiItem("3 列", icon = { MenuIconPlaceholder() }),
+/** 菜单可同时选中媒体类型、分组和排序，统一用实心图标和主题色标记。 */
+private fun galleryMenuItem(label: String, iconName: String, selected: Boolean) = MochiItem(
+    label = label,
+    icon = { tint ->
+        MochiIonicon(
+            iconName,
+            size = ICON_SIZE,
+            tint = if (selected) MochiTheme.colorScheme.primary else tint,
+            style = if (selected) MochiIconStyle.Filled else MochiIconStyle.Outline,
+        )
+    },
 )
-
-/** 占住图标那一格（尺寸和 [ICON_SIZE] 一致），让不带图标的菜单项文字也对齐。 */
-@Composable
-private fun MenuIconPlaceholder() {
-    Spacer(Modifier.size(ICON_SIZE))
-}
-
-/** 「⋯」菜单里最后那一项「按软件分组」的文案。 */
-private const val GROUP_BY_APP_LABEL = "按软件分组"
-
-/** 分组开关的图标：一排格子，比「清单」更贴近「分组后的网格」。 */
-private const val GROUP_BY_APP_ICON = "grid"
 
 /**
  * 「⋯」菜单最下面那一段的排序选项，平铺两个：按拍摄时间（默认）/ 按加入时间。

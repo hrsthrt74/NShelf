@@ -26,6 +26,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import com.hrsthrt74.nshelf.data.AppSettings
 import com.hrsthrt74.nshelf.data.DuplicateCleaner
+import com.hrsthrt74.nshelf.data.GALLERY_COLUMN_RANGE
 import com.hrsthrt74.nshelf.data.GameNameLanguage
 import com.hrsthrt74.nshelf.data.PreviewSwipeUpPanel
 import com.hrsthrt74.nshelf.data.ShareMode
@@ -33,30 +34,12 @@ import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.MochiSwitch
 import ui.feice.mochi.list.MochiListRow
 
-/**
- * 设置 → 图库页。
- *
- * 从原来的「通用」里拆出来：这一页只回答「图库里的东西怎么显示、怎么分享、怎么播、怎么清」。
- * 传输那边的事（下载限速、VPN/热点提醒）在 `SettingsTransferPage.kt`。
- */
-
-/**
- * 图库：游戏名显示哪门语言，分享走哪条路，图片详情里的上滑手势开什么，
- * 录像怎么播，以及最后那个会删文件的清理动作。
- *
- * 顺序按「这一页的主体是谁」排：先图库本身的显示与分享，再是录像的播放习惯，
- * 最后才是清理 —— 它是个动作、会删东西，不适合摆在最上面等人顺手点。
- *
- * 「显示以前的图片」是整个设置里唯一会**申请权限**的一项，所以单独占一个分组、
- * 说明写细一点：用户基本只在「重装完发现图库空了」的时候才会找过来，得让他一眼看懂
- * 发生了什么、以及为什么需要相册权限。
- *
- * 文案上没有用「导入」：这里不复制、不移动任何文件，只是把本来就在文件夹里的东西
- * 读出来显示。说「显示」才不会让人以为会多出一份副本。
- */
+/** 图库设置按显示、操作、视频和其他分组，清理文件放在最后。 */
 @Composable
 internal fun GalleryPage(
     settings: AppSettings,
+    onGalleryShelfMode: (Boolean) -> Unit,
+    onGalleryColumns: (Int) -> Unit,
     onShowHistoricalMedia: (Boolean) -> Unit,
     /** 图库「其他」分类的说明弹窗要不要弹；关掉后只能从这里拨回来 */
     onGalleryOtherTipVisible: (Boolean) -> Unit,
@@ -70,49 +53,39 @@ internal fun GalleryPage(
     onCleanDuplicates: suspend () -> DuplicateCleaner.Result,
 ) {
     SettingsPageColumn {
-        GallerySection(
-            settings,
-            onShowHistoricalMedia,
-            onGalleryOtherTipVisible,
-            onGameNameLanguage,
-            onPreviewSwipeUpPanel,
-            onShareMode,
-        )
+        // 把浏览方式和密度放在一起。列数从原有范围生成，和图库双指缩放保持一致。
+        SettingsSection(
+            title = "显示",
+            footer = "展示架模式下，左右滑动卡带盒就能切换游戏筛选。",
+        ) {
+            SettingToggles(
+                label = "图库模式",
+                options = listOf("展示架" to true, "标准" to false),
+                value = settings.galleryShelfMode,
+                onChange = onGalleryShelfMode,
+            )
+            SettingToggles(
+                label = "网格列数",
+                options = GALLERY_COLUMN_RANGE.map { "$it 列" to it },
+                value = settings.galleryColumns,
+                onChange = onGalleryColumns,
+            )
+        }
+        GameLanguageSection(settings, onGameNameLanguage)
+        ActionSection(settings, onShareMode, onPreviewSwipeUpPanel)
         VideoSection(settings, onLoopVideo, onAutoPlayVideo, onMuteVideo)
+        OtherSection(settings, onShowHistoricalMedia, onGalleryOtherTipVisible)
         CleanupSection(onCleanDuplicates)
     }
 }
 
-/**
- * 图库：把「以前保存的旧文件」也读进来，游戏名显示哪门语言，分享走哪条路，
- * 以及图片详情里的上滑手势开什么。
- *
- * **一行一张卡**：这五项互相之间没有先后依赖，挤在同一张卡片里只是让人一行行往下读、
- * 分不清哪句说明属于哪一项。拆成单卡后，每张卡下面的说明只讲自己那一件事，
- * 指到哪读到哪，不用在一段拼起来的长文案里找对应关系。
- *
- * 顺序按「改完马上能看见效果」排：游戏名语言先（看完图库名字就变）、
- * 然后是分享和上滑（一按就见反应）、再是「显示以前的图片」（要授权，只在图库空了时用），
- * 最后是「其他分类说明」——它是个打扰性的弹窗开关，放末尾不挡前面几项常用的。
- *
- * 「显示以前的图片」是整个设置里唯一会**申请权限**的一项，说明写细一点：用户基本只在
- * 「重装完发现图库空了」的时候才会找过来，得让他一眼看懂发生了什么、为什么需要相册权限。
- * 文案上没有用「导入」：这里不复制、不移动任何文件，只是把本来就在文件夹里的东西读出来显示。
- * 说「显示」才不会让人以为会多出一份副本。
- */
+/** 语言属于显示设置，单独保留回退说明。 */
 @Composable
-private fun GallerySection(
-    settings: AppSettings,
-    onShowHistoricalMedia: (Boolean) -> Unit,
-    onGalleryOtherTipVisible: (Boolean) -> Unit,
-    onGameNameLanguage: (GameNameLanguage) -> Unit,
-    onPreviewSwipeUpPanel: (PreviewSwipeUpPanel) -> Unit,
-    onShareMode: (ShareMode) -> Unit,
-) {
+private fun GameLanguageSection(settings: AppSettings, onGameNameLanguage: (GameNameLanguage) -> Unit) {
     // 游戏名语言：行标题自己够用，footer 只补一句「取不到会怎么办」
     SettingsSection(
         title = null,
-        footer = "游戏名取不到首选语言时会自动回退。",
+        footer = "无法获取首选语言名时会自动回退。",
     ) {
         SettingToggles(
             label = "游戏名语言",
@@ -125,10 +98,18 @@ private fun GallerySection(
             onChange = onGameNameLanguage,
         )
     }
+}
 
+/** 上滑可以直接触发分享，两项操作放在同一张卡片中。 */
+@Composable
+private fun ActionSection(
+    settings: AppSettings,
+    onShareMode: (ShareMode) -> Unit,
+    onPreviewSwipeUpPanel: (PreviewSwipeUpPanel) -> Unit,
+) {
     // 分享方式：说明两种选法各自会发生什么
     SettingsSection(
-        title = null,
+        title = "操作",
         footer = "「应用内」先弹出应用内的分享面板，「系统」直接拉起系统的分享选择器。",
     ) {
         SettingToggles(
@@ -140,11 +121,7 @@ private fun GallerySection(
             value = settings.shareMode,
             onChange = onShareMode,
         )
-    }
 
-    // 图片上滑打开：分享方式选「系统」时这一项只对「分享」失效（上滑会直接拉起系统分享），
-    // 但「信息」依然有效，所以不置灰、照常可点 —— 拨到「信息」照样能开信息面板
-    SettingsSection(title = null) {
         SettingToggles(
             label = "图片上滑打开",
             options = listOf(
@@ -155,11 +132,19 @@ private fun GallerySection(
             onChange = onPreviewSwipeUpPanel,
         )
     }
+}
 
+/** 「其他」中的开关各自保留说明，清理动作紧随其后，单独成卡以免误触。 */
+@Composable
+private fun OtherSection(
+    settings: AppSettings,
+    onShowHistoricalMedia: (Boolean) -> Unit,
+    onGalleryOtherTipVisible: (Boolean) -> Unit,
+) {
     // 显示以前的图片：唯一会要权限的一项，说明单独挂在它自己卡下
     SettingsSection(
-        title = null,
-        footer = "打开后需要授权相册权限，可恢复以前保存在 NShelf 文件夹、但未在应用图库显示的图片。",
+        title = "其他",
+        footer = "需授权相册权限。\n可恢复以前保存在 NShelf 文件夹、但未在应用图库显示的图片。",
     ) {
         MochiListRow(
             title = "显示以前的图片",
@@ -172,12 +157,9 @@ private fun GallerySection(
         )
     }
 
-    // 其他分类说明：会主动弹出来打断浏览，所以压到这一组最后。
-    // 那句「筛选到「其他」时弹出说明」原来挂在行内副标题上，现在挪到卡片下面：
-    // 说明放到 footer 一样紧跟着这一行读得到，行本身还能保持单行高度
     SettingsSection(
         title = null,
-        footer = "筛选到「其他」时弹出说明",
+        footer = "筛选到「其他」分类时弹出说明。",
     ) {
         MochiListRow(
             title = "其他分类说明",
@@ -194,12 +176,6 @@ private fun GallerySection(
 /**
  * 视频：图库里录像的播放习惯。
  *
- * 三项都默认开，也都在「录像点开那一刻」读一次 —— 改设置不会打断正在看的那一段，
- * 关掉这段视频再点开新的一段才生效。这是刻意的：把一个人正在看的片子突然
- * 循环起来或者掐掉声音，比「这次没赶上」更难受。
- *
- * 副标题写成一句人话而不是功能说明：开关本身就是中文，再复述一遍等于没说，
- * 不如告诉用户「拨了之后会发生什么」。
  */
 @Composable
 private fun VideoSection(
@@ -210,7 +186,6 @@ private fun VideoSection(
 ) {
     SettingsSection(
         title = "视频",
-        footer = "只影响图库里的录像，对图片没有影响。",
     ) {
         MochiListRow(
             title = "自动播放",
@@ -263,7 +238,7 @@ private fun CleanupSection(onCleanDuplicates: suspend () -> DuplicateCleaner.Res
 
     SettingsSection(
         title = null,
-        footer = "清除可能的重复文件。被删除的文件会被移动到系统回收站。",
+        footer = "清理可能的重复文件。被清理的媒体会被移动到系统回收站，并由系统在一定期限后自动删除。",
     ) {
         MochiListRow(
             title = "清理重复文件",

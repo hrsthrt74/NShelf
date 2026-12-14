@@ -285,8 +285,10 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
             // 弹窗留在页面里盖不住它（扫码风险提示也是同样的理由放在这里）。
             // 只有「切进这一组」才弹：停在这一组时关掉后不再反复打扰；切走再回来会再弹一次。
             var otherTipDialog by remember { mutableStateOf(false) }
-            LaunchedEffect(gallery.filterKey, settings.galleryOtherTipVisible) {
-                otherTipDialog = gallery.filterKey == OTHER_KEY && settings.galleryOtherTipVisible
+            // 展示架可能在后台刷新时自动选中仅剩的「其他」，说明只在图库可见时弹出。
+            LaunchedEffect(tabState.selectedIndex, gallery.filterKey, settings.galleryOtherTipVisible) {
+                otherTipDialog = tabState.selectedIndex == 1 &&
+                    gallery.filterKey == OTHER_KEY && settings.galleryOtherTipVisible
             }
 
             // 本轮扫码已经点过「仍然扫码」的那一颗雷。热点和 VPN 都不会因为我们跳去系统 WLAN
@@ -518,6 +520,7 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                                     // visibleItems：已按顶栏筛选过滤过的列表，网格和预览都跟它走
                                     items = gallery.visibleItems,
                                     filters = gallery.filters,
+                                    shelfMode = gallery.shelfMode,
                                     activeFilter = gallery.filterKey,
                                     onSelectFilter = gallery::setFilter,
                                     mediaFilter = gallery.mediaFilter,
@@ -532,9 +535,6 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                                     loading = gallery.loading,
                                     columns = gallery.columns,
                                     onStepColumns = gallery::stepColumns,
-                                    onSetColumns = gallery::setColumnCount,
-                                    // 双指切完一档弹个提示，确认手势生效了
-                                    onColumnsCommitted = { count -> toast.show("$count 列") },
                                     preview = preview,
                                     showHistoricalMedia = settings.showHistoricalMedia,
                                     // ---------- 编辑态（长按多选）----------
@@ -740,6 +740,9 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                 onLoopVideo = { enabled -> scope.launch { settingsRepo.setLoopVideo(enabled) } },
                 onAutoPlayVideo = { enabled -> scope.launch { settingsRepo.setAutoPlayVideo(enabled) } },
                 onMuteVideo = { enabled -> scope.launch { settingsRepo.setMuteVideo(enabled) } },
+                // 浏览模式由图库订阅，列数沿用双指缩放的写入入口，切回图库即可生效。
+                onGalleryShelfMode = { enabled -> scope.launch { settingsRepo.setGalleryShelfMode(enabled) } },
+                onGalleryColumns = gallery::setColumnCount,
                 // 改完图库会自己重新算一遍名字（ViewModel 订阅了语言这一项）
                 onGameNameLanguage = { language ->
                     scope.launch { settingsRepo.setGameNameLanguage(language) }

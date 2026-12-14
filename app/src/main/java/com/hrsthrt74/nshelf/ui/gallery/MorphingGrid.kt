@@ -19,6 +19,7 @@
 package com.hrsthrt74.nshelf.ui.gallery
 
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
@@ -100,6 +101,8 @@ enum class MorphLayer {
  *   用 lambda 传：它在测量阶段才读，所以手指拖动时只触发重排、不触发重组。
  * @param sectionStarts 每一段的第一个 item 下标（升序，第一个必须是 0）。空 = 不分段
  * @param headerHeight 段首那一格上方要多留的高度（也就是标题占的高度），不分段时忽略
+ * @param topContent 放在顶部留白里的整行内容。它跟网格共用纵向滚动，但不参与双指形变。
+ * @param gridOpacity 仅作用于图片层。切换游戏时展示架保持清晰，沿用形变图层控制透明度。
  * @param spacing 按列数取格子间距：列越多格子越小、间距也该跟着收紧，两套布局各算各的
  * @param onCenterShift 形变以「视口中心那一项」为锚，内容从中心往两侧收放。切换完成后
  *   滚动位置要挪同样的像素数，不然内容会弹回按旧行高算出来的位置 —— 这里把那个量报给调用方，
@@ -121,6 +124,8 @@ fun MorphingGrid(
     sectionStarts: List<Int> = emptyList(),
     headerHeight: Dp = 0.dp,
     onCenterShift: (Int) -> Unit = {},
+    gridOpacity: () -> Float = { 1f },
+    topContent: (@Composable () -> Unit)? = null,
     itemContent: @Composable (index: Int, layer: MorphLayer, imageWidth: () -> Dp) -> Unit,
 ) {
     val density = LocalDensity.current
@@ -262,7 +267,7 @@ fun MorphingGrid(
                         layout = from,
                         geometry = geometry,
                         progress = progress,
-                        alpha = { fromAlpha(progress()) },
+                        alpha = { fromAlpha(progress()) * gridOpacity() },
                         imageWidth = imageWidth,
                         centerRowFrom = centerRowFrom,
                         centerRowTo = centerRowTo,
@@ -279,7 +284,7 @@ fun MorphingGrid(
                             layout = to,
                             geometry = geometry,
                             progress = progress,
-                            alpha = { toAlpha(progress()) },
+                            alpha = { toAlpha(progress()) * gridOpacity() },
                             imageWidth = imageWidth,
                             centerRowFrom = centerRowFrom,
                             centerRowTo = centerRowTo,
@@ -287,6 +292,8 @@ fun MorphingGrid(
                         )
                     }
                 }
+                // 独立于两层快照，缩放时只保留一份展示架及其横向滚动位置。
+                if (topContent != null) Box { topContent() }
             },
             // 不要加 fillMaxHeight：内容比屏幕矮时填充会把内容竖直居中，
             // 网格得从顶部开始排。内容比屏幕高时滚动容器自己会被约束到视口高度
@@ -299,8 +306,12 @@ fun MorphingGrid(
             // 当前滚动值 clamp 上去，深处的那一屏会被整块推出可视范围 ——
             // 表现就是「滚得越深，新布局越看不见」。收缩留到提交之后再发生
             val totalHeight = max(from.totalHeight, to.totalHeight).roundToInt().coerceAtLeast(0)
-            val placed = measurables.map {
-                it.measure(Constraints.fixed(width, totalHeight))
+            val placed = measurables.mapIndexed { index, child ->
+                // 最后一个子项只占调用方已经预留的顶部高度，网格的坐标和滚动范围不变。
+                val height = if (topContent != null && index == measurables.lastIndex) {
+                    padTop.roundToInt()
+                } else totalHeight
+                child.measure(Constraints.fixed(width, height))
             }
             layout(width, totalHeight) {
                 placed.forEach { it.place(0, 0) }
