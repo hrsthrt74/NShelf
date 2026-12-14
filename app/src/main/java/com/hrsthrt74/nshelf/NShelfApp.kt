@@ -35,7 +35,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -53,6 +52,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -70,7 +70,7 @@ import com.hrsthrt74.nshelf.data.SwitchApi
 import com.hrsthrt74.nshelf.data.ViewfinderZoomPreset
 import com.hrsthrt74.nshelf.data.hasMediaReadPermission
 import com.hrsthrt74.nshelf.data.openWifiSettings
-import com.hrsthrt74.nshelf.ui.gallery.GALLERY_OPEN_SOURCE_KEY
+import com.hrsthrt74.nshelf.ui.gallery.GalleryPreviewState
 import com.hrsthrt74.nshelf.ui.gallery.OTHER_KEY
 import com.hrsthrt74.nshelf.ui.gallery.GalleryEditBar
 import ui.feice.mochi.effect.content.MochiBlurVisibility
@@ -122,7 +122,6 @@ import ui.feice.mochi.theme.animateMochiColorScheme
 import ui.feice.mochi.theme.isDark
 
 private const val RouteRoot = "root"
-private const val RoutePreview = "preview"
 
 /**
  * 从系统 WLAN / 互联网面板回到 App 之后，等这么久再接着做事。
@@ -232,10 +231,8 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
             )
             val transfer: TransferViewModel = viewModel()
             val gallery: GalleryViewModel = viewModel()
-            var previewIndex by rememberSaveable { mutableIntStateOf(0) }
-            // 预览页此刻显示的那张图；它对应的格子临时戴上来源 key，
-            // 于是「在预览里滑到第 5 张再返回」会缩回第 5 格，而不是最初点开的那一格
-            var previewSourceUri by rememberSaveable { mutableStateOf<String?>(null) }
+            // 预览和图库叠在同一层导航里，只有图片参与缩放。恢复时只保存页码，格子位置由新布局提供。
+            val preview = rememberSaveable(saver = GalleryPreviewState.Saver) { GalleryPreviewState() }
 
             // ---------- 「显示以前的图片」的权限回执 ----------
             // 这个权限只在用户主动打开那个开关时才会请求，启动时一概不问：
@@ -455,11 +452,15 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                     // 帮助面板也是全屏 sheet，漏掉这一行后面那页就不缩、也没有压暗
                     .mochiSheetBackdrop(helpSheet)
                     .mochiSheetBackdrop(helpCenterSheet),
-            ) { route ->
-                when (route) {
-                    RouteRoot -> Box(
+            ) {
+                // 仍由 MochiNavHost 提供菜单的玻璃取样，预览直接覆盖在标签页上，避免叠加整页转场。
+                Box(Modifier.fillMaxSize()) {
+                    val previewVisible = preview.index >= 0
+                    Box(
                         Modifier
                             .fillMaxSize()
+                            // 预览期间不让无障碍焦点落到背后的缩略图和标签栏。
+                            .then(if (previewVisible) Modifier.clearAndSetSemantics { } else Modifier)
                             // 骨架整体下移时，屏幕最上面会露出这一层：垫上和页面一样的底色，
                             // 滑动途中不会闪出别的颜色（正常状态下被页面盖住，看不见）
                             .background(MochiDefaults.groupedBackground()),
@@ -534,15 +535,8 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                                     onSetColumns = gallery::setColumnCount,
                                     // 双指切完一档弹个提示，确认手势生效了
                                     onColumnsCommitted = { count -> toast.show("$count 列") },
-                                    activeSourceUri = previewSourceUri,
+                                    preview = preview,
                                     showHistoricalMedia = settings.showHistoricalMedia,
-                                    onOpen = { index ->
-                                        previewIndex = index
-                                        // 被点的那一格立刻接管来源 key，再 push：整页（含顶栏）从这一格
-                                        // 的位置、圆角放大到整屏，返回时原路缩回去
-                                        previewSourceUri = gallery.visibleItems[index].uri.toString()
-                                        nav.push(RoutePreview, from = GALLERY_OPEN_SOURCE_KEY)
-                                    },
                                     // ---------- 编辑态（长按多选）----------
                                     editing = gallery.editing,
                                     selectedUris = gallery.selectedUris,
@@ -614,26 +608,27 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                         }
                     }
 
-                    RoutePreview -> PreviewPage(
-                        // 和网格同一份列表：筛选到某个游戏后，预览里翻页也只在这个游戏里翻
-                        items = gallery.visibleItems,
-                        startIndex = previewIndex,
-                        // 翻页就换「返回要缩回哪一格」
-                        onCurrentUriChange = { previewSourceUri = it },
-                        // 删除已经在预览页里由系统确认过了：这里只负责重读相册，
-                        // 列表缩小时 pager 会自己挪到合法的那一页
-                        onDeleted = { gallery.refresh() },
-                        // 预览页在导航里，够不到宿主的 toast state，用回调递出来
-                        onToast = { toast.show(it) },
-                        // 录像的三个播放习惯。点开录像那一刻读一次，见 VideoPlayer
-                        loopVideo = settings.loopVideo,
-                        autoPlayVideo = settings.autoPlayVideo,
-                        mutedVideo = settings.muteVideo,
-                        // 上滑叫哪块面板：分享（默认）或信息。手势发生时才读，改完回来就生效
-                        swipeUpPanel = settings.previewSwipeUpPanel,
-                        // 分享走应用内面板还是系统分享。按分享（或上滑）那一刻读，改完回来就生效
-                        shareMode = settings.shareMode,
-                    )
+                    // 保留下面的网格及滚动位置，让背景淡入期间还能看到原来的图库。
+                    if (previewVisible) {
+                        PreviewPage(
+                            // 和网格同一份列表：筛选到某个游戏后，预览里翻页也只在这个游戏里翻
+                            items = gallery.visibleItems,
+                            preview = preview,
+                            // 删除已经在预览页里由系统确认过了：这里只负责重读相册，
+                            // 列表缩小时 pager 会自己挪到合法的那一页
+                            onDeleted = { gallery.refresh() },
+                            // 预览页在导航里，够不到宿主的 toast state，用回调递出来
+                            onToast = { toast.show(it) },
+                            // 录像的三个播放习惯。点开录像那一刻读一次，见 VideoPlayer
+                            loopVideo = settings.loopVideo,
+                            autoPlayVideo = settings.autoPlayVideo,
+                            mutedVideo = settings.muteVideo,
+                            // 上滑叫哪块面板：分享（默认）或信息。手势发生时才读，改完回来就生效
+                            swipeUpPanel = settings.previewSwipeUpPanel,
+                            // 分享走应用内面板还是系统分享。按分享（或上滑）那一刻读，改完回来就生效
+                            shareMode = settings.shareMode,
+                        )
+                    }
                 }
             }
 

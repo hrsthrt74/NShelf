@@ -21,6 +21,7 @@ package com.hrsthrt74.nshelf.ui.gallery
 import android.os.Handler
 import android.os.Looper
 import android.view.TextureView
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -47,8 +48,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -72,7 +75,7 @@ import ui.feice.mochi.utils.rememberMochiHaptics
 import kotlin.math.abs
 
 /** 还不知道视频尺寸时，先按 Switch 录屏的 16:9 摆位，拿到真实尺寸再换。 */
-private const val DEFAULT_VIDEO_ASPECT = 16f / 9f
+internal const val DEFAULT_VIDEO_ASPECT = 16f / 9f
 
 /** 进度多久刷新一次。200ms 够顺滑，又不至于每秒五次重组把进度条抖出毛刺。 */
 private const val PROGRESS_TICK_MS = 200L
@@ -344,6 +347,7 @@ internal fun rememberVideoPlaybackState(): VideoPlaybackState = remember { Video
 @Composable
 internal fun VideoPlayer(
     item: GalleryItem,
+    thumbnail: ImageBitmap?,
     active: Boolean,
     state: VideoPlaybackState,
     onTap: () -> Unit,
@@ -392,12 +396,18 @@ internal fun VideoPlayer(
     var isPlaying by remember(player) { mutableStateOf(false) }
     var ended by remember(player) { mutableStateOf(false) }
     var failed by remember(player) { mutableStateOf(false) }
+    // 播放器准备好和首帧真正显示之间还有间隔。这期间让网格里的封面跟着图片区一起放大。
+    var firstFrameRendered by remember(player) { mutableStateOf(false) }
     var durationMs by remember(player) { mutableLongStateOf(0L) }
     // 画面比例：拿到真实尺寸之前按 16:9 摆，免得第一帧跳一下
     var aspect by remember(player) { mutableFloatStateOf(DEFAULT_VIDEO_ASPECT) }
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
+            override fun onRenderedFirstFrame() {
+                firstFrameRendered = true
+            }
+
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
             }
@@ -553,6 +563,15 @@ internal fun VideoPlayer(
             onRelease = { view -> runCatching { player.clearVideoTextureView(view) } },
             modifier = videoModifier,
         )
+
+        if (!firstFrameRendered && !failed && thumbnail != null) {
+            Image(
+                bitmap = thumbnail,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = videoModifier,
+            )
+        }
 
         if (failed) {
             VideoErrorHint(item)

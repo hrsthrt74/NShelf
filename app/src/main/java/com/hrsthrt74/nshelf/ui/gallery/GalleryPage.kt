@@ -50,6 +50,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -72,6 +73,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -117,7 +119,6 @@ import ui.feice.mochi.navigation.MochiScrollEdgeDefaults
 import ui.feice.mochi.navigation.MochiTabReselectHandler
 import ui.feice.mochi.navigation.MochiTabScaffoldDefaults
 import ui.feice.mochi.navigation.MochiTitleBarDefaults
-import ui.feice.mochi.navigation.mochiNavSource
 import ui.feice.mochi.shape.MochiRoundedRectangle
 import ui.feice.mochi.theme.MochiDefaults
 import ui.feice.mochi.theme.MochiTheme
@@ -130,7 +131,7 @@ import kotlin.math.ceil
 import kotlin.math.ln
 
 @Composable
-fun GalleryPage(
+internal fun GalleryPage(
     /** 已经按 [activeFilter] 过滤过的列表，网格和预览都用这一份 */
     items: List<GalleryItem>,
     /** 顶栏筛选菜单的选项（全部 + 各游戏 + 其他），由 ViewModel 按 title id 分组算出 */
@@ -165,11 +166,10 @@ fun GalleryPage(
      * 会紧跟着多震一下
      */
     onColumnsCommitted: (Int) -> Unit,
-    /** 预览页当前显示的那张图的 uri（字符串）；那一格会临时戴上 [GALLERY_OPEN_SOURCE_KEY] */
-    activeSourceUri: String?,
+    /** 网格和预览共享当前页及可见图片的位置，翻页后返回也能找到对应的格子。 */
+    preview: GalleryPreviewState,
     /** 设置里「显示以前的图片」是不是开着：只用来决定空状态里要不要提一句怎么找回旧文件 */
     showHistoricalMedia: Boolean,
-    onOpen: (Int) -> Unit,
     // ---------- 编辑态（长按图片进入的多选）----------
     /** 是不是编辑态：顶栏换成「已选择 n 项」+「完成」，网格显示复选框，筛选和双指缩放都停用 */
     editing: Boolean,
@@ -446,27 +446,16 @@ fun GalleryPage(
                     header = headerByStart[index],
                     // 段首那一格是整行宽，图片要靠这个宽度（跟着形变走）收回格子大小
                     imageWidth = imageWidth,
-                    // 旧层不登记转场来源：两层同时在场时同一个来源 key 会被注册两次，
-                    // 返回动画就不知道该缩回哪一格。形变过程中本来也点不开预览
-                    registerSource = layer != MorphLayer.From,
-                    // 预览打开时，当前那张戴 GALLERY_OPEN_SOURCE_KEY（返回时缩到它），
-                    // 其余各格用自己的 key。key 由 uri 而不是下标算出来：
-                    // 图库刷新会让下标整体位移，同一张图的 uri 不会变
-                    sourceKey = if (items[index].uri.toString() == activeSourceUri) {
-                        GALLERY_OPEN_SOURCE_KEY
-                    } else {
-                        gallerySourceKey(items[index])
-                    },
-                    // 转场起点 / 终点的圆角与底色要和格子此刻长的一模一样，
-                    // 所以圆角直接用当前列数那一档（手指捏合形变时不会去点开预览）
-                    sourceCorner = galleryCorner(columns),
+                    // 捏合时同一张图可能同时出现在两层，只让保留下来的那一层提供位置。
+                    preview = if (layer == MorphLayer.From) null else preview,
+                    hidden = preview.index == index,
                     // 相册里一律按 720p 解：所有档位共用同一份缓存。
                     // 以前 1 列按 1080 解，1↔2 切过去就得重解一次，那一帧的锐度变化看着就像闪；
                     // 现在尺寸恒定，isDecodedAt 永远命中，切换过程一次解码都不会有
                     targetPx = GALLERY_THUMBNAIL_PX,
                     // 圆角按层给：两层各自用自己那一档。跟着进度插值的话，
                     // 收缩中的格子会比圆角变得快或慢，边缘看着会「错开」
-                    cornerRadius = { galleryCorner(layerColumns) },
+                    radius = galleryCorner(layerColumns),
                     // 编辑态：格子右上角显示复选框，点整格都是「选中 / 取消」；
                     // 非编辑态才是打开预览
                     editing = editing,
@@ -475,7 +464,7 @@ fun GalleryPage(
                         if (editing) {
                             onToggleSelect(items[index].uri.toString())
                         } else {
-                            onOpen(index)
+                            preview.index = index
                         }
                     },
                     onLongPress = { onEnterEdit(items[index].uri.toString()) },
@@ -751,21 +740,12 @@ private fun GalleryCell(
      * 用 lambda 是因为它要跟着列数形变一帧一帧变，在测量阶段读进度才不会和别的格子脱节。
      */
     imageWidth: () -> Dp,
-    /**
-     * 这一格要不要在导航里登记成「打开预览的来源」。
-     *
-     * 形变中两层同时在场，同一张图会出现在两层里；来源 key 是按 uri 算的，两层注册同一个
-     * key 会让返回动画不知道该缩回哪一格。所以只有「画面上唯一的那一层」才登记，
-     * 淡出中的旧层不登记（那时也不会有人点开预览）。
-     */
-    registerSource: Boolean,
-    /** 这一格在导航里登记成「打开预览的来源」用的 key，见 [gallerySourceKey] */
-    sourceKey: String,
-    /** 转场起点 / 终点的圆角，必须等于格子此刻看上去的圆角 */
-    sourceCorner: Dp,
+    preview: GalleryPreviewState?,
+    /** 图片由预览接管时保留占位，避免放大过程中在原处看到第二张。 */
+    hidden: Boolean,
     targetPx: Int,
-    /** 圆角：用 lambda 传，在绘制层读进度只重绘、不重组（跟着形变一帧一帧变） */
-    cornerRadius: () -> Dp,
+    /** 当前列数对应的圆角，格子和预览共用。 */
+    radius: Dp,
     /** 编辑态：格子右上角显示复选框，点整格是「选中 / 取消」 */
     editing: Boolean,
     /** 编辑态里这一格是不是选中的 */
@@ -831,20 +811,14 @@ private fun GalleryCell(
             }
         }
 
-        // 来源登记：从这一格「打开应用」式地长出预览页，返回时缩回这一格。
-        // 放在图片这一层，录下来的画面才是图片本身（含圆角裁切和底色），
-        // 不会把头上的分组标题也一起录进去；
-        // 页面打开期间这一格自己不画——视觉上就是它变成了那一页。
-        // 不登记时用空 Modifier 顶上：条件写在 Modifier 链里会让整格被当成不同的调用点，
-        // 滚动搬家就失效了，所以只换这一个修饰符
-        val sourceModifier = if (registerSource) {
-            Modifier.mochiNavSource(
-                key = sourceKey,
-                cornerRadius = sourceCorner,
-                color = scheme.surfaceContainerHigh,
-            )
-        } else {
-            Modifier
+        // 只记录图片本身的坐标，排除分组标题。按 URI 关联，列表刷新后下标可能已变。
+        // 转场直接取格子正在画的位图，即使内存缓存已淘汰它，也能从同一帧开始。
+        val source = remember(item.uri, radius, item.isVideo) {
+            GalleryPreviewSource(radius, item.isVideo) { thumbnail }
+        }
+        DisposableEffect(preview, source) {
+            preview?.sources?.put(item.uri, source)
+            onDispose { preview?.sources?.remove(item.uri, source) }
         }
 
         Box(
@@ -852,13 +826,11 @@ private fun GalleryCell(
                 // 有标题时这一格比图片高一行，用 weight 让图片吃掉剩下的高度，
                 // 于是图片永远和网格的格子严丝合缝地重合
                 .weight(1f)
-                .then(sourceModifier)
-                // 圆角是连续量，Modifier.clip 要组合阶段就给死值，跟不上手；
-                // 放到 graphicsLayer 的 block 里读，只更新这一层，重组和测量都不用重跑。
-                // 形状用 MochiRoundedRectangle（G2 连续曲率，iOS 那种平滑圆角），
-                // RoundedCornerShape 是正圆弧，拐角和直边相接处曲率突然断掉，小半径时看着发"硬"
+                .onGloballyPositioned { source.coordinates = it }
+                // 用同一个圆角值画格子和计算转场起点。隐藏时只改透明度，位置和图片仍可供预览读取。
                 .graphicsLayer {
-                    shape = MochiRoundedRectangle(cornerRadius())
+                    alpha = if (hidden) 0f else 1f
+                    shape = MochiRoundedRectangle(radius)
                     clip = true
                 }
                 .background(scheme.surfaceContainerHigh)
@@ -1112,24 +1084,6 @@ private fun GalleryTitleBar(
         }
     }
 }
-
-/**
- * 图库里某一格在导航里的「来源 key」。
- *
- * 预览页从这个 key 对应的格子长出来，返回时缩回同一格（mochi 的「打开应用」式转场）。
- * 用 uri 而不是下标：图库会刷新（从 Switch 又拉了一批回来），下标会整体位移，
- * 而同一张图的 uri 不会变——用下标的话，转场途中刷新一次就会缩到别人的格子里。
- */
-fun gallerySourceKey(item: GalleryItem): String = "gallery:${item.uri}"
-
-/**
- * 预览页打开期间，**当前显示的那张**对应的格子临时改戴这个 key。
- *
- * mochi 一页的来源 key 在 push 时就定死了，改不了；所以这里不让「哪一格」写死，
- * 而是让 key 跟着「预览里现在看的是哪张」走：点开 A、预览里滑到 B 再返回，
- * 缩回去的就是 B 那一格（和 iOS 相册一样），而不是最初点开的 A。
- */
-const val GALLERY_OPEN_SOURCE_KEY = "gallery:open"
 
 /**
  * 网格左右留白。

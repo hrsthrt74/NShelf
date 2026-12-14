@@ -30,8 +30,10 @@ import android.provider.MediaStore
 import android.text.format.DateUtils
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
@@ -85,6 +87,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -124,6 +127,7 @@ import com.hrsthrt74.nshelf.ui.share.shareMedia
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toPersistentList
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -152,7 +156,6 @@ import ui.feice.mochi.effect.content.MochiBlurTransitions
 import ui.feice.mochi.effect.mask.mochiScrollFadeMask
 import ui.feice.mochi.icons.MochiIonicon
 import ui.feice.mochi.navigation.MochiBackButton
-import ui.feice.mochi.navigation.MochiNavigator
 import ui.feice.mochi.navigation.MochiTitleBar
 import ui.feice.mochi.navigation.MochiTitleBarDefaults
 import ui.feice.mochi.theme.MochiDefaults
@@ -237,11 +240,9 @@ private fun rememberMoreMenuItems(isVideo: Boolean): ImmutableList<MochiItem> = 
 }
 
 @Composable
-fun PreviewPage(
+internal fun PreviewPage(
     items: List<GalleryItem>,
-    startIndex: Int,
-    /** 翻到另一张时告诉外面：当前是哪张（返回时缩回它那一格） */
-    onCurrentUriChange: (String) -> Unit = {},
+    preview: GalleryPreviewState,
     /** 删掉了一张（系统已经确认过）：外面重新读一遍相册，列表缩小时这页会自己挪位 */
     onDeleted: () -> Unit = {},
     /** 顶部轻提示。宿主挂在导航之外（切页不重建），这里只是把话递上去 */
@@ -276,9 +277,8 @@ fun PreviewPage(
 ) {
     // 删到一张不剩时图库会变空：这页没内容可看了，直接退回图库。
     // 判断放在最前面，是因为下面「空就直接 return」——一旦空了，后面的代码连同 effect 都不会再执行
-    val nav = MochiNavigator.current
     LaunchedEffect(items.isEmpty()) {
-        if (items.isEmpty()) nav?.pop()
+        if (items.isEmpty()) preview.index = -1
     }
     if (items.isEmpty()) return
 
@@ -287,14 +287,12 @@ fun PreviewPage(
     // （API 33+ 走「组合原语」的短脉冲，老系统退回 performHapticFeedback）
     val haptics = rememberMochiHaptics()
 
-    val pagerState = rememberPagerState(initialPage = startIndex.coerceIn(0, items.lastIndex)) { items.size }
+    val pagerState = rememberPagerState(initialPage = preview.index.coerceIn(0, items.lastIndex)) { items.size }
 
     // 翻页就把「返回要缩回哪一格」换成当前这张。currentPage 是跨过中点就变，
     // 正好和用户「已经在看这一张」的感觉对得上
     val currentPage = pagerState.currentPage
-    LaunchedEffect(currentPage) {
-        items.getOrNull(currentPage)?.let { onCurrentUriChange(it.uri.toString()) }
-    }
+    LaunchedEffect(currentPage) { preview.index = currentPage }
 
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -332,7 +330,7 @@ fun PreviewPage(
     // 离开这一页就把方向还给系统：不然退回图库 / 设置时整个 App 还钉在横屏，
     // 网格横着铺一屏，缩略图全变形。
     //
-    // 时机放在 onDispose，而不是「按下返回的那一刻」：mochi 的 pop 转场是整页缩回来源格子，
+    // 时机放在 onDispose，等图片缩回来源格子后再还原：
     // 转场跑到一半改屏幕方向，那一整套缩放和位移会按新尺寸重排，动画要跳一下。
     // 等这一页真正移出组合再还原，代价只是退回图库后头一帧左右还按横屏铺着
     //
@@ -437,9 +435,46 @@ fun PreviewPage(
     var dragJob by remember { mutableStateOf<Job?>(null) }
     // 已经松手并提交关闭：这之后不再接新手势（页面正在缩回去，再拖一次没有意义）
     var dismissing by remember { mutableStateOf(false) }
+    // 图片和背景各跑一条动画。图片的位置、尺寸、圆角共用同一进度，背景只做一次平滑淡入。
+    // 中途返回时从当前进度反向收起，直到图片落回网格才卸载预览、恢复原格子的显示。
+    val expansion = remember { Animatable(0f, visibilityThreshold = 0.0005f) }
+    val fade = remember { Animatable(0f) }
+    LaunchedEffect(dismissing) {
+        val target = if (dismissing) 0f else 1f
+        launch { fade.animateTo(target, tween(if (dismissing) 180 else 220)) }
+        expansion.animateTo(
+            target,
+            // 只降低刚度，让加速和回落都缓一些。保留原来的阻尼比，打开时冲过终点的幅度不变。
+            spring(
+                dampingRatio = if (dismissing) 1f else 0.76f,
+                stiffness = if (dismissing) 680f else 320f,
+            ),
+        )
+        if (dismissing) preview.index = -1
+    }
+
+    // 预测性返回只轻轻收小图片，松手提交后沿同一轨迹继续；取消则弹回原位。
+    // 面板自己的 BackHandler 注册在后面，展开面板时仍优先收起面板。
+    val back = remember { Animatable(0f) }
+    PredictiveBackHandler { events ->
+        try {
+            events.collect { back.snapTo(it.progress) }
+            dismissing = true
+        } catch (cancelled: CancellationException) {
+            scope.launch { back.animateTo(0f, spring(dampingRatio = 1f)) }
+            throw cancelled
+        }
+    }
     // 松手判定用的两个门槛都是 dp：单位跟屏幕密度走，小屏上手不用拖得比大屏还远
     val dismissDistance = with(density) { DISMISS_DRAG_THRESHOLD.toPx() }
     val dismissVelocity = with(density) { DISMISS_FLING_VELOCITY.toPx() }
+
+    // 视觉变化延续到关闭距离的两倍，刚拖到门槛时图片只缩小 2%，再往下最多缩小 4%。
+    // 直接在绘制层读位移，手指回推和松手回弹都能同步恢复，不额外追一条滞后的动画。
+    val dragProgress = { (dragPx / (2f * dismissDistance)).coerceIn(0f, 1f) }
+    val pageAlpha = { fade.value * (1f - 0.35f * back.value) }
+    // 下滑只淡化背景和工具栏。即便当前图片在网格中已不可见，拖动时图片本身也保持清晰。
+    val backgroundAlpha = { pageAlpha() * (1f - 0.9f * dragProgress()) }
 
     // 松手：拖够远、或者往下甩得够快就关；否则弹回去
     val settleDrag: (Float) -> Unit = { velocity ->
@@ -447,23 +482,15 @@ fun PreviewPage(
         // 速度快但只挪了一点点（手抖/惯性擦过去）不算，要再有点位移才认
         val commit = dy > dismissDistance || (velocity > dismissVelocity && dy > dismissDistance * 0.25f)
         dragJob?.cancel()
-        if (commit && nav?.pop() == true) {
+        if (commit) {
             dismissing = true
-            // 交给 mochi 的关闭转场（整页缩回来源格子）。我们只负责把自己的位移在差不多同一段时间里收回 0：
-            // 两段叠在一起，看起来是从手指停住的位置继续缩回去，而不是先跳回屏幕正中再缩小
-            dragJob = scope.launch {
-                animate(
-                    initialValue = dragPx,
-                    targetValue = 0f,
-                    animationSpec = tween(durationMillis = 280),
-                ) { v, _ -> dragPx = v }
-            }
         } else {
             dragJob = scope.launch {
                 animate(
                     initialValue = dragPx,
                     targetValue = 0f,
-                    animationSpec = spring<Float>(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium),
+                    // 取消关闭时也放缓回弹，背景、图片大小和位置随这一条弹簧一起复原。
+                    animationSpec = spring<Float>(dampingRatio = 0.82f, stiffness = 680f),
                 ) { v, _ -> dragPx = v }
             }
         }
@@ -537,7 +564,8 @@ fun PreviewPage(
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
-            .background(background)
+            // 背景单独绘制，透明度不会传给前面的图片。
+            .drawBehind { drawRect(background, alpha = backgroundAlpha()) }
             // 上滑开面板、下滑收面板。挂在最外层：图片没放大时 Telephoto 不吃纵向拖动，
             // pager 只管横向，所以纵向事件能一路传到这里；放大后拖动图片时 Telephoto 会消费掉，
             // 下面的「已消费就放弃」保证不会误开面板。
@@ -733,6 +761,13 @@ fun PreviewPage(
                 .fillMaxSize()
                 .clipToBounds()
                 .then(dismissDragModifier)
+                .previewImageTransition(
+                    source = { currentItem?.let { preview.sources[it.uri] } },
+                    progress = { expansion.value * (1f - 0.16f * back.value) },
+                    fade = pageAlpha,
+                    drag = { dragPx },
+                    dragScale = { 1f - 0.04f * dragProgress() },
+                )
                 // 信息面板打开时，图片区让出「顶栏下面 + 面板上面」这两段：
                 // 高度随进度收缩，图跟着重新适配、居中在那一段里 —— 三段各占各的位置，谁也不压谁
                 .layout { measurable, constraints ->
@@ -750,12 +785,12 @@ fun PreviewPage(
                 .graphicsLayer {
                     // 分享面板升起时把图片整体上推；信息面板不动它（上面那个 layout 已经给它让好位置了）
                     val lift = if (panelKind == PreviewPanel.Info) 0f else panelPx * progress * 0.5f
-                    // 两段纵向位移叠在一起：面板托起的上推 + 下滑关闭跟手的下移
-                    translationY = -lift + dragPx
+                    translationY = -lift
                 },
         ) {
             HorizontalPager(
                 state = pagerState,
+                userScrollEnabled = !dismissing,
                 // 内容在**整屏**里竖直居中，不给标题栏留边。
                 // 之前是 padding(top = 标题栏高度) 再居中，等于把图片往下推了小半屏：
                 // 静止时图看着偏下，转场时更像从容器偏下的位置冒出来（格子在图库第一行时尤其明显）。
@@ -767,6 +802,7 @@ fun PreviewPage(
                     if (item.isVideo) {
                         VideoPlayer(
                             item = item,
+                            thumbnail = preview.sources[item.uri]?.thumbnail(),
                             // 被翻走的那一页会自己暂停，翻回来再接着放（见 VideoPlayer 里的 resumeOnReturn）
                             active = page == pagerState.currentPage,
                             state = videoState,
@@ -797,6 +833,7 @@ fun PreviewPage(
                     } else {
                         LocalImage(
                             item = item,
+                            thumbnail = preview.sources[item.uri]?.thumbnail(),
                             modifier = Modifier.fillMaxSize(),
                             // 被翻走的一瞬间把缩放还原，翻回来是正常大小
                             isActive = page == pagerState.currentPage,
@@ -820,6 +857,7 @@ fun PreviewPage(
             visible = !immersive,
             enter = fadeIn(tween(durationMillis = 200)),
             exit = fadeOut(tween(durationMillis = 160)),
+            modifier = Modifier.graphicsLayer { alpha = backgroundAlpha() },
         ) {
             MochiTitleBar(
                 title = "${pagerState.currentPage + 1} / ${items.size}",
@@ -838,7 +876,7 @@ fun PreviewPage(
                 },
                 // 副标题不要文件名了，改成这张图的完整时间：文件名在「信息」面板里看得更清楚
                 subtitle = currentItem?.let { formatFullTime(context, it.dateAdded * 1000L) },
-                navigationIcon = { MochiBackButton(history = { "图库" }) },
+                navigationIcon = { MochiBackButton(onClick = { dismissing = true }) },
                 actions = {
                     // 旋转按钮自己站一颗：竖屏时右边就它一个，横屏时它和下面那组操作分开 ——
                     // 它管的是「这块画面怎么摆」，分享 / 删除 / 更多管的是「拿这张图做什么」，
@@ -880,7 +918,7 @@ fun PreviewPage(
             visible = !immersive,
             enter = fadeIn(tween(durationMillis = 200)),
             exit = fadeOut(tween(durationMillis = 160)),
-            modifier = Modifier.align(Alignment.BottomCenter),
+            modifier = Modifier.align(Alignment.BottomCenter).graphicsLayer { alpha = backgroundAlpha() },
         ) {
             // 视频页在这条底栏上面再长出一条控制条（播放 / 进度 / 静音）。
             // 整列的 alpha 跟着面板升降走 —— 分享面板升起来时，控制条也得一起退场，
@@ -970,7 +1008,10 @@ fun PreviewPage(
                 .fillMaxWidth()
                 .onSizeChanged { panelPx = it.height.toFloat() }
                 // 完全收起时整块面板停在屏幕下方，一个像素都不露
-                .graphicsLayer { translationY = panelPx * (1f - progress) },
+                .graphicsLayer {
+                    alpha = backgroundAlpha()
+                    translationY = panelPx * (1f - progress)
+                },
         ) {
             when (panelKind) {
                 PreviewPanel.Share -> SharePanel(
@@ -1025,6 +1066,7 @@ fun PreviewPage(
 @Composable
 private fun LocalImage(
     item: GalleryItem,
+    thumbnail: ImageBitmap?,
     modifier: Modifier,
     /** 这一页是不是 pager 当前停住的那页；被翻走时把缩放还原 */
     isActive: Boolean,
@@ -1032,11 +1074,9 @@ private fun LocalImage(
     onClick: () -> Unit,
 ) {
     val context = LocalContext.current
-    // 先拿网格里已经解好的那张当占位：转场一走就是 300ms，等这页按 1600px 解完的话，
-    // 前半程页面是空的（格子里的图已经跟着来源卡片淡掉了）。有大图再无缝换掉。
-    var bitmap by remember(item.uri) {
-        mutableStateOf<ImageBitmap?>(GalleryImageCache.get(item.uri))
-    }
+    // 优先沿用被点中的那一帧。大图在后台解码，完成后在同一图层替换。
+    var fullImage by remember(item.uri) { mutableStateOf<ImageBitmap?>(null) }
+    val cached = remember(item.uri) { GalleryImageCache.get(item.uri) }
 
     LaunchedEffect(item.uri) {
         val full = withContext(Dispatchers.IO) {
@@ -1052,10 +1092,10 @@ private fun LocalImage(
                 )?.asImageBitmap()
             }.getOrNull()
         }
-        if (full != null) bitmap = full
+        if (full != null) fullImage = full
     }
 
-    bitmap?.let {
+    (fullImage ?: thumbnail ?: cached)?.let {
         ZoomableImage(
             bitmap = it,
             contentDescription = item.displayName,
