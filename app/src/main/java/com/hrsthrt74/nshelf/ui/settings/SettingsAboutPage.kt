@@ -34,6 +34,13 @@ import androidx.compose.animation.core.EaseInQuad
 import androidx.compose.animation.core.EaseOutQuad
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -76,6 +83,15 @@ import com.hrsthrt74.nshelf.data.AppIcon
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.Text
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import ui.feice.mochi.list.MochiListLeadingStyle
+import ui.feice.mochi.list.MochiListDefaults
+import ui.feice.mochi.shape.MochiRoundedRectangle
 import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.theme.MochiTheme
 import ui.feice.mochi.theme.prominent
@@ -196,41 +212,68 @@ internal fun AboutPage(
             }
         }
 
-        // QQ 交流群：只有一行，同样不挂小标题。点击的完整动作（复制群号 + 系统提示 +
-        // 打开加群短链）抽在 [joinQQGroup] 里，排查页的「点我反馈」用的是同一份
+        var expanded by rememberSaveable { mutableStateOf(false) }
+        // 分组只测量一个纵向容器，避免展开动画的图层与作者行重叠。
+        SettingsSection(title = null) {
+            // 作者行和平台按钮嵌在同一个 Column 内，分组无法单独识别各自的边缘。
+            // 在共同父层按卡片的实际高度裁剪，让按压高亮和水波纹都遵守外侧圆角。
+            val cardShape = remember { MochiRoundedRectangle(MochiListDefaults.SectionCorner) }
+            Column(Modifier.fillMaxWidth().clip(cardShape)) {
+                MochiListRow(
+                    title = "hrsthrt74",
+                    subtitle = "主开发 / 设计",
+                    // 默认符号槽会限制图片大小，切换到可指定边长的头像槽。
+                    leadingStyle = MochiListLeadingStyle.Tile,
+                    leadingSize = 44.dp,
+                    leading = {
+                        Image(
+                            painter = painterResource(R.drawable.avatar),
+                            contentDescription = null,
+                            modifier = Modifier.size(44.dp).clip(CircleShape),
+                        )
+                    },
+                    modifier = Modifier.semantics { stateDescription = if (expanded) "已展开" else "已收起" },
+                    onClick = { expanded = !expanded },
+                    trailing = {
+                        // 箭头朝下表示可展开，旋转半圈后朝上，点击范围仍是整行。
+                        val angle by animateFloatAsState(if (expanded) 180f else 0f, tween(220), label = "作者箭头")
+                        val tint = MochiTheme.colorScheme.onSurfaceVariant
+                        Canvas(Modifier.size(16.dp).graphicsLayer { rotationZ = angle }) {
+                            val mid = Offset(size.width * .5f, size.height * .68f)
+                            for (x in listOf(.16f, .84f)) {
+                                drawLine(tint, Offset(size.width * x, size.height * .34f), mid, 1.6.dp.toPx(), StrokeCap.Round)
+                            }
+                        }
+                    },
+                )
+                // 三个链接直接在署名下方展开，共用作者卡片，不额外占用导航层级。
+                AnimatedVisibility(visible = expanded) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        AuthorPlatform(Modifier.weight(1f), R.drawable.ic_github, "GitHub", "https://github.com/hrsthrt74")
+                        AuthorPlatform(Modifier.weight(1f), R.drawable.coolapk, "酷安", "https://www.coolapk.com/u/972147")
+                        AuthorPlatform(Modifier.weight(1f), R.drawable.ic_bilibili, "Bilibili", "https://space.bilibili.com/12090372")
+                    }
+                }
+            }
+        }
+
+        // 四个项目入口共用分组，由列表组件统一绘制行间分隔线。
         SettingsSection(title = null) {
             MochiListRow(
                 title = "QQ 交流群",
                 onClick = { joinQQGroup(context) },
                 chevron = true,
             )
-        }
-
-        // GitHub 仓库：紧跟在 QQ 交流群后面，这两行是同一类入口 —— 都是「去找这个项目」，
-        // 一行去群里问人，一行去看源码和 issue，排在一起用户一眼就知道该点哪一行。
-        // 打开动作复用许可页那份 [openExternalLink]：同样是丢给系统解析，失败静默，
-        // 不为了一个外链让整页崩掉
-        SettingsSection(title = null) {
             MochiListRow(
                 title = "GitHub 仓库",
                 onClick = { context.openExternalLink(GITHUB_URL) },
                 chevron = true,
             )
-        }
-
-        // 打赏：只有一行，就不挂小标题了 —— 行文案自己说得清，加个「支持作者」的标题
-        // 等于一句话说两遍；那个词交给推入那一页的顶栏（`SettingsRoute.Donate`）
-        SettingsSection(title = null) {
             MochiListRow(
                 title = "支持作者",
                 onClick = onOpenDonate,
                 chevron = true,
             )
-        }
-
-        // 开源许可：合规要求，位置放在最后 —— 平时没人看，但必须找得到。
-        // 内容不是手写清单，而是构建期生成的第三方组件表，单独一页（`SettingsLicensePage.kt`）
-        SettingsSection(title = null) {
             MochiListRow(
                 title = "开源许可",
                 onClick = onOpenLicense,
@@ -252,6 +295,27 @@ internal fun AboutPage(
             style = MochiTheme.textStyles.footnote.copy(textAlign = TextAlign.Center),
             color = MochiTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+/** 图标和文字所在的整列都能打开个人主页，复用关于页的外链处理，兼容没有浏览器的设备。 */
+@Composable
+private fun AuthorPlatform(modifier: Modifier, icon: Int, label: String, url: String) {
+    val context = LocalContext.current
+    Column(
+        modifier = modifier.clickable { context.openExternalLink(url) }
+            .padding(vertical = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        // 酷安保留彩色原图，其余两个矢量图标跟随主题切换前景色。
+        Image(
+            painter = painterResource(icon),
+            contentDescription = null,
+            modifier = Modifier.size(48.dp),
+            colorFilter = if (icon == R.drawable.coolapk) null else ColorFilter.tint(MochiTheme.colorScheme.onSurface),
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(text = label, style = MochiTheme.textStyles.footnote, color = MochiTheme.colorScheme.onSurface)
     }
 }
 
