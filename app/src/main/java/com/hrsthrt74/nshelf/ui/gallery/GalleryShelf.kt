@@ -88,6 +88,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hrsthrt74.nshelf.R
@@ -172,6 +173,13 @@ internal fun GalleryShelf(
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         BoxWithConstraints(Modifier.fillMaxWidth().height(unit * CASE_HEIGHT)) {
             val spineWidth = unit * SPINE
+            // 手动拖动和惯性滑行时，中心盒两侧各多留 36 个设计单位。
+            // 与盒子收放同步过渡，停稳或点击切换时恢复原来的间距。
+            val extraGap by animateFloatAsState(
+                if (openIndex == null) 36f else 0f,
+                tween(if (openIndex == null) 120 else 280),
+                label = "滑动时中心盒留白",
+            )
             HorizontalPager(
                 state = pager,
                 modifier = Modifier.fillMaxSize(),
@@ -204,7 +212,13 @@ internal fun GalleryShelf(
                 )
                 // 游戏和分类共享分页、让位和点击动画，宽度一致才能准确对齐中心。
                 val itemModifier = Modifier
-                    .offset(x = unit * TRAY * shift / 2)
+                    .offset {
+                        // 用连续页距分配让位量，跨过半页时两侧平滑交接。
+                        // 一页以外的盒子整体平移，保持外围盒间距和分页吸附距离不变。
+                        val distance = page - pager.currentPage - pager.currentPageOffsetFraction
+                        val gap = extraGap * distance.coerceIn(-1f, 1f)
+                        IntOffset((unit * (TRAY * shift / 2 + gap)).roundToPx(), 0)
+                    }
                     // 先放开分页的窄宽度，让无障碍焦点和点击范围随实际封面一起展开。
                     .wrapContentWidth(unbounded = true)
                     .semantics { selected = page == pager.currentPage }
