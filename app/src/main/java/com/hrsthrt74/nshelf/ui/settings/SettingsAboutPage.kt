@@ -18,11 +18,24 @@
 
 package com.hrsthrt74.nshelf.ui.settings
 
-import android.content.Intent
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Intent
 import android.net.Uri
+import android.os.VibrationAttributes
+import android.os.VibrationEffect
+import android.os.VibrationEffect.Composition.PRIMITIVE_CLICK
+import android.os.VibrationEffect.Composition.PRIMITIVE_TICK
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.widget.Toast
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.EaseInQuad
+import androidx.compose.animation.core.EaseOutQuad
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,15 +43,38 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.hrsthrt74.nshelf.R
 import com.hrsthrt74.nshelf.data.AppIcon
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.theme.MochiTheme
@@ -148,8 +184,16 @@ internal fun AboutPage(
     SettingsPageColumn {
         // 封面卡片：不挂小标题（「关于」两个字已经在顶栏上了，再写一遍是重复的），
         // 卡片本身留着——它和其它设置页用同一套容器，翻页、滚动时的节奏才对得上
-        SettingsSection(title = null) {
-            AboutHeader(icon = currentIcon, version = version)
+        // 窄高的字形需要借用卡片上方的留白。与卡片同层绘制，避免被圆角裁掉。
+        Box(contentAlignment = Alignment.TopCenter) {
+            var reward by remember { mutableIntStateOf(0) }
+            SettingsSection(title = null) {
+                AboutHeader(icon = currentIcon, version = version, onOneUp = { reward++ })
+            }
+            // 上一条还没消失就又攒满八下时，从头播放，旧动画随 key 一起销毁。
+            if (reward != 0) key(reward) {
+                FloatingOneUp(onFinished = { reward = 0 })
+            }
         }
 
         // QQ 交流群：只有一行，同样不挂小标题。点击的完整动作（复制群号 + 系统提示 +
@@ -214,11 +258,10 @@ internal fun AboutPage(
 /**
  * 关于页的封面：图标、应用名、「v1.0」竖排居中。
  *
- * 上下留得比列表行松（[AboutHeaderVerticalPadding]）：这一块里没有可点的东西，
- * 按行高留白会显得卡片被内容顶满。
+ * 上方的 [AboutHeaderVerticalPadding] 也给图标跳起时留出空间。
  */
 @Composable
-private fun AboutHeader(icon: AppIcon, version: String) {
+private fun AboutHeader(icon: AppIcon, version: String, onOneUp: () -> Unit) {
     val cs = MochiTheme.colorScheme
     val ts = MochiTheme.textStyles
 
@@ -228,12 +271,7 @@ private fun AboutHeader(icon: AppIcon, version: String) {
             .padding(vertical = AboutHeaderVerticalPadding),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // 和色卡同一个画法，只是尺寸和圆角更大；不传底色/前景色就用枚举里那套
-        AppIconFace(
-            icon = icon,
-            modifier = Modifier.size(AboutIconSize),
-            corner = AboutIconCorner,
-        )
+        AboutIcon(icon, onOneUp)
         Spacer(Modifier.height(IconNameGap))
         // 应用名：标题里字号最大的一档再压粗，和图标配起来才像「这是一个应用」
         Text(
@@ -250,4 +288,171 @@ private fun AboutHeader(icon: AppIcon, version: String) {
             color = cs.onSurfaceVariant,
         )
     }
+}
+
+/** 只给关于页的图标加彩蛋，个性化页共用的 [AppIconFace] 仍由色卡处理点击。 */
+@Composable
+private fun AboutIcon(icon: AppIcon, onOneUp: () -> Unit) {
+    val context = LocalContext.current
+    val view = LocalView.current
+    val haptics = remember(context) {
+        context.getSystemService(VibratorManager::class.java)?.defaultVibrator
+            ?.takeIf { it.hasVibrator() }
+            ?.let { AboutIconHaptics(it) }
+    }
+    val scope = rememberCoroutineScope()
+    val lift = remember { Animatable(0f) }
+    var taps by remember { mutableIntStateOf(0) }
+
+    AppIconFace(
+        icon = icon,
+        corner = AboutIconCorner,
+        modifier = Modifier
+            .size(AboutIconSize)
+            .semantics { contentDescription = "应用图标" }
+            // 点击区域保持在原位，手指连续点同一处就能一直顶。滚动取消的点击不计数。
+            .clickable(
+                interactionSource = null,
+                indication = null,
+                role = Role.Button,
+                onClickLabel = "顶起图标",
+            ) {
+                // 每八下奖励一次。计数跟点击走，动画中途被下一次点击打断也不会漏算。
+                taps = (taps + 1) % 8
+                if (taps == 0) onOneUp()
+
+                if (view.isHapticFeedbackEnabled) haptics?.hit()
+                scope.launch {
+                    // Animatable 会取消上一轮动画及其落地振动。接近顶点时先短促回收，
+                    // 给下一下留出上冲距离，避免快速连点时图标一直悬在最高处。
+                    if (lift.value > 0.6f) lift.animateTo(0.5f, tween(28, easing = EaseInQuad))
+                    lift.animateTo(1f, tween(75, easing = EaseOutQuad))
+                    lift.animateTo(0f, tween(96, easing = EaseInQuad))
+                    // 关闭系统动画后两段位移会立即结束，避免落地脉冲盖掉刚发出的敲击。
+                    if (view.isHapticFeedbackEnabled && coroutineContext[MotionDurationScale]?.scaleFactor != 0f) {
+                        haptics?.land()
+                    }
+                }
+            }
+            .graphicsLayer {
+                // 位移和缩放共用同一条曲线，只更新图层，不挤动下方的名字和版本号。
+                val height = lift.value
+                translationY = -14.dp.toPx() * height
+                scaleX = 1f + 0.07f * height
+                scaleY = scaleX
+            },
+    )
+}
+
+/** 按参考图在 360 × 260 的画布上勾出字形。竖笔从底到顶向右偏约 14 个单位。 */
+private val OneUpGlyphs = Path().apply {
+    // 1 的左上角只伸出一小截平头，底部没有横杠。
+    moveTo(36f, 32f)
+    lineTo(89f, 32f)
+    lineTo(75f, 222f)
+    lineTo(39f, 222f)
+    lineTo(50f, 74f)
+    lineTo(33f, 74f)
+    close()
+
+    // U 内侧收成窄平底，外侧用两段曲线接成圆弧，略低于两边的字脚。
+    moveTo(134f, 32f)
+    lineTo(169f, 32f)
+    lineTo(158f, 184f)
+    lineTo(174f, 184f)
+    lineTo(185f, 32f)
+    lineTo(220f, 32f)
+    lineTo(209f, 182f)
+    cubicTo(207f, 208f, 187f, 227f, 162f, 227f)
+    cubicTo(137f, 227f, 120f, 208f, 122f, 182f)
+    close()
+
+    // P 的下弧在竖笔前收住，留出参考图里那道斜缝。
+    moveTo(246f, 32f)
+    lineTo(292f, 32f)
+    cubicTo(319f, 32f, 334f, 48f, 332f, 73f)
+    lineTo(327f, 134f)
+    cubicTo(325f, 158f, 306f, 176f, 278f, 177f)
+    lineTo(281f, 139f)
+    quadraticTo(291f, 139f, 292f, 129f)
+    lineTo(296f, 76f)
+    quadraticTo(296f, 71f, 291f, 71f)
+    lineTo(280f, 71f)
+    lineTo(269f, 222f)
+    lineTo(232f, 222f)
+    close()
+}
+
+/** 从图标中央向上弹出，在卡片顶部的留白里停一拍，再往上飘一点淡出。 */
+@Composable
+private fun FloatingOneUp(onFinished: () -> Unit) {
+    val rise = remember { Animatable(0f) }
+    val fade = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        rise.animateTo(1f, tween(300, easing = EaseOutQuad))
+        // 停留时间独立于系统动画倍率，关闭动画时也能读到奖励。
+        delay(480)
+        fade.animateTo(1f, tween(220))
+        onFinished()
+    }
+
+    Canvas(
+        modifier = Modifier
+            .semantics {
+                contentDescription = "1UP"
+                liveRegion = LiveRegionMode.Polite
+            }
+            .size(36.dp, 26.dp)
+            .graphicsLayer {
+                // 以卡片顶边为原点，从图标中心升到离图标顶边 2dp 的位置。
+                val iconTop = AboutHeaderVerticalPadding.toPx()
+                val start = iconTop + (AboutIconSize.toPx() - size.height) / 2f
+                val end = iconTop - size.height - 2.dp.toPx()
+                translationY = start + (end - start) * rise.value - 2.dp.toPx() * fade.value
+                scaleX = 0.65f + 0.35f * rise.value
+                scaleY = scaleX
+                alpha = 1f - fade.value
+            },
+    ) {
+        // 三个字共用一圈厚描边，右下略加深。最后统一填绿色，保留细窄的字间隙。
+        scale(size.width / 360f, size.height / 260f, pivot = Offset.Zero) {
+            val outline = Stroke(width = 48f, join = StrokeJoin.Round)
+            translate(left = 4f, top = 7f) {
+                drawPath(OneUpGlyphs, Color(0xFF0E1520), style = outline)
+            }
+            drawPath(OneUpGlyphs, Color(0xFF14211C), style = outline)
+            drawPath(OneUpGlyphs, Color(0xFF45FF6B))
+        }
+    }
+}
+
+/** 顶起时只敲一记重脉冲，立即收住。等图标真正落地，再补一记清脆的轻响。 */
+private class AboutIconHaptics(private val vibrator: Vibrator) {
+    // 按触摸反馈交给系统调节强度。硬件能力和波形只在进入页面时准备一次。
+    private val touch = VibrationAttributes.createForUsage(VibrationAttributes.USAGE_TOUCH)
+    private val impact: VibrationEffect
+    private val landing: VibrationEffect
+
+    init {
+        // 有些马达支持厂商调校的重击，却不提供组合原语，单独检查两种能力。
+        // 优先用硬件重击，去掉会把撞击感拖软的低频余振和渐弱尾巴。
+        val (click, tick) = vibrator.arePrimitivesSupported(PRIMITIVE_CLICK, PRIMITIVE_TICK)
+        val heavyClick = vibrator.areAllEffectsSupported(VibrationEffect.EFFECT_HEAVY_CLICK)
+        impact = when {
+            heavyClick == Vibrator.VIBRATION_EFFECT_SUPPORT_YES ->
+                VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)
+            click -> VibrationEffect.startComposition().addPrimitive(PRIMITIVE_CLICK, 1f).compose()
+            vibrator.hasAmplitudeControl() -> VibrationEffect.createOneShot(10, 255)
+            else -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)
+        }
+        // 落地只给一个短促的小顿点，和起跳的重击拉开力度差。
+        landing = if (tick) {
+            VibrationEffect.startComposition().addPrimitive(PRIMITIVE_TICK, 0.45f).compose()
+        } else {
+            VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
+        }
+    }
+
+    fun hit() = vibrator.vibrate(impact, touch)
+    fun land() = vibrator.vibrate(landing, touch)
 }
