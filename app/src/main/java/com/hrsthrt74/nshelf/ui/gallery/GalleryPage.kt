@@ -126,7 +126,6 @@ import ui.feice.mochi.utils.rememberMochiHaptics
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
-import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.ln
 
@@ -218,7 +217,7 @@ internal fun GalleryPage(
     }
 
     // ---------- 列数形变状态 ----------
-    // progress：0 = 完全是 columns 列的布局，1 = 完全是目标列数的布局。
+    // progress：0 = 完全是 liveColumns 列的布局，1 = 完全是目标列数的布局。
     // 手指在动的时候直接 snapTo 跟着走，松手再补完或弹回。
     val morph = remember { Animatable(0f) }
     // -1 = 正在往「少一列」变（手指张开），+1 = 往「多一列」变（手指捏合），0 = 没方向
@@ -226,66 +225,173 @@ internal fun GalleryPage(
     // 形变是围绕「屏幕中心那一项」做的，提交那一刻滚动位置要挪同样的像素数，
     // 内容才不会弹回按旧行高算出来的位置。网格每帧把它报上来（见 MorphingGrid 的 onCenterShift）
     var centerShift by remember { mutableIntStateOf(0) }
-    // 双指缩放每次只切一档，到两端就停在当前列数。
-    val toColumns = (columns + direction).coerceIn(GALLERY_COLUMN_RANGE)
 
-    // 触感：列数切换的确认感提前到「手指还在屏幕上」的时候给（见 handlePinch），
-    // 一次手势只给一次，松手时复位
+    // ---------- 一次手势连续跨多档 ----------
+    // 手势进行中，当前列数先在本地推进（gestureColumns），不立刻写回设置：
+    // 中间经过的档位用形变 + 滚动补偿直接落到画面上，松手时再把「起点 → 终点」的净变化一次提交。
+    var gestureActive by remember { mutableStateOf(false) }
+    // 手势开始时的列数，松手提交时用来算净变化量
+    var gestureBaseColumns by remember { mutableIntStateOf(columns) }
+    // 手势中的本地基准列数（跨过中间档位时提前前进）
+    var gestureColumns by remember { mutableIntStateOf(columns) }
+    // 渲染用的当前列数：手势中跟着本地基准走，平时就是父层传进来的列数
+    val liveColumns = if (gestureActive) gestureColumns else columns
+    // 双指缩放可以连续跨档，目标列数最多到范围端点
+    val toColumns = (liveColumns + direction).coerceIn(GALLERY_COLUMN_RANGE)
+
+    // 触感：每跨一档的确认感都提前到「手指还在屏幕上」的时候给（见 handlePinch），
+    // 跨到下一档或松手时复位
     val haptics = rememberMochiHaptics()
     var hapticFired by remember { mutableStateOf(false) }
 
-    // 手势进度：正数 = 张开（想看更大 → 少一列），负数 = 捏合（多一列），绝对值就是形变进度。
-    // 中途不提交，进度允许超过 1（那部分画成轻微过冲），松手时才吸附 + 提交，
-    // 所以一次手势最多也就切一档
+    // 手势进度：正数 = 张开（想看更大 → 少一列），负数 = 捏合（多一列）。
+    // 把带符号进度换算成「连续列坐标」= 起始列数 - signed，每 ±1 走完一档；
+    // 跨过中间档位（列数范围里的 1↔2↔3 的 2）时提前把基准挪过去，手指不松就能继续往下一档走，
+    // 只有走到端点时才允许超过 1 的一点点橡皮筋过冲。
     val handlePinch: (Float) -> Unit = { signed ->
-        val dir = if (signed > 0f) -1 else 1
-        val target = (columns + dir).coerceIn(GALLERY_COLUMN_RANGE)
+        val minColumns = GALLERY_COLUMN_RANGE.first
+        val maxColumns = GALLERY_COLUMN_RANGE.last
+        if (!gestureActive) {
+            // 第一次收到缩放增量：锁定手势起点
+            gestureActive = true
+            gestureBaseColumns = columns
+            gestureColumns = columns
+            direction = 0
+            hapticFired = false
+        }
+        // 连续列坐标：越大列数越多
+        val continuous = gestureBaseColumns - signed
+        var base = gestureColumns
+        var dir = direction
+        // 跨过中间档位时记下旧那一对的滚动补偿量，等状态更新后一起应用
+        var liveShift: Int? = null
+
+        // 1) 方向：0 表示还在起点；手指越过当前基准整数点时翻转方向
+        if (dir == 0) {
+            dir = when {
+                continuous > base && base < maxColumns -> 1
+                continuous < base && base > minColumns -> -1
+                else -> 0
+            }
+        } else if (dir > 0 && continuous < base) {
+            dir = if (base > minColumns) -1 else 0
+        } else if (dir < 0 && continuous > base) {
+            dir = if (base < maxColumns) 1 else 0
+        }
+
+        // 2) 进度：目标是端点时允许轻微过冲（橡皮筋）；
+        //    目标是中间档位且已经走满一档，就提前把它当成新基准继续往下一档走
+        var p = 0f
+        if (dir != 0) {
+            val target = base + dir
+            // 沿当前方向的有符号进度：正向走时是 continuous - base，负向走时是 base - continuous
+            val raw = (continuous - base) * dir
+            if (raw >= 1f && target in (minColumns + 1) until maxColumns) {
+                // 中间档位（列数范围里只有正中间那一档）提前跨过去：
+                // 把基准挪到 target，再按连续坐标重新定方向和剩余进度
+                liveShift = centerShift
+                base = target
+                dir = when {
+                    continuous > base && base < maxColumns -> 1
+                    continuous < base && base > minColumns -> -1
+                    else -> 0
+                }
+                if (dir != 0) {
+                    val nextRaw = (continuous - base) * dir
+                    p = if (base + dir == minColumns || base + dir == maxColumns) {
+                        // 新目标如果是端点，保留过冲橡皮筋
+                        nextRaw.coerceIn(0f, MAX_PINCH)
+                    } else {
+                        nextRaw.coerceIn(0f, 1f)
+                    }
+                }
+            } else if (raw >= 0f) {
+                p = if (target == minColumns || target == maxColumns) {
+                    // 端点：允许超出 1 一点点画成橡皮筋，但别无限拉
+                    raw.coerceIn(0f, MAX_PINCH)
+                } else {
+                    // 中间档位走满会进入上面的分支，这里只会是 0..1
+                    raw.coerceIn(0f, 1f)
+                }
+            }
+        }
+
+        // 3) 落状态：先更新本地基准/方向，再统一驱动形变与滚动补偿
         direction = dir
-        val amount = abs(signed)
-        if (target == columns) {
-            // 到头了：已经 1 列还想更大 / 3 列还想更小，没有下一档可以插值，干脆不形变
-            if (morph.value != 0f) scope.launch { morph.snapTo(0f) }
-        } else {
-            // 越过「基本确定要切」那条线就震一下：手指还在屏幕上，这时候的反馈才是实时的，
-            // 等动画播完再震就只是事后通知了。一次手势只震一次；退回去再越过来可以再震
-            if (amount >= HAPTIC_THRESHOLD) {
+        gestureColumns = base
+
+        // 触感：每跨一档最多震一次；同一次事件里跨了多档也只震一下
+        var tickedThisEvent = false
+        if (liveShift != null) {
+            // 跨过中间档位时给一次确认感；如果这一档已经越过阈值震过了就不重复给
+            if (!hapticFired) {
+                haptics.tick()
+                tickedThisEvent = true
+            }
+            // 新的一档重新计触感
+            hapticFired = false
+        }
+        if (dir != 0) {
+            if (p >= HAPTIC_THRESHOLD) {
                 if (!hapticFired) {
                     hapticFired = true
-                    haptics.tick()
+                    if (!tickedThisEvent) haptics.tick()
                 }
             } else {
                 hapticFired = false
             }
-            scope.launch { morph.snapTo(amount) }
+        } else {
+            hapticFired = false
+        }
+
+        val shift = liveShift
+        scope.launch {
+            if (shift != null && shift != 0) {
+                // 基准列数变了，内容坐标系跟着变：同步挪滚动位置，锚点才不跳
+                scrollState.scrollTo(scrollState.value + shift)
+            }
+            if (dir != 0) {
+                morph.snapTo(p)
+            } else if (morph.value != 0f) {
+                morph.snapTo(0f)
+            }
         }
     }
 
-    // 松手：过了一半就补完这一档，没过就弹回去。
+    // 松手：过了一半就补完当前这一档，没过就弹回去。
+    // 中途已经跨过的中间档位（gestureColumns 提前前进过的）无论如何都算数，
+    // 最后把「起点 → 终点」的净变化一次提交给 ViewModel。
     // 用弹簧而不是 tween：tween 走匀速加一点缓动，看着很"机械"；
     // 弹簧自带先快后慢 + 轻微过冲，收尾有回弹，跟系统里的手势动画一个味道
     val handlePinchEnd: () -> Unit = {
-        // 下一次捏合重新算：这一次已经震过了，松手不影响下一轮
-        hapticFired = false
-        val dir = direction
-        val target = (columns + dir).coerceIn(GALLERY_COLUMN_RANGE)
-        val canCommit = dir != 0 && target != columns
-        scope.launch {
-            if (canCommit && morph.value >= COMMIT_THRESHOLD) {
-                morph.animateTo(1f, SETTLE_SPRING)
-                // 先把方向清掉再提交：否则 columns 变了、direction 还在，
+        if (gestureActive) {
+            // 下一次捏合重新算：这一次已经震过了，松手不影响下一轮
+            hapticFired = false
+            val baseColumns = gestureBaseColumns
+            val currentBase = gestureColumns
+            val dir = direction
+            val target = (currentBase + dir).coerceIn(GALLERY_COLUMN_RANGE)
+            val canCommit = dir != 0 && target != currentBase && morph.value >= COMMIT_THRESHOLD
+            val finalColumns = if (canCommit) target else currentBase
+            val delta = finalColumns - baseColumns
+            // 提交这一档时要用「当前这一对布局」的锚点补偿量
+            val shift = if (canCommit) centerShift else 0
+            scope.launch {
+                if (canCommit) {
+                    morph.animateTo(1f, SETTLE_SPRING)
+                } else if (morph.value != 0f) {
+                    morph.animateTo(0f, SETTLE_SPRING)
+                }
+                // 先把方向/手势态复位再提交：否则 columns 变了、direction 还在，
                 // toColumns 会算出「再跨一档」的布局，闪一帧别人的排布
                 direction = 0
-                onStepColumns(dir)
+                gestureActive = false
+                gestureColumns = finalColumns
+                if (delta != 0) onStepColumns(delta)
                 // 形变以屏幕中心为锚，滚动位置得跟着挪同样的量。
                 // 放在进度归零之前：两者同一帧生效，画面不会先跳一下再被人拽回去
-                if (centerShift != 0) scrollState.scrollTo(scrollState.value + centerShift)
-                // 手势这条路径不再弹 toast：手指还按着的时候已经震过了，
-                // 播完再弹一次既是重复提示，也会跟着多震一下（toast 自带触感）
-                // 动画走到底再提交：布局已经落在目标列数上，切换本身不会跳
+                if (shift != 0) scrollState.scrollTo(scrollState.value + shift)
                 morph.snapTo(0f)
-            } else {
-                morph.animateTo(0f, SETTLE_SPRING)
-                direction = 0
             }
         }
     }
@@ -329,20 +435,20 @@ internal fun GalleryPage(
         val shelfUnit = (maxWidth / 2066f).coerceIn(0.215.dp, 0.28.dp)
         val gridTop = contentTop + if (shelfMode) galleryShelfHeight(shelfUnit) else 0.dp
         val padTopPx = with(density) { gridTop.toPx() }
-        val spacePx = with(density) { gallerySpacing(columns).toPx() }
-        val usablePx = (widthPx - padSidePx * 2 - spacePx * (columns - 1)).coerceAtLeast(1f)
-        val rowHeightPx = (usablePx / columns / SCREENSHOT_ASPECT + spacePx).coerceAtLeast(1f)
+        val spacePx = with(density) { gallerySpacing(liveColumns).toPx() }
+        val usablePx = (widthPx - padSidePx * 2 - spacePx * (liveColumns - 1)).coerceAtLeast(1f)
+        val rowHeightPx = (usablePx / liveColumns / SCREENSHOT_ASPECT + spacePx).coerceAtLeast(1f)
         val headerPx = with(density) { GALLERY_HEADER_HEIGHT.toPx() }
         // 只在滚过一行（或列数/列表/分段变化）时才重算，滚动的每一像素不会都重组整页。
         // 分段时第一行上面还压着若干标题行，y 不再是等差数列，所以换算走另一个分支
-        val topIndex by remember(columns, rowHeightPx, padTopPx, headerPx, items.size, groups) {
+        val topIndex by remember(liveColumns, rowHeightPx, padTopPx, headerPx, items.size, groups) {
             derivedStateOf {
                 val offset = scrollState.value - padTopPx
                 if (groups.isEmpty()) {
                     val row = (offset / rowHeightPx).toInt().coerceAtLeast(0)
-                    (row * columns).coerceIn(0, (items.size - 1).coerceAtLeast(0))
+                    (row * liveColumns).coerceIn(0, (items.size - 1).coerceAtLeast(0))
                 } else {
-                    topIndexInGroups(groups, columns, rowHeightPx, headerPx, offset, items.size)
+                    topIndexInGroups(groups, liveColumns, rowHeightPx, headerPx, offset, items.size)
                 }
             }
         }
@@ -395,7 +501,7 @@ internal fun GalleryPage(
         } else {
             MorphingGrid(
                 itemCount = items.size,
-                fromColumns = columns,
+                fromColumns = liveColumns,
                 toColumns = toColumns,
                 // 用 lambda 传进度：进度是在测量阶段读的，手指动的时候只重排不重组
                 progress = { morph.value },
@@ -441,7 +547,7 @@ internal fun GalleryPage(
             ) { index, layer, imageWidth ->
                 // 这一格属于哪一层：新层（正在收窄、右边挤进来那一套）用目标列数那一档的圆角，
                 // 其余用当前档位。两层圆角不一样看不出来 —— 交叉时两层本来就错着
-                val layerColumns = if (layer == MorphLayer.To) toColumns else columns
+                val layerColumns = if (layer == MorphLayer.To) toColumns else liveColumns
                 GalleryCell(
                     item = items[index],
                     // 这一段的第一张：头顶带一行分组标题
@@ -647,10 +753,12 @@ internal fun GalleryPage(
  * - 在 [PointerEventPass.Initial] 阶段处理，比滚动容器更早拿到事件；一旦 consume，
  *   滚动容器在 Main 阶段就不会再当作拖动处理。
  * - 单指完全不碰，点击和上下滚动保持原样。
- * - 吐出去的是「带符号的进度」：绝对值 0→1 就是形变进度，正负表示方向。
+ * - 吐出去的是「带符号的连续进度」：正数 = 张开（少一列），负数 = 捏合（多一列）。
  *   用对数算：手指张开到 [PINCH_STEP] 倍正好走完一整档，张一半就走一半。
- * - 允许超过 1（最多 [MAX_PINCH]）：越过后网格会画成轻微的橡皮筋过冲，
- *   提交留给松手时做，所以一次手势只切一档，但手一直动画面就一直有反应。
+ * - 一次手势可以连续跨多档：跨过中间档位时由调用方（handlePinch）提前推进基准，
+ *   手指不松就能接着往下一档走；只有走到列数范围端点时，进度才允许超过 1
+ *   （最多 [MAX_PINCH]）画成轻微的橡皮筋过冲。
+ * - 累计值限制在 [MAX_GESTURE_PINCH] 内：覆盖全部列数跨度，再留出端点处的橡皮筋余量。
  * - 一次手势里只要出现过两指，就一直吃到手指全部松开，避免松掉一根手指后
  *   剩下那根被网格当成拖动，画面乱跳。
  */
@@ -680,8 +788,10 @@ private fun pinchMorphModifier(onPinch: (Float) -> Unit, onEnd: () -> Unit): Mod
                         val zoom = event.calculateZoom()
                         if (zoom != 1f) {
                             accumulated *= zoom
-                            // 不封顶在 1：多出来的部分交给网格画成过冲，手指一直在动画面就一直在动
-                            val signed = (ln(accumulated) / LN_PINCH_STEP).coerceIn(-MAX_PINCH, MAX_PINCH)
+                            // 不封顶在 1：端点处的多出来的部分交给网格画成过冲；
+                            // 中间档位跨满 1 后由 handlePinch 推进基准继续往下一档走
+                            val signed = (ln(accumulated) / LN_PINCH_STEP)
+                                .coerceIn(-MAX_GESTURE_PINCH, MAX_GESTURE_PINCH)
                             latestPinch(signed)
                         }
                         // 吃掉事件：既不让列表跟着滚，也不让松手时误触发缩略图点击
@@ -1328,8 +1438,12 @@ private fun topIndexInGroups(
 private const val PINCH_STEP = 1.5f
 private val LN_PINCH_STEP = ln(PINCH_STEP)
 
-/** 手势进度最多报到 1.6：再往上也没有画面可看（网格那边会顶住），免得数值乱飞。 */
+/** 手势进度（单档内）最多报到 1.6：端点处再往上也没有画面可看（网格那边会顶住），免得数值乱飞。 */
 private const val MAX_PINCH = 1.6f
+
+/** 一次手势累计进度的上限：跨完所有列数档位 + 端点处的橡皮筋余量。 */
+private val MAX_GESTURE_PINCH =
+    (GALLERY_COLUMN_RANGE.last - GALLERY_COLUMN_RANGE.first) + (MAX_PINCH - 1f)
 
 /** 松手时走了一半以上就把这一档补完，否则弹回。 */
 private const val COMMIT_THRESHOLD = 0.5f
