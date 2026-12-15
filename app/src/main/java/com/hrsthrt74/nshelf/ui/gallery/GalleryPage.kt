@@ -146,7 +146,7 @@ internal fun GalleryPage(
     /** 三点菜单里的开关：按软件分组（只在筛选是「全部」时真的分段） */
     groupByApp: Boolean,
     onToggleGroupByApp: () -> Unit,
-    /** 当前排序方式（按拍摄时间 / 按加入时间），三点菜单里平铺选择 */
+    /** 当前排序方式（按拍摄时间 / 按加入时间），三点菜单里通过「排序」选择 */
     sortOrder: GallerySortOrder,
     onSelectSort: (GallerySortOrder) -> Unit,
     /**
@@ -519,16 +519,31 @@ internal fun GalleryPage(
                                 // 只有一项（只有「全部」）时没什么可筛的，这一格干脆不出现，
                                 // 组里就只剩「更多」一格
                                 if (!shelfMode && filters.size > 1) {
-                                    // filters 是 derivedStateOf 算出来的，同一份内容不会变引用，
-                                    // 但语言切换之类的重组会重新进来一次，所以用它做 key 缓存菜单项。
-                                    // 组内菜单项要的是 ImmutableList，顺手转过去
-                                    val filterItems = remember(filters) {
-                                        filters.map { filter ->
-                                            val key = filter.key
-                                            // 每一行都给图标，否则「全部 / 系统 / 其他」这几行没有图标，
-                                            // 文字会比带图标的那几行往左缩进一截，整个菜单看着是歪的。
-                                            // 按钮上画的也是这份图标（见下面的按钮内容），选了哪项就长什么样。
-                                            MochiItem(label = filter.label, icon = { tint -> FilterIcon(key, tint) })
+                                    val filterItems = remember(filters, activeFilter, onSelectFilter) {
+                                        // 沿用图库的游戏顺序，固定分类不占前五个名额。
+                                        val moreGames = filters.filter {
+                                            it.key != null && it.key != SYSTEM_KEY && it.key != OTHER_KEY
+                                        }.drop(5).toSet()
+                                        fun option(filter: GameFilter) = MochiItem(
+                                            label = filter.label,
+                                            icon = { tint -> FilterIcon(filter.key, tint) },
+                                            checked = filter.key == activeFilter,
+                                            onClick = { onSelectFilter(filter.key) },
+                                        )
+                                        // 在第六款游戏原来的位置插入入口，保留系统和其他的相对位置。
+                                        buildList {
+                                            for (filter in filters) {
+                                                when {
+                                                    filter !in moreGames -> add(option(filter))
+                                                    filter == moreGames.first() -> add(
+                                                        MochiItem(
+                                                            label = "更多软件",
+                                                        icon = { MochiLucideIcon("blocks", size = ICON_SIZE, tint = it) },
+                                                            submenu = moreGames.map(::option).toImmutableList(),
+                                                        )
+                                                    )
+                                                }
+                                            }
                                         }.toImmutableList()
                                     }
                                     MochiBarGroupDropdownItem(
@@ -539,11 +554,8 @@ internal fun GalleryPage(
                                             openBarMenu = if (expanded) GalleryBarMenu.Filter else GalleryBarMenu.None
                                         },
                                         items = filterItems,
-                                        selectedIndex = filters.indexOfFirst { it.key == activeFilter },
-                                        onItemClick = { index ->
-                                            openBarMenu = GalleryBarMenu.None
-                                            onSelectFilter(filters[index].key)
-                                        },
+                                        // 两层都由条目按软件 key 处理，一级行号已不再对应 filters。
+                                        onItemClick = {},
                                     ) {
                                         // 按钮图标 = 当前选中项的图标，一眼看出筛的是哪一组；
                                         // 「全部」没有专属图标，退回最初的漏斗（表示这里能展开筛选）；
@@ -566,16 +578,33 @@ internal fun GalleryPage(
                                 }
 
                                 // 媒体类型和排序在两种模式下都可用。展示架已按游戏浏览，省去分组开关。
-                                val menuItems = remember(shelfMode, mediaFilter, groupByApp, sortOrder) {
+                                val menuItems = remember(
+                                    shelfMode, mediaFilter, groupByApp, sortOrder,
+                                    onSelectMediaFilter, onToggleGroupByApp, onSelectSort,
+                                ) {
                                     buildList {
-                                        MEDIA_MENU_ENTRIES.forEach { (type, label, icon) ->
-                                            add(galleryMenuItem(label, icon, mediaFilter == type))
-                                        }
+                                        add(MochiItem(
+                                            label = "筛选",
+                                            // 与顶栏同步，只有限制了媒体类型时才显示实心漏斗。
+                                            icon = {
+                                                MochiLucideIcon(
+                                                    "funnel", size = ICON_SIZE, tint = it,
+                                                    style = mediaFilter.iconStyle(),
+                                                )
+                                            },
+                                            submenu = MEDIA_MENU_ENTRIES.map { (type, label, icon) ->
+                                                galleryMenuItem(label, icon, mediaFilter == type) { onSelectMediaFilter(type) }
+                                            }.toImmutableList(),
+                                        ))
+                                        add(MochiItem(
+                                            label = "排序",
+                                            icon = { MochiLucideIcon("arrow-down-up", size = ICON_SIZE, tint = it) },
+                                            submenu = SORT_MENU_ENTRIES.map { (order, label, icon) ->
+                                                galleryMenuItem(label, icon, sortOrder == order) { onSelectSort(order) }
+                                            }.toImmutableList(),
+                                        ))
                                         if (!shelfMode) {
-                                            add(galleryMenuItem("按软件分组", "grid-2x2", groupByApp))
-                                        }
-                                        SORT_MENU_ENTRIES.forEach { (order, label, icon) ->
-                                            add(galleryMenuItem(label, icon, sortOrder == order))
+                                            add(galleryMenuItem("按软件分组", "grid-2x2", groupByApp, onToggleGroupByApp))
                                         }
                                     }.toImmutableList()
                                 }
@@ -585,17 +614,8 @@ internal fun GalleryPage(
                                         openBarMenu = if (expanded) GalleryBarMenu.More else GalleryBarMenu.None
                                     },
                                     items = menuItems,
-                                    onItemClick = { index ->
-                                        openBarMenu = GalleryBarMenu.None
-                                        // 排序项始终排在末尾，按实际菜单长度定位，避免隐藏分组后点错一行。
-                                        val sortStart = menuItems.size - SORT_MENU_ENTRIES.size
-                                        when {
-                                            index < MEDIA_MENU_ENTRIES.size ->
-                                                onSelectMediaFilter(MEDIA_MENU_ENTRIES[index].first)
-                                            index >= sortStart -> onSelectSort(SORT_MENU_ENTRIES[index - sortStart].first)
-                                            else -> onToggleGroupByApp()
-                                        }
-                                    },
+                                    // Mochi 会在选中条目后自动关闭菜单，父项只负责展开。
+                                    onItemClick = {},
                                 ) {
                                     // 按钮图标跟着媒体过滤走：全是「⋯」，仅图片 / 仅视频换成对应图标，
                                     // 和菜单里实心高亮的那一项呼应；切换时模糊替换，不硬切
@@ -608,6 +628,7 @@ internal fun GalleryPage(
                                             },
                                             size = 22.dp,
                                             tint = barColors.content,
+                                            style = media.iconStyle(),
                                             contentDescription = "更多设置",
                                         )
                                     }
@@ -1087,6 +1108,10 @@ private fun FilterIcon(
     }
 }
 
+/** 顶栏和筛选入口共用同一规则，切回全部内容时恢复默认轮廓。 */
+private fun MediaFilter.iconStyle() =
+    if (this == MediaFilter.All) MochiIconStyle.Outline else MochiIconStyle.Filled
+
 /** 每个选项都携带对应的枚举值，调整显示顺序不会改变点击结果。 */
 private val MEDIA_MENU_ENTRIES = listOf(
     Triple(MediaFilter.All, "全部内容", "images"),
@@ -1095,7 +1120,8 @@ private val MEDIA_MENU_ENTRIES = listOf(
 )
 
 /** 菜单可同时选中媒体类型、分组和排序，统一用实心图标和主题色标记。 */
-private fun galleryMenuItem(label: String, iconName: String, selected: Boolean) = MochiItem(
+private fun galleryMenuItem(label: String, iconName: String, selected: Boolean, onClick: () -> Unit) = MochiItem(
+    onClick = onClick,
     label = label,
     icon = { tint ->
         MochiLucideIcon(
@@ -1108,7 +1134,7 @@ private fun galleryMenuItem(label: String, iconName: String, selected: Boolean) 
 )
 
 /**
- * 「⋯」菜单最下面那一段的排序选项，平铺两个：按拍摄时间（默认）/ 按加入时间。
+ * 「排序」子菜单提供按拍摄时间（默认）和按加入时间两种选择。
  *
  * 顺序和 [GallerySortOrder] 的声明顺序一致，但点击是按这个列表本身取的，
  * 所以以后调顺序只改这里也不会错位。每项：排序方式 + 标签 + 图标名。

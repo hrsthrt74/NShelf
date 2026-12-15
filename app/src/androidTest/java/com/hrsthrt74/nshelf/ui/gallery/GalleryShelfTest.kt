@@ -298,10 +298,13 @@ class GalleryShelfTest {
         compose.onNodeWithText("全部").assertIsNotDisplayed()
         compose.onNodeWithText("2001年2月3日").assertIsDisplayed()
 
-        // 展示架去掉分组后，排序选项会向前移动一行，点击仍应命中对应的排序。
+        // 展示架隐藏分组，时间选项只在展开排序后出现。
         compose.onNodeWithContentDescription("更多设置").performTouchInput { click() }
         compose.onNodeWithText("按软件分组").assertDoesNotExist()
         compose.onNodeWithText("2 列").assertDoesNotExist()
+        compose.onNodeWithText("筛选").assertIsDisplayed()
+        compose.onNodeWithText("按加入时间").assertDoesNotExist()
+        compose.onNodeWithText("排序").performTouchInput { click() }
         compose.onNodeWithText("按加入时间").performTouchInput { click() }
         compose.runOnIdle {
             assertEquals(GallerySortOrder.Added, sort)
