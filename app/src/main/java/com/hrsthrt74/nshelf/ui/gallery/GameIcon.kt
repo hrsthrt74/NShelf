@@ -38,7 +38,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hrsthrt74.nshelf.data.GameIconLoader
-import ui.feice.mochi.icons.MochiIonicon
+import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.theme.MochiTheme
 
 /**
@@ -78,7 +78,7 @@ fun GameIcon(
                 .background(MochiTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.12f)),
             contentAlignment = Alignment.Center,
         ) {
-            MochiIonicon(
+            MochiLucideIcon(
                 name = iconName,
                 // 比底板小一圈，四周留白，看着才像个图标而不是贴满的色块
                 size = size * 0.6f,

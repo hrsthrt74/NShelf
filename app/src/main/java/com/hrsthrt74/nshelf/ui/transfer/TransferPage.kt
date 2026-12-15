@@ -45,7 +45,7 @@ import ui.feice.mochi.basic.MochiBarIconButton
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.MochiButtonStyle
 import ui.feice.mochi.basic.Text
-import ui.feice.mochi.icons.MochiIonicon
+import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.list.MochiListDefaults
 import ui.feice.mochi.navigation.MochiTabScaffoldDefaults
 import ui.feice.mochi.navigation.MochiTitleBarDefaults
@@ -135,7 +135,7 @@ fun TransferPage(
             // 刷新按钮推到最右：标签宽度由图片自己的比例决定，用固定外边距会随图变形
             Spacer(Modifier.weight(1f))
             MochiBarIconButton(onClick = onRefresh, contentKey = "transfer.refresh") {
-                MochiIonicon("refresh", contentDescription = "重新检查连接")
+                MochiLucideIcon("refresh-cw", contentDescription = "重新检查连接")
             }
         }
 
@@ -173,7 +173,7 @@ fun TransferPage(
                     },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    MochiIonicon(if (hasActivity) "swap-horizontal" else "qr-code", size = 20.dp)
+                    MochiLucideIcon(if (hasActivity) "arrow-left-right" else "qr-code", size = 20.dp)
                     Text(if (hasActivity) "查看传输进度" else "扫码连接")
                 }
 
@@ -190,7 +190,7 @@ fun TransferPage(
                         style = MochiButtonStyle.Outlined,
                         modifier = Modifier.weight(1f),
                     ) {
-                        MochiIonicon("help-circle", size = 20.dp)
+                        MochiLucideIcon("circle-question-mark", size = 20.dp)
                         Text("帮助")
                     }
 
@@ -202,7 +202,7 @@ fun TransferPage(
                         style = MochiButtonStyle.Outlined,
                         modifier = Modifier.weight(1f),
                     ) {
-                        MochiIonicon("settings", size = 20.dp)
+                        MochiLucideIcon("settings", size = 20.dp)
                         Text("设置")
                     }
                 }

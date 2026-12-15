@@ -69,7 +69,7 @@ import androidx.media3.exoplayer.analytics.AnalyticsListener
 import com.hrsthrt74.nshelf.data.GalleryItem
 import kotlinx.coroutines.delay
 import ui.feice.mochi.basic.Text
-import ui.feice.mochi.icons.MochiIonicon
+import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.theme.MochiTheme
 import ui.feice.mochi.utils.rememberMochiHaptics
 import kotlin.math.abs
@@ -662,7 +662,7 @@ private fun VideoErrorHint(item: GalleryItem) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.padding(32.dp),
     ) {
-        MochiIonicon("alert-circle", size = 40.dp, tint = scheme.onSurfaceVariant)
+        MochiLucideIcon("circle-exclamation-point", size = 40.dp, tint = scheme.onSurfaceVariant)
         Text(
             text = "这段视频播不了",
             style = MochiTheme.textStyles.titleSmall,

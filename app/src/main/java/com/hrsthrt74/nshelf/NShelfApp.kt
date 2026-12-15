@@ -101,7 +101,7 @@ import ui.feice.mochi.basic.rememberMochiSheetState
 import ui.feice.mochi.basic.rememberMochiToastState
 import ui.feice.mochi.effect.overscroll.ProvideMochiOverscroll
 import ui.feice.mochi.icons.MochiIconStyle
-import ui.feice.mochi.icons.MochiIonicon
+import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.navigation.MochiNavHost
 import ui.feice.mochi.navigation.MochiTabScaffold
 import ui.feice.mochi.navigation.MochiTabScaffoldDefaults
@@ -115,7 +115,6 @@ import ui.feice.mochi.ios.iosMaterials
 import ui.feice.mochi.theme.ColorSchemeMode
 import ui.feice.mochi.theme.LocalMochiControlPalette
 import ui.feice.mochi.theme.MochiDefaults
-import ui.feice.mochi.theme.MochiHdr
 import ui.feice.mochi.theme.MochiMaterials
 import ui.feice.mochi.theme.MochiTheme
 import ui.feice.mochi.theme.ThemeController
@@ -185,8 +184,6 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
         controller.paletteStyle = settings.paletteStyle
         settings.keyColor?.let { controller.keyColor = Color(it) }
     }
-    // HDR 是库里的全局开关，得在主题之外翻
-    LaunchedEffect(settings.hdrHighlight) { MochiHdr.enabled = settings.hdrHighlight }
     // 下载限速同样是「设置 → 下载器」的单向同步：设置变了立刻生效，正在下的那一批从下一块起就变速
     LaunchedEffect(settings.downloadThrottleBytesPerSecond) {
         SwitchApi.throttleBytesPerSecond = settings.downloadThrottleBytesPerSecond
@@ -253,7 +250,7 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                     toast.show(
                         title = "已打开",
                         subtitle = "正在把以前的内容读进图库",
-                        icon = { tint -> MochiIonicon("images", tint = tint) },
+                        icon = { tint -> MochiLucideIcon("images", tint = tint) },
                     )
                 } else {
                     // 用户拒绝了。开关保持关着（设置里没被写 true），也不再弹第二次——
@@ -262,7 +259,7 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                     toast.show(
                         title = "没有获得相册权限",
                         subtitle = "需要的话可以在系统设置里允许「照片和视频」",
-                        icon = { tint -> MochiIonicon("lock-closed", tint = tint) },
+                        icon = { tint -> MochiLucideIcon("lock", tint = tint) },
                         durationMillis = 4000,
                     )
                 }
@@ -312,7 +309,7 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                 toast.show(
                     title = "需要使用 WLAN",
                     subtitle = "以连接到 Nintendo Switch",
-                    icon = { tint -> MochiIonicon("wifi", tint = tint) },
+                    icon = { tint -> MochiLucideIcon("wifi", tint = tint) },
                     // 比默认的 2.2s 长不少：面板一弹出来就把它挡住了，
                     // 留得久一点，从设置回来时还能瞥见一眼
                     durationMillis = 6000,
@@ -431,16 +428,16 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                     MochiTabItem(
                         label = "传输",
                         selectedIcon = { tint ->
-                            MochiIonicon("swap-horizontal", style = MochiIconStyle.Filled, tint = tint)
+                            MochiLucideIcon("arrow-left-right", style = MochiIconStyle.Filled, tint = tint)
                         },
-                        icon = { tint -> MochiIonicon("swap-horizontal", tint = tint) },
+                        icon = { tint -> MochiLucideIcon("arrow-left-right", tint = tint) },
                     ),
                     MochiTabItem(
                         label = "图库",
                         selectedIcon = { tint ->
-                            MochiIonicon("file-tray", style = MochiIconStyle.Filled, tint = tint)
+                            MochiLucideIcon("inbox", style = MochiIconStyle.Filled, tint = tint)
                         },
-                        icon = { tint -> MochiIonicon("file-tray", tint = tint) },
+                        icon = { tint -> MochiLucideIcon("inbox", tint = tint) },
                     ),
                 )
             }
@@ -729,7 +726,6 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                     }
                 },
                 onPaletteStyle = { style -> scope.launch { settingsRepo.setPaletteStyle(style) } },
-                onHdrHighlight = { enabled -> scope.launch { settingsRepo.setHdrHighlight(enabled) } },
                 onGalleryOtherTipVisible = { visible ->
                     scope.launch { settingsRepo.setGalleryOtherTipVisible(visible) }
                 },

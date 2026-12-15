@@ -72,7 +72,7 @@ import ui.feice.mochi.basic.MochiSheetHeader
 import ui.feice.mochi.basic.MochiSheetState
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.effect.mask.mochiScrollFadeMask
-import ui.feice.mochi.icons.MochiIonicon
+import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.list.MochiListDefaults
 import ui.feice.mochi.navigation.MochiNavDefaults
 import ui.feice.mochi.navigation.MochiNavHost
@@ -91,7 +91,7 @@ import ui.feice.mochi.theme.PaletteStyle
  * - 传输 → `SettingsTransferPage.kt`（下载限速 + 取景框缩放预设 + 扫码前的 VPN/热点提醒）
  * - 图库 → `SettingsGalleryPage.kt`（游戏名语言 / 分享方式 / 上滑手势 / 显示以前的图片 /
  *   录像播放 / 清理重复文件）
- * - 个性化 → `SettingsAppearancePage.kt`（配色 / 实验性）+ `SettingsIconSection.kt`（图标色卡）
+ * - 个性化 → `SettingsAppearancePage.kt`（配色）+ `SettingsIconSection.kt`（图标色卡）
  * - 使用统计 → `SettingsUsagePage.kt`（「省下的时间」卡片 + 带确认弹窗的「删除记录」）
  * - 数据管理 → `SettingsStoragePage.kt`（相册里 NShelf 文件夹的占用：图片/视频构成、合计、本机剩余）
  * - 关于 → `SettingsAboutPage.kt`（顶部是当前图标 + 应用名 + 版本，不留分组标题；
@@ -119,7 +119,6 @@ fun SettingsSheet(
     onColorSchemeMode: (ColorSchemeMode) -> Unit,
     onKeyColor: (Color) -> Unit,
     onPaletteStyle: (PaletteStyle) -> Unit,
-    onHdrHighlight: (Boolean) -> Unit,
     onVpnHintDismissed: (Boolean) -> Unit,
     /** 扫码前的热点提醒：和 VPN 那条各存各的 */
     onHotspotHintDismissed: (Boolean) -> Unit,
@@ -228,7 +227,6 @@ fun SettingsSheet(
                             onColorSchemeMode = onColorSchemeMode,
                             onPaletteStyle = onPaletteStyle,
                             onKeyColor = onKeyColor,
-                            onHdrHighlight = onHdrHighlight,
                             onAppIcon = onAppIcon,
                         )
 
@@ -300,7 +298,7 @@ private object SettingsRoute {
 @Composable
 private fun SettingsHeader(route: String, onLeading: () -> Unit) {
     val root = route == SettingsRoute.Root
-    val icon = if (root) "close" else "chevron-back"
+    val icon = if (root) "x" else "chevron-left"
     MochiSheetHeader(
         title = when (route) {
             SettingsRoute.Transfer -> "传输"
@@ -321,7 +319,7 @@ private fun SettingsHeader(route: String, onLeading: () -> Unit) {
                 navId = "settings.leading",
                 contentKey = icon,
             ) {
-                MochiIonicon(icon, contentDescription = if (root) "关闭" else "返回")
+                MochiLucideIcon(icon, contentDescription = if (root) "关闭" else "返回")
             }
         },
     )
@@ -351,12 +349,12 @@ private fun SettingsMenu(nav: MochiNavigator) {
     SettingsPageColumn {
         // 六张卡片算一组，间距比分组之间小一档（和「配色」里那两张卡片同一个节奏）
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            SettingsEntry(title = "传输", icon = "swap-horizontal") { nav.push(SettingsRoute.Transfer) }
+            SettingsEntry(title = "传输", icon = "arrow-left-right") { nav.push(SettingsRoute.Transfer) }
             SettingsEntry(title = "图库", icon = "images") { nav.push(SettingsRoute.Gallery) }
-            SettingsEntry(title = "个性化", icon = "color-palette") { nav.push(SettingsRoute.Appearance) }
-            SettingsEntry(title = "使用统计", icon = "stats-chart") { nav.push(SettingsRoute.Usage) }
-            SettingsEntry(title = "数据管理", icon = "pie-chart") { nav.push(SettingsRoute.Storage) }
-            SettingsEntry(title = "关于", icon = "information-circle") { nav.push(SettingsRoute.About) }
+            SettingsEntry(title = "个性化", icon = "palette") { nav.push(SettingsRoute.Appearance) }
+            SettingsEntry(title = "使用统计", icon = "chart-column") { nav.push(SettingsRoute.Usage) }
+            SettingsEntry(title = "数据管理", icon = "chart-pie") { nav.push(SettingsRoute.Storage) }
+            SettingsEntry(title = "关于", icon = "info") { nav.push(SettingsRoute.About) }
         }
     }
 }
@@ -407,7 +405,7 @@ private fun SettingsEntry(title: String, icon: String, onClick: () -> Unit) {
             .padding(horizontal = EntryHorizontalPadding, vertical = EntryVerticalPadding),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        MochiIonicon(icon, size = 22.dp, tint = cs.primary)
+        MochiLucideIcon(icon, size = 22.dp, tint = cs.primary)
         // 图标到文字的距离和 MochiListRow 的符号样式一致
         Spacer(Modifier.width(MochiListDefaults.SymbolGap))
         Text(

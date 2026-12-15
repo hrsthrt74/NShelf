@@ -66,7 +66,7 @@ import ui.feice.mochi.basic.MochiDialogActionRole
 import ui.feice.mochi.basic.MochiDropdownDefaults
 import ui.feice.mochi.basic.MochiOpenMode
 import ui.feice.mochi.basic.Text
-import ui.feice.mochi.icons.MochiIonicon
+import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.shape.MochiCapsule
 import ui.feice.mochi.theme.MochiDefaults
 import ui.feice.mochi.theme.MochiTheme
@@ -164,7 +164,7 @@ internal fun GalleryActionItem(
             .alpha(if (enabled) 1f else DISABLED_ALPHA)
             .padding(vertical = 6.dp),
     ) {
-        MochiIonicon(
+        MochiLucideIcon(
             name = icon,
             size = 25.dp,
             tint = content,

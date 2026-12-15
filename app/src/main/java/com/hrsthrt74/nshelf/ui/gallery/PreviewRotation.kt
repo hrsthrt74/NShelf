@@ -67,7 +67,7 @@ internal enum class PreviewRotation {
  * 两种含义分得很清楚，别让它们混在一起：
  * - **锁的开合** = 「现在谁在管方向」。系统允许自由转的时候，本页能做的只有「按住」和「放开」，
  *   画一把锁最贴切 —— 合上 = 已经按住了，开着 = 随时能转。
- * - **一圈箭头** = 「这一下会把画面转过来」。方向被钉住时只有这一件事可做，那就画动作本身，
+ * - **方框上的旋转箭头** = 「这一下会把画面转过来」。方向被钉住时只有这一件事可做，那就画动作本身，
  *   不用管转过去之后是横的还是竖的：横竖各配一个图标等于每次转头都得重新认一遍，
  *   而同一个箭头来回转反而更好认（点一次换一边，图标不变，人不用重新读）。
  *
@@ -75,11 +75,11 @@ internal enum class PreviewRotation {
  */
 internal fun PreviewRotation.iconFor(systemAutoRotate: Boolean): String = when {
     // 本页临时按住了：一把合上的锁。点它放开
-    this == PreviewRotation.Locked -> "lock-closed"
+    this == PreviewRotation.Locked -> "lock"
     // 系统允许自由转、本页也没插手：一把开着的锁。点它把这一屏按住
     systemAutoRotate && this == PreviewRotation.FollowSystem -> "lock-open"
     // 方向被系统（或本页）钉住了：点一下就是转个头，画「旋转」这个动作本身
-    else -> "sync"
+    else -> "rotate-cw-square"
 }
 
 /**

@@ -53,7 +53,7 @@ import ui.feice.mochi.basic.MochiSheetHeader
 import ui.feice.mochi.basic.MochiSheetState
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.effect.mask.mochiScrollFadeMask
-import ui.feice.mochi.icons.MochiIonicon
+import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.list.MochiListDefaults
 import ui.feice.mochi.shape.MochiRoundedRectangle
 import ui.feice.mochi.theme.MochiDefaults
@@ -76,7 +76,7 @@ fun HelpSheet(
             title = "如何发送截图",
             navigationIcon = {
                 MochiBarIconButton(onClick = { sheet.hide() }) {
-                    MochiIonicon("close", contentDescription = "关闭")
+                    MochiLucideIcon("x", contentDescription = "关闭")
                 }
             },
         )
@@ -152,7 +152,7 @@ internal fun HelpContent(
                         onClick = onStartScan,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        MochiIonicon("qr-code", size = 20.dp)
+                        MochiLucideIcon("qr-code", size = 20.dp)
                         Text("扫码连接")
                     }
                 },

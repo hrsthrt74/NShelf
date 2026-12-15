@@ -25,12 +25,11 @@ import com.hrsthrt74.nshelf.data.CaptureId
  *
  * 这些不是游戏，[com.hrsthrt74.nshelf.data.GameIconLoader] 拉不到它们的图标，
  * 以前在菜单和信息面板里就是一块光秃秃的灰方块，看着像功能坏了。
- * 自己画一套图标工作量太大，所以先用 mochi 的 Ionicons 顶上 ——
- * 至少一眼能看出「这是 HOME 菜单 / 这是相册」，等以后有正经图标了替换这张表即可。
+ * 图库、筛选菜单和信息面板用 Lucide 矢量图标表示这些系统功能。
+ * 此处只存主图标名，避免和新版图标库里同名但不同义的旧别名混淆。
  *
- * 值都是 Ionicons 的基础名（不带 `-outline` / `-sharp` 后缀），
- * 具体画法跟着主题的 [ui.feice.mochi.icons.MochiIconStyle] 走，别在这里写死。
- * 名字写错在 debug 包里会直接崩（MochiIonicon 里有 check），所以只写对得上的。
+ * 画法跟随 [ui.feice.mochi.icons.MochiIconStyle]。修改名称时请核对 mochi-icons
+ * 中的 lucide-index.txt，调试构建遇到未知图标会直接报错。
  */
 internal object AppletIcons {
 
@@ -42,29 +41,29 @@ internal object AppletIcons {
      */
     private val BY_TITLE_ID = mapOf(
         // HOME 菜单
-        "0100000000001000" to "home",
+        "0100000000001000" to "house",
         // 账户授权
         "0100000000001001" to "key",
         // amiibo
         "0100000000001002" to "camera",
         // 手柄
-        "0100000000001003" to "game-controller",
+        "0100000000001003" to "gamepad-2",
         // 数据删除
         "0100000000001004" to "trash",
         // 错误提示
-        "0100000000001005" to "close-circle",
+        "0100000000001005" to "circle-x",
         // 网络连接
         "0100000000001006" to "wifi",
         // 用户选择
-        "0100000000001007" to "person-circle",
+        "0100000000001007" to "circle-user",
         // 软键盘
-        "0100000000001008" to "keypad",
+        "0100000000001008" to "keyboard",
         // Mii 编辑
-        "0100000000001009" to "happy",
+        "0100000000001009" to "face-slightly-smiling",
         // 浏览器
         "010000000000100A" to "globe",
         // eShop
-        "010000000000100B" to "cart",
+        "010000000000100B" to "shopping-cart",
         // 叠加显示
         "010000000000100C" to "layers",
         // 相册
@@ -72,13 +71,13 @@ internal object AppletIcons {
         // 系统设置
         "010000000000100E" to "settings",
         // 离线浏览器
-        "010000000000100F" to "cloud-offline",
+        "010000000000100F" to "cloud-off",
         // 登录分享
         "0100000000001010" to "log-in",
         // Web 认证
-        "0100000000001011" to "shield-checkmark",
+        "0100000000001011" to "shield-check",
         // 启动器
-        "0100000000001012" to "apps",
+        "0100000000001012" to "layout-grid",
         // 用户页面
         "0100000000001013" to "id-card",
         // Nintendo Switch Online App：在线服务，用云朵
@@ -88,7 +87,7 @@ internal object AppletIcons {
     )
 
     /** 表里没写到的 applet（以后固件新加的）给个通用的，别再退回灰方块 */
-    private const val FALLBACK = "apps"
+    private const val FALLBACK = "layout-grid"
 
     /**
      * 这个 title id 该用哪个图标名。

@@ -66,7 +66,7 @@ import ui.feice.mochi.basic.MochiButtonDefaults
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.effect.content.MochiBlurCrossfade
 import ui.feice.mochi.effect.content.MochiBlurTransitions
-import ui.feice.mochi.icons.MochiIonicon
+import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.shape.MochiRoundedRectangle
 import ui.feice.mochi.utils.rememberMochiHaptics
 import ui.feice.mochi.theme.MochiTheme
@@ -280,13 +280,13 @@ internal fun VideoControlBar(
                         targetState = playIconOf(state.ended, state.isPlaying),
                         transition = MochiBlurTransitions.Replace,
                     ) { icon ->
-                        MochiIonicon(
+                        MochiLucideIcon(
                             name = icon,
                             size = 22.dp,
                             tint = colors.content,
                             contentDescription = when (icon) {
                                 "pause" -> "暂停"
-                                "refresh" -> "重播"
+                                "rotate-ccw" -> "重播"
                                 else -> "播放"
                             },
                         )
@@ -423,16 +423,16 @@ internal fun VideoControlBar(
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    // 静音 / 有声也走同一套淡化：两个图标只差一道斜线，闪起来像是抖动
+                    // 静音 / 有声也走同一套淡化：让喇叭右边的叉号和声波平滑切换
                     MochiBlurCrossfade(
-                        targetState = if (state.muted) "volume-mute" else "volume-high",
+                        targetState = if (state.muted) "volume-x" else "volume-2",
                         transition = MochiBlurTransitions.Replace,
                     ) { icon ->
-                        MochiIonicon(
+                        MochiLucideIcon(
                             name = icon,
                             size = 22.dp,
                             tint = colors.content,
-                            contentDescription = if (icon == "volume-mute") "取消静音" else "静音",
+                            contentDescription = if (icon == "volume-x") "取消静音" else "静音",
                         )
                     }
                 }
@@ -443,7 +443,7 @@ internal fun VideoControlBar(
 
 /** 按钮此刻该画哪个图标：播完是重播，在播是暂停，其余是播放。 */
 private fun playIconOf(ended: Boolean, isPlaying: Boolean): String = when {
-    ended -> "refresh"
+    ended -> "rotate-ccw"
     isPlaying -> "pause"
     else -> "play"
 }

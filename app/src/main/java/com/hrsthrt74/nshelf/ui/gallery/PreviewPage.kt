@@ -154,7 +154,7 @@ import ui.feice.mochi.basic.Text
 import ui.feice.mochi.effect.content.MochiBlurCrossfade
 import ui.feice.mochi.effect.content.MochiBlurTransitions
 import ui.feice.mochi.effect.mask.mochiScrollFadeMask
-import ui.feice.mochi.icons.MochiIonicon
+import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.navigation.MochiBackButton
 import ui.feice.mochi.navigation.MochiTitleBar
 import ui.feice.mochi.navigation.MochiTitleBarDefaults
@@ -218,14 +218,14 @@ private fun rememberMoreMenuItems(isVideo: Boolean): ImmutableList<MochiItem> = 
         add(
             MochiItem(
                 label = "用其他应用打开",
-                icon = { tint -> MochiIonicon("open", size = 20.dp, tint = tint) },
+                icon = { tint -> MochiLucideIcon("external-link", size = 20.dp, tint = tint) },
             ),
         )
         if (!isVideo) {
             add(
                 MochiItem(
                     label = "复制到剪贴板",
-                    icon = { tint -> MochiIonicon("copy", size = 20.dp, tint = tint) },
+                    icon = { tint -> MochiLucideIcon("copy", size = 20.dp, tint = tint) },
                 ),
             )
         }
@@ -233,7 +233,7 @@ private fun rememberMoreMenuItems(isVideo: Boolean): ImmutableList<MochiItem> = 
             MochiItem(
                 // 录像的信息行里有时长、没有「拍摄时间」以外的图片专属项，叫「视频信息」更贴切
                 label = if (isVideo) "视频信息" else "图片信息",
-                icon = { tint -> MochiIonicon("information-circle", size = 20.dp, tint = tint) },
+                icon = { tint -> MochiLucideIcon("info", size = 20.dp, tint = tint) },
             ),
         )
     }.toPersistentList()
@@ -886,7 +886,7 @@ internal fun PreviewPage(
                         // 拿不到宿主 Activity 就没法转（正常情况下不会），别让按钮点了没反应
                         enabled = hostActivity != null,
                     ) {
-                        MochiIonicon(
+                        MochiLucideIcon(
                             name = rotationIcon,
                             size = 22.dp,
                             contentDescription = rotationLabel,
@@ -981,7 +981,7 @@ internal fun PreviewPage(
                             ) {
                                 GalleryActionItem(
                                     label = "更多",
-                                    icon = "ellipsis-horizontal",
+                                    icon = "ellipsis",
                                     onClick = null,
                                 )
                             }
@@ -990,7 +990,7 @@ internal fun PreviewPage(
                             // 尺寸和样式一模一样，胶囊不会忽然少一格
                             GalleryActionItem(
                                 label = "更多",
-                                icon = "ellipsis-horizontal",
+                                icon = "ellipsis",
                                 onClick = null,
                             )
                         }
@@ -1348,7 +1348,7 @@ private fun PreviewActionGroup(
 ) {
     MochiBarGroup {
         MochiBarGroupItem(onClick = onShare) {
-            MochiIonicon(name = "share", size = 22.dp, contentDescription = "分享")
+            MochiLucideIcon(name = "share", size = 22.dp, contentDescription = "分享")
         }
         // 删除：外面套一列确认，和底栏那份是同一套
         DeleteActionSlot(
@@ -1368,11 +1368,11 @@ private fun PreviewActionGroup(
                 items = moreItems,
                 onItemClick = onMoreItemClick,
             ) {
-                MochiIonicon(name = "ellipsis-horizontal", size = 22.dp, contentDescription = "更多")
+                MochiLucideIcon(name = "ellipsis", size = 22.dp, contentDescription = "更多")
             }
         } else {
             // 下拉被摘掉、面板正在升起的那一小会儿：画成静态格子，组的宽度不跳
-            BarIconCell(icon = "ellipsis-horizontal", label = "更多")
+            BarIconCell(icon = "ellipsis", label = "更多")
         }
     }
 }
@@ -1426,7 +1426,7 @@ private fun BarIconCell(icon: String, label: String) {
         Modifier.size(MochiButtonDefaults.BarItemSize),
         contentAlignment = Alignment.Center,
     ) {
-        MochiIonicon(
+        MochiLucideIcon(
             name = icon,
             size = 22.dp,
             // 一格只有图标没有文字，读屏得靠这个描述

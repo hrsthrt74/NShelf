@@ -90,7 +90,7 @@ import ui.feice.mochi.effect.content.MochiBlurCrossfade
 import ui.feice.mochi.effect.content.MochiBlurTransition
 import ui.feice.mochi.effect.mask.mochiScrollFadeMask
 import ui.feice.mochi.icons.MochiIconStyle
-import ui.feice.mochi.icons.MochiIonicon
+import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.shape.MochiRoundedRectangle
 import ui.feice.mochi.theme.MochiTheme
 import ui.feice.mochi.utils.rememberMochiHaptics
@@ -307,7 +307,7 @@ fun TransferSheet(
             title = if (scanning) "扫码连接" else "传输",
             navigationIcon = {
                 MochiBarIconButton(onClick = { sheet.hide() }) {
-                    MochiIonicon("close", contentDescription = "关闭")
+                    MochiLucideIcon("x", contentDescription = "关闭")
                 }
             },
             actions = headerAction,
@@ -512,11 +512,11 @@ private fun StatusContent(state: TransferUiState, kind: StatusKind) {
             StatusKind.Working -> MochiActivityIndicator(size = 26.dp)
 
             // 其余各给一个形状：状态的区别不用只靠一行字
-            else -> MochiIonicon(
+            else -> MochiLucideIcon(
                 name = when (kind) {
-                    StatusKind.Failed -> "alert-circle"
-                    StatusKind.Done -> "checkmark-circle"
-                    StatusKind.Stopped -> "pause-circle"
+                    StatusKind.Failed -> "circle-exclamation-point"
+                    StatusKind.Done -> "circle-check"
+                    StatusKind.Stopped -> "circle-pause"
                     else -> "wifi"
                 },
                 style = if (kind == StatusKind.Idle && state.session != null) {
@@ -615,7 +615,7 @@ private fun SheetActions(
                     .fillMaxWidth()
                     .padding(horizontal = SHEET_CONTENT_INSET),
             ) {
-                MochiIonicon("refresh", size = 20.dp)
+                MochiLucideIcon("refresh-cw", size = 20.dp)
                 Text("重新连接")
             }
         }
@@ -638,7 +638,7 @@ private fun SheetActions(
                             .fillMaxWidth()
                             .padding(horizontal = SHEET_CONTENT_INSET),
                     ) {
-                        MochiIonicon("share", size = 20.dp)
+                        MochiLucideIcon("share", size = 20.dp)
                         Text("分享")
                     }
                 } else {
@@ -665,7 +665,7 @@ private fun SheetActions(
                                 .fillMaxWidth()
                                 .padding(horizontal = SHEET_CONTENT_INSET),
                         ) {
-                            MochiIonicon("share", size = 20.dp)
+                            MochiLucideIcon("share", size = 20.dp)
                             Text("确定")
                         }
                     }
@@ -831,7 +831,7 @@ private fun VideoBadge(modifier: Modifier = Modifier) {
             .padding(3.dp),
     ) {
         // optical = false：角标要的是实打实的 12dp，光学对齐那套微调只会让它显得更小
-        MochiIonicon("videocam", size = 12.dp, tint = Color.White, optical = false)
+        MochiLucideIcon("video", size = 12.dp, tint = Color.White, optical = false)
     }
 }
 
@@ -950,8 +950,8 @@ private fun PhotoContent(item: SwitchMediaItem, shape: Shape) {
             } else {
                 // 还没抽到：卡片底色上摆一台摄像机，至少能看出这一格是录像而不是图没加载出来
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    MochiIonicon(
-                        "videocam",
+                    MochiLucideIcon(
+                        "video",
                         style = MochiIconStyle.Filled,
                         size = 28.dp,
                         tint = scheme.onSurfaceVariant,

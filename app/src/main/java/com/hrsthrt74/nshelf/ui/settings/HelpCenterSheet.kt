@@ -33,7 +33,7 @@ import ui.feice.mochi.basic.MochiBarIconButton
 import ui.feice.mochi.basic.MochiSheet
 import ui.feice.mochi.basic.MochiSheetHeader
 import ui.feice.mochi.basic.MochiSheetState
-import ui.feice.mochi.icons.MochiIonicon
+import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.navigation.MochiNavDefaults
 import ui.feice.mochi.navigation.MochiNavHost
@@ -137,7 +137,7 @@ private object HelpCenterRoute {
 @Composable
 private fun HelpCenterHeader(route: String, onLeading: () -> Unit) {
     val root = route == HelpCenterRoute.Root
-    val icon = if (root) "close" else "chevron-back"
+    val icon = if (root) "x" else "chevron-left"
     MochiSheetHeader(
         title = when (route) {
             HelpCenterRoute.HowToSend -> "如何发送截图"
@@ -152,7 +152,7 @@ private fun HelpCenterHeader(route: String, onLeading: () -> Unit) {
                 navId = "helpCenter.leading",
                 contentKey = icon,
             ) {
-                MochiIonicon(icon, contentDescription = if (root) "关闭" else "返回")
+                MochiLucideIcon(icon, contentDescription = if (root) "关闭" else "返回")
             }
         },
     )

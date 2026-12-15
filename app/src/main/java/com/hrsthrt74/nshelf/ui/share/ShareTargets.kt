@@ -68,7 +68,7 @@ import ui.feice.mochi.basic.MochiOpenMode
 import ui.feice.mochi.basic.MochiTrigger
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.effect.mask.mochiScrollFadeMask
-import ui.feice.mochi.icons.MochiIonicon
+import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.theme.MochiTheme
 
 /**
@@ -122,14 +122,14 @@ internal class ShareEntry(
 
 /** 微信能拿一张图干的事：两个是真能直达的，收藏只能落到微信自己的面板。 */
 private val WECHAT_ENTRIES = listOf(
-    ShareEntry("发送给朋友", "person", "com.tencent.mm.ui.tools.ShareImgUI"),
+    ShareEntry("发送给朋友", "user", "com.tencent.mm.ui.tools.ShareImgUI"),
     ShareEntry("分享到朋友圈", "aperture", "com.tencent.mm.ui.tools.ShareToTimeLineUI"),
 )
 
 /** QQ：JumpActivity 是它通用的「发送给」入口，会先让用户选会话。 */
 private val QQ_ENTRIES = listOf(
-    ShareEntry("发送给好友", "person", "com.tencent.mobileqq.activity.JumpActivity"),
-    ShareEntry("发送到我的电脑", "desktop"),
+    ShareEntry("发送给好友", "user", "com.tencent.mobileqq.activity.JumpActivity"),
+    ShareEntry("发送到我的电脑", "monitor"),
 )
 
 /**
@@ -249,7 +249,7 @@ private fun ShareAppTarget(
             .map { entry ->
                 MochiItem(
                     label = entry.label,
-                    icon = { tint -> MochiIonicon(entry.icon, size = 20.dp, tint = tint) },
+                    icon = { tint -> MochiLucideIcon(entry.icon, size = 20.dp, tint = tint) },
                 )
             }
             .toPersistentList()
@@ -312,8 +312,8 @@ private fun ShareMoreTarget(enabled: Boolean, onClick: () -> Unit) {
                 .background(scheme.surfaceContainerHighest),
             contentAlignment = Alignment.Center,
         ) {
-            MochiIonicon(
-                name = "ellipsis-horizontal",
+            MochiLucideIcon(
+                name = "ellipsis",
                 size = 22.dp,
                 tint = scheme.onSurfaceVariant,
                 // 图标旁边就有文字，读屏只读文字即可

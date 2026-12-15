@@ -97,7 +97,7 @@ import ui.feice.mochi.basic.Text
 import ui.feice.mochi.effect.content.MochiBlurText
 import ui.feice.mochi.effect.content.MochiBlurTransition
 import ui.feice.mochi.icons.MochiIconStyle
-import ui.feice.mochi.icons.MochiIonicon
+import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.theme.MochiTheme
 import ui.feice.mochi.utils.rememberMochiHaptics
 
@@ -254,7 +254,7 @@ internal fun ShelfCategory(group: GameFilter, unit: Dp, progress: Float, modifie
     val ink = scheme.onSecondaryContainer
     val icon = when (group.key) {
         null -> "images"
-        SYSTEM_KEY -> "apps"
+        SYSTEM_KEY -> "layout-grid"
         else -> "layers"
     }
     val shape = RoundedCornerShape(unit * CASE_RADIUS)
@@ -273,7 +273,7 @@ internal fun ShelfCategory(group: GameFilter, unit: Dp, progress: Float, modifie
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Box(Modifier.padding(top = unit * 26).size(unit * 86), contentAlignment = Alignment.Center) {
-                    MochiIonicon(icon, size = unit * 66, tint = ink)
+                    MochiLucideIcon(icon, size = unit * 66, tint = ink)
                 }
                 SpineTitle(group.label, unit, ink)
             }
@@ -286,7 +286,7 @@ internal fun ShelfCategory(group: GameFilter, unit: Dp, progress: Float, modifie
                 contentAlignment = Alignment.Center,
             ) {
                 when (group.key) {
-                    null -> MochiIonicon(icon, style = MochiIconStyle.Filled, size = unit * 256, tint = ink)
+                    null -> MochiLucideIcon(icon, style = MochiIconStyle.Filled, size = unit * 256, tint = ink)
                     SYSTEM_KEY -> SystemAlbumIcon(unit)
                     else -> OtherAlbumIcon(unit)
                 }
@@ -299,7 +299,7 @@ internal fun ShelfCategory(group: GameFilter, unit: Dp, progress: Float, modifie
 @Composable
 private fun SystemAlbumIcon(unit: Dp) {
     val scheme = MochiTheme.colorScheme
-    val icons = remember { listOf("home", "settings", "game-controller", "images") }
+    val icons = remember { listOf("house", "settings", "gamepad-2", "images") }
     Column(verticalArrangement = Arrangement.spacedBy(unit * 16)) {
         repeat(2) { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(unit * 16)) {
@@ -309,7 +309,7 @@ private fun SystemAlbumIcon(unit: Dp) {
                             .background(scheme.surfaceContainerLowest, RoundedCornerShape(unit * 34)),
                         contentAlignment = Alignment.Center,
                     ) {
-                        MochiIonicon(
+                        MochiLucideIcon(
                             icons[row * 2 + column], style = MochiIconStyle.Filled,
                             size = unit * 76, tint = scheme.secondary,
                         )
@@ -339,7 +339,7 @@ private fun OtherAlbumIcon(unit: Dp) {
                 .background(scheme.secondary, RoundedCornerShape(unit * 20)),
             contentAlignment = Alignment.Center,
         ) {
-            MochiIonicon("image", size = unit * 122, tint = scheme.onSecondary)
+            MochiLucideIcon("image", size = unit * 122, tint = scheme.onSecondary)
         }
     }
 }

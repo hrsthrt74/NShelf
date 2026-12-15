@@ -73,8 +73,6 @@ data class AppSettings(
     val keyColor: Int? = null,
     /** 从种子色生成整套配色时用的算法（Tonal / Expressive / Vibrant 等）。 */
     val paletteStyle: PaletteStyle = PaletteStyle.TonalSpot,
-    /** HDR 高光：按压高光等用超过 SDR 白的亮度画。默认关，更耗电。 */
-    val hdrHighlight: Boolean = false,
     /** 默认使用展示架，选择标准模式后沿用用户保存的分组偏好。 */
     val galleryShelfMode: Boolean = DEFAULT_GALLERY_SHELF_MODE,
     /** 两种模式共用同一档列数，设置和双指缩放都能修改。 */
@@ -319,8 +317,6 @@ class SettingsRepository(private val context: Context) {
                 colorSchemeMode = prefs[Keys.ColorSchemeMode].toEnum(ColorSchemeMode.MonetSystem),
                 keyColor = prefs[Keys.KeyColor],
                 paletteStyle = prefs[Keys.PaletteStyle].toEnum(PaletteStyle.TonalSpot),
-                // 默认关：HDR 会让屏幕提背光，耗电，用户自己开
-                hdrHighlight = prefs[Keys.HdrHighlight] ?: false,
                 // 夹一下范围：万一以后改了档位，旧值也不会把网格撑成 0 列或 7 列
                 galleryShelfMode = prefs[Keys.GalleryShelfMode] ?: DEFAULT_GALLERY_SHELF_MODE,
                 galleryColumns = (prefs[Keys.GalleryColumns] ?: DEFAULT_GALLERY_COLUMNS)
@@ -390,10 +386,6 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setPaletteStyle(style: PaletteStyle) = write { prefs ->
         prefs[Keys.PaletteStyle] = style.name
-    }
-
-    suspend fun setHdrHighlight(enabled: Boolean) = write { prefs ->
-        prefs[Keys.HdrHighlight] = enabled
     }
 
     /** 单独存模式，避免来回切换时覆盖「按软件分组」。 */
@@ -512,8 +504,8 @@ class SettingsRepository(private val context: Context) {
         val ColorSchemeMode = stringPreferencesKey("color_scheme_mode")
         val KeyColor = intPreferencesKey("key_color")
         val PaletteStyle = stringPreferencesKey("palette_style")
-        // serif_display / predictive_back 两个键已经不用了：留着旧值不读，用户再改一次就自然覆盖
-        val HdrHighlight = booleanPreferencesKey("hdr_highlight")
+        // Mochi 0.4 移除了 HDR 高光。和 serif_display、predictive_back 一样，
+        // 保留旧版写入的 hdr_highlight，不再读取或写入，也不需要迁移其他偏好。
         val GalleryShelfMode = booleanPreferencesKey("gallery_shelf_mode")
         val GalleryColumns = intPreferencesKey("gallery_columns")
         val GalleryGroupByApp = booleanPreferencesKey("gallery_group_by_app")

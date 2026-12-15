@@ -117,7 +117,7 @@ import ui.feice.mochi.effect.content.MochiBlurText
 import ui.feice.mochi.effect.content.MochiBlurTransitions
 import ui.feice.mochi.effect.content.MochiBlurVisibility
 import ui.feice.mochi.effect.shadow.drawMochiShadow
-import ui.feice.mochi.icons.MochiIonicon
+import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.shape.MochiConcentric
 import ui.feice.mochi.shape.MochiRoundedRectangle
 import ui.feice.mochi.theme.MochiShadowLevel
@@ -315,7 +315,7 @@ fun ScanBody(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.padding(16.dp),
                 ) {
-                    MochiIonicon("qr-code", size = 36.dp, tint = scheme.onSurfaceVariant)
+                    MochiLucideIcon("qr-code", size = 36.dp, tint = scheme.onSurfaceVariant)
                     MochiButton(
                         onClick = {
                             // 点了「不再询问」之后系统不会再弹框，launch 会直接返回 denied，

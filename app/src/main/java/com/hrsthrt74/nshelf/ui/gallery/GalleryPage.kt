@@ -114,7 +114,7 @@ import ui.feice.mochi.effect.content.MochiBlurText
 import ui.feice.mochi.effect.content.MochiBlurVisibility
 import ui.feice.mochi.effect.mask.MochiSmoothGradient
 import ui.feice.mochi.icons.MochiIconStyle
-import ui.feice.mochi.icons.MochiIonicon
+import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.navigation.MochiScrollEdgeDefaults
 import ui.feice.mochi.navigation.MochiTabReselectHandler
 import ui.feice.mochi.navigation.MochiTabScaffoldDefaults
@@ -377,9 +377,9 @@ internal fun GalleryPage(
                         "可以在设置里打开「显示以前的图片」找回旧文件。"
                 },
                 icon = {
-                    MochiIonicon(
+                    MochiLucideIcon(
                         when (mediaFilter) {
-                            MediaFilter.Videos -> "videocam"
+                            MediaFilter.Videos -> "video"
                             MediaFilter.Images -> "image"
                             MediaFilter.All -> "images"
                         },
@@ -552,7 +552,7 @@ internal fun GalleryPage(
                                         // 不再单独给筛选菜单设 240dp，过长的游戏名会由菜单自己省略
                                         MochiBlurCrossfade(activeFilter) { key ->
                                             if (key == null) {
-                                                MochiIonicon(
+                                                MochiLucideIcon(
                                                     "funnel",
                                                     size = 22.dp,
                                                     tint = barColors.content,
@@ -572,7 +572,7 @@ internal fun GalleryPage(
                                             add(galleryMenuItem(label, icon, mediaFilter == type))
                                         }
                                         if (!shelfMode) {
-                                            add(galleryMenuItem("按软件分组", "grid", groupByApp))
+                                            add(galleryMenuItem("按软件分组", "grid-2x2", groupByApp))
                                         }
                                         SORT_MENU_ENTRIES.forEach { (order, label, icon) ->
                                             add(galleryMenuItem(label, icon, sortOrder == order))
@@ -600,10 +600,10 @@ internal fun GalleryPage(
                                     // 按钮图标跟着媒体过滤走：全是「⋯」，仅图片 / 仅视频换成对应图标，
                                     // 和菜单里实心高亮的那一项呼应；切换时模糊替换，不硬切
                                     MochiBlurCrossfade(mediaFilter) { media ->
-                                        MochiIonicon(
+                                        MochiLucideIcon(
                                             when (media) {
                                                 MediaFilter.Images -> "image"
-                                                MediaFilter.Videos -> "videocam"
+                                                MediaFilter.Videos -> "video"
                                                 MediaFilter.All -> "ellipsis-vertical"
                                             },
                                             size = 22.dp,
@@ -811,8 +811,8 @@ private fun GalleryCell(
                         },
                 )
             } else {
-                MochiIonicon(
-                    if (item.isVideo) "videocam" else "image",
+                MochiLucideIcon(
+                    if (item.isVideo) "video" else "image",
                     size = 24.dp,
                     tint = scheme.onSurfaceVariant,
                 )
@@ -826,7 +826,7 @@ private fun GalleryCell(
                         .background(Color.Black.copy(alpha = 0.45f))
                         .padding(3.dp),
                 ) {
-                    MochiIonicon("videocam", size = 12.dp, tint = Color.White, optical = false)
+                    MochiLucideIcon("video", size = 12.dp, tint = Color.White, optical = false)
                 }
             }
             // 编辑态：右上角一个勾选圈。它只负责显示（onCheckedChange = null），
@@ -1071,7 +1071,7 @@ private fun galleryCorner(columns: Int): Dp = when (columns) {
  * 筛选按钮 / 菜单项的图标：按筛选 key 画。
  *
  * 菜单每一行和顶栏按钮共用这一份，所以选了哪一项，按钮上的图标就和菜单里那一行长得一样。
- * 游戏项是彩色位图（[GameIcon]，不接受 tint），其余三档用图标字体画、跟着传入的 tint 走。
+ * 游戏项使用彩色位图（[GameIcon]，不接受 tint），其余三档的 Lucide 矢量图标按传入的 tint 着色。
  */
 @Composable
 private fun FilterIcon(
@@ -1080,9 +1080,9 @@ private fun FilterIcon(
     size: Dp = ICON_SIZE,
 ) {
     when (key) {
-        null -> MochiIonicon("images", size = size, tint = tint)
-        SYSTEM_KEY -> MochiIonicon("apps", size = size, tint = tint)
-        OTHER_KEY -> MochiIonicon("help-circle", size = size, tint = tint)
+        null -> MochiLucideIcon("images", size = size, tint = tint)
+        SYSTEM_KEY -> MochiLucideIcon("layout-grid", size = size, tint = tint)
+        OTHER_KEY -> MochiLucideIcon("circle-question-mark", size = size, tint = tint)
         else -> GameIcon(titleId = key, size = size)
     }
 }
@@ -1091,14 +1091,14 @@ private fun FilterIcon(
 private val MEDIA_MENU_ENTRIES = listOf(
     Triple(MediaFilter.All, "全部内容", "images"),
     Triple(MediaFilter.Images, "仅显示图片", "image"),
-    Triple(MediaFilter.Videos, "仅显示视频", "videocam"),
+    Triple(MediaFilter.Videos, "仅显示视频", "video"),
 )
 
 /** 菜单可同时选中媒体类型、分组和排序，统一用实心图标和主题色标记。 */
 private fun galleryMenuItem(label: String, iconName: String, selected: Boolean) = MochiItem(
     label = label,
     icon = { tint ->
-        MochiIonicon(
+        MochiLucideIcon(
             iconName,
             size = ICON_SIZE,
             tint = if (selected) MochiTheme.colorScheme.primary else tint,
@@ -1117,7 +1117,7 @@ private fun galleryMenuItem(label: String, iconName: String, selected: Boolean) 
  */
 private val SORT_MENU_ENTRIES = listOf(
     Triple(GallerySortOrder.Captured, "按拍摄时间", "camera"),
-    Triple(GallerySortOrder.Added, "按加入时间", "time"),
+    Triple(GallerySortOrder.Added, "按加入时间", "clock"),
 )
 
 /** 弹窗里插图的显示尺寸：源图 256×128，按 2:1 缩小，放在对话框里刚好占一行。 */

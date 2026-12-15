@@ -41,20 +41,12 @@ import ui.feice.mochi.list.MochiListSectionHeader
 import ui.feice.mochi.picker.MochiSeedPalette
 import ui.feice.mochi.picker.MochiSeedPaletteDefaults
 import ui.feice.mochi.theme.ColorSchemeMode
-import ui.feice.mochi.theme.MochiHdr
 import ui.feice.mochi.theme.PaletteStyle
 
 /**
- * 设置 → 个性化页：配色、应用图标、实验性。
+ * 设置 → 个性化页：配色和应用图标。
  *
- * 图标色卡那一大坨单独放在 SettingsIconSection.kt 里（它自成一个组件，还带一套尺寸公式），
- * 这里只管「这一页怎么排」和配色 / 实验性两块。
- */
-
-/**
- * 个性化：所有「改样子」的设置。
- *
- * 三组都会当场给反馈（色板、图标预览、HDR 高光），所以挨在一起：调完不用翻页就能对比。
+ * 配色和图标预览放在同一页，方便调整时直接对比。图标色卡的布局和尺寸由 [IconSection] 负责。
  */
 @Composable
 internal fun AppearancePage(
@@ -64,13 +56,11 @@ internal fun AppearancePage(
     onColorSchemeMode: (ColorSchemeMode) -> Unit,
     onPaletteStyle: (PaletteStyle) -> Unit,
     onKeyColor: (Color) -> Unit,
-    onHdrHighlight: (Boolean) -> Unit,
     onAppIcon: (AppIcon) -> Unit,
 ) {
     SettingsPageColumn {
         ColorSection(settings, onAppearance, onColorSchemeMode, onPaletteStyle, onKeyColor)
         IconSection(currentIcon, onAppIcon)
-        ExperimentalSection(settings, onHdrHighlight)
     }
 }
 
@@ -207,62 +197,4 @@ private fun ColorSchemeMode.withMonet(monet: Boolean): ColorSchemeMode = when (l
     ColorSchemeMode.Light -> if (monet) ColorSchemeMode.MonetLight else ColorSchemeMode.Light
     ColorSchemeMode.Dark -> if (monet) ColorSchemeMode.MonetDark else ColorSchemeMode.Dark
     else -> if (monet) ColorSchemeMode.MonetSystem else ColorSchemeMode.System
-}
-
-/**
- * 实验性里可能出现的开关。以后加新实验项：往枚举里加一个值，
- * 再在 [available] 和 [ExperimentalSection] 的 when 里各补一行——两边是穷尽匹配，漏了编译不过。
- */
-private enum class ExperimentalItem(val title: String) {
-    HdrHighlight("HDR 高光");
-
-    /**
-     * 这台设备能不能用这一项。
-     *
-     * 不支持的项目**根本不列出来**，而不是给一个灰开关：灰开关看着像坏了，
-     * 用户还会一直找「怎么才能打开」，不如让它不存在。
-     */
-    val available: Boolean
-        get() = when (this) {
-            // 系统和屏幕支不支持 HDR 界面，由 mochi 在主题开起来时探到；这里读的是同一份状态
-            HdrHighlight -> MochiHdr.supported
-        }
-}
-
-/**
- * 实验性：只列当前设备上能用的项。
- *
- * 一项都没有就**整节不画**（标题、卡片、脚注统统不出现），不会剩下一个空标题或者一张灰卡片。
- * 好处是以后往里加实验项时，老设备上这一项自动消失、整节没东西时自动整节消失，
- * 不用在别处再补「要不要显示」的判断。
- */
-@Composable
-private fun ExperimentalSection(settings: AppSettings, onHdrHighlight: (Boolean) -> Unit) {
-    val available = ExperimentalItem.entries.filter { it.available }
-    if (available.isEmpty()) return
-
-    SettingsSection(
-        title = "实验性",
-        // 说明跟它自己那一项走：HDR 不在列表里，这句「可能增加耗电」就不出现
-        footer = if (ExperimentalItem.HdrHighlight in available) {
-            "为按压高光等效果添加 HDR。可能增加耗电。"
-        } else {
-            null
-        },
-    ) {
-        available.forEach { item ->
-            when (item) {
-                ExperimentalItem.HdrHighlight -> MochiListRow(
-                    title = item.title,
-                    // 能进到这个列表就说明设备支持，开关不用再置灰
-                    trailing = {
-                        MochiSwitch(
-                            checked = settings.hdrHighlight,
-                            onCheckedChange = onHdrHighlight,
-                        )
-                    },
-                )
-            }
-        }
-    }
 }
