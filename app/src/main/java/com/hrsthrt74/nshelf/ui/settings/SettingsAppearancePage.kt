@@ -98,28 +98,28 @@ private fun ColorSection(
                     MochiListCard {
                         // 外观：只留 Mochi / iOS 两套，布局和动效完全一样，换的是配色
                         SettingToggles(
-                            label = "外观",
-                            options = listOf(
-                                "Mochi" to AppAppearance.Mochi,
-                                "iOS" to AppAppearance.Ios,
+                            ToggleRow(
+                                label = "外观",
+                                options = listOf(
+                                    "Mochi" to AppAppearance.Mochi,
+                                    "iOS" to AppAppearance.Ios,
+                                ),
+                                value = settings.appearance,
+                                onChange = onAppearance,
                             ),
-                            value = settings.appearance,
-                            onChange = onAppearance,
-                        )
-                        SettingToggles(
-                            label = "模式",
-                            options = listOf(
-                                "系统" to ColorSchemeMode.System,
-                                "浅" to ColorSchemeMode.Light,
-                                "深" to ColorSchemeMode.Dark,
+                            ToggleRow(
+                                label = "模式",
+                                options = listOf(
+                                    "系统" to ColorSchemeMode.System,
+                                    "浅" to ColorSchemeMode.Light,
+                                    "深" to ColorSchemeMode.Dark,
+                                ),
+                                // 取色开关在下面那张卡片里，这条只管明暗那一维
+                                value = mode.luminance,
+                                onChange = { onColorSchemeMode(it.withMonet(mode.monet)) },
                             ),
-                            // 取色开关在下面那张卡片里，这条只管明暗那一维
-                            value = mode.luminance,
-                            onChange = { onColorSchemeMode(it.withMonet(mode.monet)) },
-                        )
-                        // 算法只影响 Mochi 自己的种子色配色，iOS 外观下没有意义
-                        if (!isIos) {
-                            SettingToggles(
+                            // 算法只影响 Mochi 自己的种子色配色，iOS 外观下没有意义
+                            if (isIos) null else ToggleRow(
                                 label = "算法",
                                 options = listOf(
                                     "Tonal" to PaletteStyle.TonalSpot,
@@ -129,8 +129,8 @@ private fun ColorSection(
                                 ),
                                 value = settings.paletteStyle,
                                 onChange = onPaletteStyle,
-                            )
-                        }
+                            ),
+                        )
                     }
                     // 取色和色板同理：iOS 外观的配色来自系统，这两项不生效，整张卡片不画
                     if (!isIos) {

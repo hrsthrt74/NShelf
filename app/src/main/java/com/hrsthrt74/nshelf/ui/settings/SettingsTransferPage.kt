@@ -83,13 +83,15 @@ private fun ZoomSection(
         footer = "设置双击取景框时，快速缩放的档位。\n便携 1× / 2× / 5×，TV 1.5× / 3× / 6×",
     ) {
         SettingToggles(
-            label = "取景框缩放预设",
-            options = listOf(
-                "便携模式" to ViewfinderZoomPreset.Portable,
-                "TV模式" to ViewfinderZoomPreset.Tv,
+            ToggleRow(
+                label = "取景框缩放预设",
+                options = listOf(
+                    "便携模式" to ViewfinderZoomPreset.Portable,
+                    "TV模式" to ViewfinderZoomPreset.Tv,
+                ),
+                value = preset,
+                onChange = onPresetChange,
             ),
-            value = preset,
-            onChange = onPresetChange,
         )
     }
 }

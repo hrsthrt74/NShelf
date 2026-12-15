@@ -20,6 +20,7 @@ package com.hrsthrt74.nshelf.ui.settings
 
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -27,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -64,54 +66,82 @@ internal fun SettingsSection(
     }
 }
 
-/** 卡片宽度：分段控件要按它算行尾可用宽度。 */
-internal val LocalSettingsCardWidth = staticCompositionLocalOf { Dp.Unspecified }
+/** 在分组外单独使用时不额外限宽，仍会遵守父布局的测量约束。 */
+internal val LocalSettingsCardWidth = staticCompositionLocalOf { Dp.Infinity }
 
-/** 行尾分段控件。值相等就算选中，所以直接传枚举。 */
-@Composable
-internal fun <T> SettingToggles(
-    label: String,
-    options: List<Pair<String, T>>,
+/** 一行分段选项。每行自己处理值和下标的转换，方便把枚举、布尔和数字放在同一组。 */
+internal class ToggleRow<T>(
+    val label: String,
+    val options: List<Pair<String, T>>,
     value: T,
-    onChange: (T) -> Unit,
+    private val onChange: (T) -> Unit,
     /** 行下方的补充说明。null = 单行高度（标题自己就能说清时不用它） */
-    subtitle: String? = null,
+    val subtitle: String? = null,
     /**
      * 整行置灰、分段控件也不能拨。
      *
      * 用在「这一项现在拨了也没有意义」的时候（典型场景：它依赖的另一项选了别的值）。
      * 置灰比在下面写一段解释更直接 —— 看得见但按不动，比读一行字更快明白当前不该管它。
      */
-    enabled: Boolean = true,
+    val enabled: Boolean = true,
 ) {
-    val labels = remember(options) { options.map { it.first }.toImmutableList() }
-    val cardWidth = LocalSettingsCardWidth.current
-    val maxWidth = cardWidth.takeIf { it != Dp.Unspecified }?.let { settingsControlWidth(label, it) }
-    MochiListRow(
-        title = label,
-        subtitle = subtitle,
-        // 整行一起淡下去（MochiListRow 内部按 enabled 取 DisabledAlpha）
-        enabled = enabled,
-        trailing = {
-            MochiSegmentedControl(
-                selectedIndex = options.indexOfFirst { it.second == value }.coerceAtLeast(0),
-                onSelect = { onChange(options[it].second) },
-                items = labels,
-                // 行置灰时控件自己也要禁掉：控件有独立的点击处理，光靠行上的 enabled 拦不住
-                enabled = enabled,
-                modifier = if (maxWidth != null) Modifier.widthIn(max = maxWidth) else Modifier,
-                // 设置行里的控件比默认矮一点，和 iOS 设置里的一致
-                behavior = MochiSegmentedDefaults.behavior(height = 32.dp, segmentPadding = 12.dp),
-            )
-        },
-    )
+    val selectedIndex = options.indexOfFirst { it.second == value }.coerceAtLeast(0)
+
+    fun select(index: Int) = onChange(options[index].second)
 }
 
-/** 给标题留出实际字宽，控件只能用剩下的宽度，不能把标题挤进圆角或挤没。 */
+/**
+ * 一次传入同组的所有分段行，隐藏的行传 null。先量文字再绘制，首帧就能对齐，
+ * 也不会让已经隐藏的行继续占宽。各行仍直接放在卡片里，保留 mochi 的行间分隔线。
+ */
 @Composable
-private fun settingsControlWidth(label: String, cardWidth: Dp): Dp {
-    val measurer = rememberTextMeasurer()
-    val density = LocalDensity.current
-    val labelWidth = with(density) { measurer.measure(label, MochiTheme.textStyles.body).size.width.toDp() }
-    return (cardWidth - MochiListDefaults.TextRowPadding * 2 - labelWidth - 8.dp).coerceAtLeast(0.dp)
+internal fun SettingToggles(vararg rows: ToggleRow<*>?) {
+    val visible = rows.filterNotNull().filter { it.options.isNotEmpty() }
+    if (visible.isEmpty()) return
+
+    val behavior = MochiSegmentedDefaults.behavior(height = 32.dp, segmentPadding = 12.dp)
+    // 配色组有 3 个标题和 7 个选项，缓存应能容纳整组，避免切换选项时反复排版。
+    val measurer = rememberTextMeasurer(cacheSize = 16)
+    val titleStyle = MochiTheme.textStyles.body
+    val optionStyle = MochiTheme.textStyles.footnote.copy(fontWeight = FontWeight.SemiBold)
+    val cardWidth = LocalSettingsCardWidth.current
+    val controlModifier = with(LocalDensity.current) {
+        // MochiListRow 两侧各有一份行边距，标题和行尾控件之间还要留 16dp。
+        val titleWidth = visible.maxOf { measurer.measure(it.label, titleStyle).size.width }
+        val reserved = MochiListDefaults.RowPadding.roundToPx() * 2 + 16.dp.roundToPx() + titleWidth
+        val limit = (cardWidth.roundToPx() - reserved).coerceAtLeast(0)
+        if (visible.size == 1) {
+            // 单行仍由控件按自身内容定宽。
+            Modifier.widthIn(max = limit.toDp())
+        } else {
+            // 与 MochiSegmentedControl 一致，每段等宽，用最长文字加左右内边距，
+            // 再给整条轨道两端各留 2dp。按选中时的字重预留，切换选项时宽度不跳。
+            val padding = behavior.segmentPadding.roundToPx() * 2
+            val widest = visible.maxOf { row ->
+                val textWidth = row.options.maxOf { measurer.measure(it.first, optionStyle).size.width }
+                (textWidth + padding) * row.options.size + 2.dp.roundToPx() * 2
+            }
+            Modifier.width(minOf(widest, limit).toDp())
+        }
+    }
+
+    visible.forEach { row ->
+        val labels = remember(row.options) { row.options.map { it.first }.toImmutableList() }
+        MochiListRow(
+            title = row.label,
+            subtitle = row.subtitle,
+            enabled = row.enabled,
+            trailing = {
+                MochiSegmentedControl(
+                    selectedIndex = row.selectedIndex,
+                    onSelect = row::select,
+                    items = labels,
+                    // 控件有独立的点击处理，置灰时也要一起禁用。
+                    enabled = row.enabled,
+                    modifier = controlModifier,
+                    behavior = behavior,
+                )
+            },
+        )
+    }
 }

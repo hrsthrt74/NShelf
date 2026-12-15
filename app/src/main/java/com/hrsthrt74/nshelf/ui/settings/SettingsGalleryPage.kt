@@ -59,16 +59,18 @@ internal fun GalleryPage(
             footer = "展示架模式下，左右滑动卡带盒就能切换游戏筛选。",
         ) {
             SettingToggles(
-                label = "图库模式",
-                options = listOf("展示架" to true, "标准" to false),
-                value = settings.galleryShelfMode,
-                onChange = onGalleryShelfMode,
-            )
-            SettingToggles(
-                label = "网格列数",
-                options = GALLERY_COLUMN_RANGE.map { "$it 列" to it },
-                value = settings.galleryColumns,
-                onChange = onGalleryColumns,
+                ToggleRow(
+                    label = "图库模式",
+                    options = listOf("展示架" to true, "标准" to false),
+                    value = settings.galleryShelfMode,
+                    onChange = onGalleryShelfMode,
+                ),
+                ToggleRow(
+                    label = "网格列数",
+                    options = GALLERY_COLUMN_RANGE.map { "$it 列" to it },
+                    value = settings.galleryColumns,
+                    onChange = onGalleryColumns,
+                ),
             )
         }
         GameLanguageSection(settings, onGameNameLanguage)
@@ -88,14 +90,16 @@ private fun GameLanguageSection(settings: AppSettings, onGameNameLanguage: (Game
         footer = "无法获取首选语言名时会自动回退。",
     ) {
         SettingToggles(
-            label = "游戏名语言",
-            options = listOf(
-                "繁中" to GameNameLanguage.Chinese,
-                "日文" to GameNameLanguage.Japanese,
-                "英文" to GameNameLanguage.English,
+            ToggleRow(
+                label = "游戏名语言",
+                options = listOf(
+                    "繁中" to GameNameLanguage.Chinese,
+                    "日文" to GameNameLanguage.Japanese,
+                    "英文" to GameNameLanguage.English,
+                ),
+                value = settings.gameNameLanguage,
+                onChange = onGameNameLanguage,
             ),
-            value = settings.gameNameLanguage,
-            onChange = onGameNameLanguage,
         )
     }
 }
@@ -113,23 +117,24 @@ private fun ActionSection(
         footer = "「应用内」先弹出应用内的分享面板，「系统」直接拉起系统的分享选择器。",
     ) {
         SettingToggles(
-            label = "分享方式",
-            options = listOf(
-                "应用内" to ShareMode.InApp,
-                "系统" to ShareMode.System,
+            ToggleRow(
+                label = "分享方式",
+                options = listOf(
+                    "应用内" to ShareMode.InApp,
+                    "系统" to ShareMode.System,
+                ),
+                value = settings.shareMode,
+                onChange = onShareMode,
             ),
-            value = settings.shareMode,
-            onChange = onShareMode,
-        )
-
-        SettingToggles(
-            label = "图片上滑打开",
-            options = listOf(
-                "分享" to PreviewSwipeUpPanel.Share,
-                "信息" to PreviewSwipeUpPanel.Info,
+            ToggleRow(
+                label = "图片上滑打开",
+                options = listOf(
+                    "分享" to PreviewSwipeUpPanel.Share,
+                    "信息" to PreviewSwipeUpPanel.Info,
+                ),
+                value = settings.previewSwipeUpPanel,
+                onChange = onPreviewSwipeUpPanel,
             ),
-            value = settings.previewSwipeUpPanel,
-            onChange = onPreviewSwipeUpPanel,
         )
     }
 }
