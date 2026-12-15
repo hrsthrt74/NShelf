@@ -68,10 +68,18 @@ private val TITLE_LABEL_HEIGHT = 36.dp
 private val ILLUSTRATION_MIN_HEIGHT = 220.dp
 
 /**
+ * 插图底部额外让出的空隙。
+ *
+ * 纯几何居中时插图的视觉重心略偏下，底部多留一点空，图整体会微微上移（约一半空隙），
+ * 和上方标题、下方按钮之间的呼吸感更平衡。
+ */
+private val ILLUSTRATION_BOTTOM_GAP = 16.dp
+
+/**
  * 传输页。
  *
  * 版式：左上角挂一张应用标签图当标题（[R.drawable.ic_app_label]，左边距 0），
- * 中间一张插图（水平撑满、贴着标题往下排），操作按钮贴底。
+ * 中间一张插图（竖直居中、水平撑满，底部再略留一点空隙），操作按钮贴底。
  *
  * 标题为什么不用 [ui.feice.mochi.navigation.MochiLargeTitleScaffold]：那个脚手架的大标题只收
  * `String`，画出来一定是文字；这一页要的是一条图片标签，只能自己搭这条顶栏。
@@ -149,17 +157,23 @@ fun TransferPage(
                 .padding(start = 16.dp, end = 16.dp)
                 .padding(top = MochiListDefaults.SectionSpacing),
         ) {
-            // 插图贴着大标题往下排（不竖直居中），按钮那一块固定在底边，中间剩下的空白就让它空着。
+            // 插图在标题和按钮之间的可用区域里竖直居中，按钮那一块固定在底边。
             // 竖向放不下（横屏这类矮窗口）时这一块会只剩一百来 dp，插图压成一条反而难看 —— 干脆不画。
             BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
-                contentAlignment = Alignment.TopCenter,
+                contentAlignment = Alignment.Center,
             ) {
                 if (maxHeight >= ILLUSTRATION_MIN_HEIGHT) {
-                    // 正方形：正常情况下宽度说了算（水平撑满），矮屏上按高度收，绝不越过这块地
-                    TransferIllustration(Modifier.size(minOf(maxWidth, maxHeight)))
+                    // 正方形：正常情况下宽度说了算（水平撑满），矮屏上按高度收，绝不越过这块地。
+                    // 底部留出一点空隙，让视觉重心略微上移（见 ILLUSTRATION_BOTTOM_GAP）。
+                    val side = minOf(maxWidth, maxHeight - ILLUSTRATION_BOTTOM_GAP)
+                    TransferIllustration(
+                        Modifier
+                            .padding(bottom = ILLUSTRATION_BOTTOM_GAP)
+                            .size(side.coerceAtLeast(0.dp)),
+                    )
                 }
             }
 
@@ -214,7 +228,7 @@ fun TransferPage(
 /**
  * 传输页插图。
  *
- * 贴着可用区域的顶边排（不竖直居中），正常情况下水平撑满宽度。
+ * 在可用区域里竖直居中，正常情况下水平撑满宽度；底部额外留一点空隙让视觉重心略上移。
  *
  * 矢量图是两层的：底色单独一张（源图里的白），强调色单独一张（源图里的 #FF0000）。
  * 这样运行时能分别染成主题的文本色和主色，深色模式下也不会出现一块白。
