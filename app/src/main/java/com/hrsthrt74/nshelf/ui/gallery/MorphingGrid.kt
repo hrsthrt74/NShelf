@@ -255,6 +255,10 @@ fun MorphingGrid(
             }
         }
 
+        // 横屏时列宽增大，整个图库可能高达几十万像素，无法编码进 Constraints。
+        // 两层只测量视口和预加载区。scrollTop 按行取整，底部多留一行覆盖行内滚动。
+        val layerTop = (scrollTop - overscanPx).roundToInt().coerceAtLeast(0)
+        val layerHeight = (viewportPx + 2 * overscanPx + rowEstimate).roundToInt()
         Layout(
             content = {
                 // 外层只负责把两个「层容器」撑到同一块画布上；摆放格子是每层自己的事。
@@ -271,6 +275,7 @@ fun MorphingGrid(
                         imageWidth = imageWidth,
                         centerRowFrom = centerRowFrom,
                         centerRowTo = centerRowTo,
+                        layerTop = layerTop,
                         itemContent = itemContent,
                     )
                 }
@@ -288,6 +293,7 @@ fun MorphingGrid(
                             imageWidth = imageWidth,
                             centerRowFrom = centerRowFrom,
                             centerRowTo = centerRowTo,
+                            layerTop = layerTop,
                             itemContent = itemContent,
                         )
                     }
@@ -310,11 +316,15 @@ fun MorphingGrid(
                 // 最后一个子项只占调用方已经预留的顶部高度，网格的坐标和滚动范围不变。
                 val height = if (topContent != null && index == measurables.lastIndex) {
                     padTop.roundToInt()
-                } else totalHeight
+                } else layerHeight
                 child.measure(Constraints.fixed(width, height))
             }
             layout(width, totalHeight) {
-                placed.forEach { it.place(0, 0) }
+                // 外层保留完整滚动高度，展示架始终位于内容顶部。
+                placed.forEachIndexed { index, child ->
+                    val isShelf = topContent != null && index == placed.lastIndex
+                    child.place(0, if (isShelf) 0 else layerTop)
+                }
             }
         }
     }
@@ -336,6 +346,7 @@ fun MorphingGrid(
  */
 @Composable
 private fun MorphLayerContent(
+    layerTop: Int,
     layer: MorphLayer,
     range: IntRange,
     layout: GridLayout,
@@ -405,7 +416,8 @@ private fun MorphLayerContent(
                 val isStart = layout.sectionStartMask.getOrElse(index) { false }
                 val x = if (isStart) geometry.padStart else geometry.itemX(layout, index, p, frozen)
                 val y = geometry.itemTop(layout, index, p, frozen) + layerOffset
-                placeable.place(x.roundToInt(), y.roundToInt())
+                // 从图库全局坐标换算到当前图层，抵消外层放置时的偏移。
+                placeable.place(x.roundToInt(), y.roundToInt() - layerTop)
             }
         }
     }
