@@ -94,7 +94,7 @@ import ui.feice.mochi.theme.PaletteStyle
  *   录像播放 / 清理重复文件）
  * - 个性化 → `SettingsAppearancePage.kt`（配色）+ `SettingsIconSection.kt`（图标色卡）
  * - 使用统计 → `SettingsUsagePage.kt`（「省下的时间」卡片 + 带确认弹窗的「删除记录」）
- * - 数据管理 → `SettingsStoragePage.kt`（相册里 NShelf 文件夹的占用：图片/视频构成、合计、本机剩余）
+ * - 数据管理 → `SettingsStoragePage.kt`（媒体与全部数据的占用统计、游戏图标缓存清理）
  * - 关于 → `SettingsAboutPage.kt`（顶部是当前图标 + 应用名 + 版本，不留分组标题；
  *   原先的帮助三条已整体搬到首页「帮助」打开的 `HelpCenterSheet.kt`，这里只留
  *   QQ 群、打赏和开源许可。「支持作者」推进 `SettingsDonatePage.kt`，展示赞赏码）
@@ -154,12 +154,14 @@ fun SettingsSheet(
      */
     onCleanDuplicates: suspend () -> DuplicateCleaner.Result,
     /**
-     * 读一次 NShelf 目录的占用（图片/视频各多少字节、本机还剩多少）。
+     * 读取媒体、应用私有数据和本机容量的快照。
      *
      * 和 [onCleanDuplicates] 一样是挂起函数：查 MediaStore 游标 + StatFs 在 IO 上跑，
      * 由数据管理页自己的协程等它，宿主只把 reader 递进来。
      */
     onLoadUsage: suspend () -> MediaUsage,
+    /** 仅清理游戏图标，返回是否全部清理成功。 */
+    onClearIconCache: suspend () -> Boolean,
     /**
      * 使用统计页的「删除记录」：把本机累计的传输次数清零。
      *
@@ -237,8 +239,10 @@ fun SettingsSheet(
                             onClearUsage = onClearUsage,
                         )
 
-                        // 数据管理：进页面时读一次相册占用，离开再进来会重新读（见页面自己的注释）
-                        SettingsRoute.Storage -> StoragePage(onLoadUsage = onLoadUsage)
+                        SettingsRoute.Storage -> StoragePage(
+                            onLoadUsage = onLoadUsage,
+                            onClearIconCache = onClearIconCache,
+                        )
 
                         SettingsRoute.About -> AboutPage(
                             // 顶部那颗图标要和「个性化」色卡里选中的一致，
@@ -281,7 +285,7 @@ private object SettingsRoute {
     const val Appearance = "settings/appearance"
     /** 使用统计：传输省下的时间等本地累计数据 */
     const val Usage = "settings/usage"
-    /** 数据管理：相册里 NShelf 文件夹的占用统计 */
+    /** 数据管理：媒体和应用数据的占用统计、游戏图标清理 */
     const val Storage = "settings/storage"
     const val About = "settings/about"
     /** 关于页里点进去的「给作者加个鸡腿」 */

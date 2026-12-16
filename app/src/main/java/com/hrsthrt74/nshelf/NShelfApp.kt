@@ -65,6 +65,7 @@ import com.hrsthrt74.nshelf.data.DuplicateCleaner
 import com.hrsthrt74.nshelf.data.IconManager
 import com.hrsthrt74.nshelf.data.MEDIA_READ_PERMISSIONS
 import com.hrsthrt74.nshelf.data.MediaUsageReader
+import com.hrsthrt74.nshelf.data.GameIconLoader
 import com.hrsthrt74.nshelf.data.SettingsRepository
 import com.hrsthrt74.nshelf.data.SwitchApi
 import com.hrsthrt74.nshelf.data.ViewfinderZoomPreset
@@ -760,6 +761,8 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                 },
                 // 数据管理页进页面时读一次占用。查询已经在自己内部切到 IO，这里直接给挂起函数
                 onLoadUsage = { mediaUsageReader.read() },
+                // 清理结束后由页面重新读快照，图例、合计和本机可用空间一起更新。
+                onClearIconCache = { GameIconLoader.clearCache(context) },
                 // 使用统计 → 删除记录：只清本机累计的次数，相册里已经存下的内容一动不动。
                 // 页面订阅着 settings 流，删完数字自己滚回 0，不用在这里通知它刷新
                 onClearUsage = { scope.launch { settingsRepo.clearTransferCount() } },

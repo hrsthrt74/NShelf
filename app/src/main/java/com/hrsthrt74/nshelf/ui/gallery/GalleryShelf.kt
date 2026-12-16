@@ -95,6 +95,7 @@ import com.hrsthrt74.nshelf.R
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.Text
+import ui.feice.mochi.basic.MochiActivityIndicator
 import ui.feice.mochi.effect.content.MochiBlurText
 import ui.feice.mochi.effect.content.MochiBlurTransition
 import ui.feice.mochi.icons.MochiIconStyle
@@ -578,7 +579,10 @@ internal fun GameCard(key: String, unit: Dp, modifier: Modifier = Modifier, tray
         ) {
             Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                 // 普通游戏封面铺满内框，圆角只由内框裁一次，和下方箭头区之间保持直边。
-                GameIcon(key, Modifier.fillMaxSize(), size = unit * 232, cornerRatio = 0f)
+                GameIcon(key, Modifier.fillMaxSize(), size = unit * 232, cornerRatio = 0f) {
+                    // 加载指示器随卡面一起缩放和翻转。内框始终是浅色，深色模式也用深灰保证对比度。
+                    MochiActivityIndicator(size = unit * 80, color = Color(0xFF626269))
+                }
             }
             Box(Modifier.fillMaxWidth().height(unit * 48), contentAlignment = Alignment.Center) {
                 Canvas(Modifier.size(unit * 52, unit * 18)) {

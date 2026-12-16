@@ -144,6 +144,7 @@ import me.saket.telephoto.zoomable.ZoomSpec
 import me.saket.telephoto.zoomable.ZoomableContentLocation
 import me.saket.telephoto.zoomable.rememberZoomableState
 import me.saket.telephoto.zoomable.zoomable
+import ui.feice.mochi.basic.MochiActivityIndicator
 import ui.feice.mochi.basic.MochiAlign
 import ui.feice.mochi.basic.MochiBarGroup
 import ui.feice.mochi.basic.MochiBarGroupDropdownItem
@@ -1679,7 +1680,10 @@ private fun InfoPanel(
                         val coverSize = 88.dp
                         if (titleId != null) {
                             // 大封面用更小的圆角（8%），比筛选菜单的小图标方一点、更像封面
-                            GameIcon(titleId = titleId, size = coverSize, cornerRatio = 0.08f)
+                            GameIcon(titleId = titleId, size = coverSize, cornerRatio = 0.08f) {
+                                // 和展示架共用封面的加载状态，指示器颜色跟随详情面板的明暗主题。
+                                MochiActivityIndicator(size = 28.dp, color = scheme.onSurfaceVariant)
+                            }
                         } else {
                             // 有游戏名但没 titleId：留同尺寸占位，标题起始位置才不会跳
                             Box(

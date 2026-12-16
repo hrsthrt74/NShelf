@@ -32,7 +32,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
@@ -64,6 +63,8 @@ fun GameIcon(
      * 信息面板那张大封面想方一点，传更小的值即可，互不影响。
      */
     cornerRatio: Float = 0.22f,
+    /** 可选的加载占位内容，居中显示在封面内。菜单和分组标题沿用静态灰底。 */
+    loadingContent: (@Composable () -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val shape = RoundedCornerShape(size * cornerRatio)
@@ -93,11 +94,14 @@ fun GameIcon(
     // 同一个 title id 的图标只加载一次；titleId 变了 remember(key) 会自动重来。
     // 初值同步取内存缓存：分组标题、筛选菜单会随滚动反复组合，缓存命中时不该先闪一帧灰底
     var bitmap by remember(titleId) { mutableStateOf(GameIconLoader.cached(titleId)) }
+    // 加载中和加载失败时都没有位图，单独记录请求是否还在进行，避免离线时一直转圈。
+    var loading by remember(titleId) { mutableStateOf(bitmap == null) }
 
     LaunchedEffect(titleId) {
         // 内存里已经有就不用再走一遍（重建时最常见的情况）
         if (bitmap != null) return@LaunchedEffect
         bitmap = GameIconLoader.load(context, titleId)
+        loading = false
     }
 
     val image = bitmap
@@ -119,5 +123,8 @@ fun GameIcon(
             .size(size)
             .clip(shape)
             .background(MochiTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.16f)),
-    )
+        contentAlignment = Alignment.Center,
+    ) {
+        if (loading) loadingContent?.invoke()
+    }
 }

@@ -21,13 +21,15 @@ package com.hrsthrt74.nshelf.data
 import android.content.Context
 import android.os.StatFs
 import android.provider.MediaStore
+import java.io.File
+import java.nio.file.Files
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * NShelf 在相册里占了多少地方。
+ * NShelf 的存储快照。相册媒体、游戏图标、安装包、其他私有文件分别计量。
  *
- * 口径和 [GalleryRepository] 完全一致：只数 `Pictures/NShelf`、`Movies/NShelf` 两个目录，
+ * 媒体口径和 [GalleryRepository] 完全一致：只数 `Pictures/NShelf`、`Movies/NShelf` 两个目录，
  * 回收站里的（`IS_TRASHED = 1`）不算 —— 用户在图库里已经把它们删了，
  * 统计页要是还把回收站算进来，「删了一堆照片但占用没变」会显得像 bug。
  *
@@ -43,9 +45,16 @@ data class MediaUsage(
     val deviceTotalBytes: Long = 0L,
     /** 同一块存储卷当前还剩多少。 */
     val deviceFreeBytes: Long = 0L,
+    /** 下载到 files/game-icons 的封面，已从 [otherBytes] 排除。 */
+    val iconCacheBytes: Long = 0L,
+    /** 当前安装的基础 APK 和拆分 APK 的文件长度之和。 */
+    val apkBytes: Long = 0L,
+    /** 除图标外的私有文件，包括设置、使用统计、临时文件和其他缓存。 */
+    val otherBytes: Long = 0L,
 ) {
-    /** NShelf 自己的总量：图片 + 视频。 */
-    val totalBytes: Long get() = imageBytes + videoBytes
+    /** 媒体模式按图片和视频拆开，全部数据模式把两者合成一项。 */
+    val mediaBytes: Long get() = imageBytes + videoBytes
+    val totalBytes: Long get() = mediaBytes + iconCacheBytes + apkBytes + otherBytes
 
     /** 一共几个文件。 */
     val totalCount: Int get() = imageCount + videoCount
@@ -66,10 +75,7 @@ data class MediaUsage(
 /**
  * 读一次 NShelf 目录的占用。
  *
- * 无状态、只依赖 ContentResolver，和 [DuplicateCleaner] 一样 remember 一下就能复用。
- *
- * 查询一次游标就把两个目录的数扫完：只取 SIZE 一列，几千条也就是几毫秒，
- * 不需要缓存，更不需要后台常驻监听 —— 这个页面只在用户点进来的时候读一次。
+ * 在进入页面和清理缓存后各读一次。两个模式共享同一份快照，切换时无需重复扫描。
  */
 class MediaUsageReader(private val context: Context) {
 
@@ -83,6 +89,8 @@ class MediaUsageReader(private val context: Context) {
         val images = measure(isVideo = false)
         val videos = measure(isVideo = true)
         val (total, free) = deviceSpace()
+        val icons = GameIconLoader.iconDirectory(context)
+        val app = context.applicationInfo
 
         MediaUsage(
             imageBytes = images.bytes,
@@ -91,7 +99,26 @@ class MediaUsageReader(private val context: Context) {
             videoCount = videos.count,
             deviceTotalBytes = total,
             deviceFreeBytes = free,
+            // 分包安装时，语言、屏幕密度等资源可能单独打包。只统计本机实际安装的 APK，
+            // 不把解压出的原生库和系统编译产物算进安装包体积。
+            apkBytes = File(app.sourceDir).length() + app.splitSourceDirs.orEmpty().sumOf { File(it).length() },
+            iconCacheBytes = icons.fileBytes(),
+            // 内部缓存和代码缓存在 dataDir 下，随私有文件一起统计，只需跳过已单列的图标目录。
+            otherBytes = context.dataDir.fileBytes(excluded = icons) +
+                context.getExternalFilesDir(null).fileBytes() + context.externalCacheDir.fileBytes(),
         )
+    }
+
+    /**
+     * 只累加普通文件的长度，和相册的 SIZE 口径一致。外部存储不可用时目录可能为空。
+     * 跳过符号链接，避免把指向安装目录的 lib 或其他目录里的文件再算进来。
+     */
+    private fun File?.fileBytes(excluded: File? = null): Long {
+        if (this == null) return 0L
+        return walkTopDown()
+            .onEnter { it != excluded && !Files.isSymbolicLink(it.toPath()) }
+            .filter { it.isFile && !Files.isSymbolicLink(it.toPath()) }
+            .sumOf { it.length() }
     }
 
     /** 一个目录扫出来的结果：总字节 + 条目数。 */

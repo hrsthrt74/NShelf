@@ -80,10 +80,13 @@ object GameIconLoader {
      */
     private const val MAX_CONCURRENT = 4
 
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .build()
+    // 数据管理页只需要访问本地目录，等真正下载图标时再创建网络客户端。
+    private val client by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .build()
+    }
 
     /** 按最近使用排序的内存缓存。 */
     private val memory = object : LinkedHashMap<String, ImageBitmap>(MAX_MEMORY_ENTRIES, 0.75f, true) {
@@ -97,6 +100,11 @@ object GameIconLoader {
     /** 并发闸门，见 [MAX_CONCURRENT]。 */
     private val gate = Semaphore(MAX_CONCURRENT)
 
+    // 只在 IO 线程串行提交缓存和清理文件。网络请求不持锁，清理时不用等下载结束。
+    // 每次清理都会换代，已经排队或正在下载的旧请求不能再把图标写回来。
+    private val cacheLock = Any()
+    @Volatile private var generation = 0L
+
     /**
      * 取一张图标。
      *
@@ -106,6 +114,7 @@ object GameIconLoader {
      */
     suspend fun load(context: Context, titleId: String): ImageBitmap? {
         if (CaptureId.isApplet(titleId)) return null
+        val startedAt = generation
 
         // 内存命中和「确认失败」都不用进 IO，直接返回，省一次线程切换
         synchronized(memory) { memory[titleId] }?.let { return it }
@@ -113,28 +122,34 @@ object GameIconLoader {
 
         return withContext(Dispatchers.IO) {
             gate.withPermit {
+                if (startedAt != generation) return@withPermit null
                 // 排队等闸门期间，别的调用可能已经把它搞定了
                 synchronized(memory) { memory[titleId] }?.let { return@withPermit it }
                 if (synchronized(failed) { titleId in failed }) return@withPermit null
 
                 val appContext = context.applicationContext
                 decodeFromDisk(appContext, titleId)?.let { bitmap ->
-                    remember(titleId, bitmap)
+                    synchronized(cacheLock) {
+                        if (startedAt == generation) remember(titleId, bitmap)
+                    }
                     return@withPermit bitmap
                 }
 
-                val bitmap = fetchFromNetwork(titleId)?.let { bytes ->
-                    // 顺手写进磁盘：下一次冷启动就不用再走网络
-                    writeToDisk(appContext, titleId, bytes)
-                    runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
+                val bytes = fetchFromNetwork(titleId)
+                val image = bytes?.let {
+                    runCatching { BitmapFactory.decodeByteArray(it, 0, it.size) }.getOrNull()?.asImageBitmap()
                 }
 
-                if (bitmap == null) {
-                    synchronized(failed) { failed.add(titleId) }
-                    return@withPermit null
+                synchronized(cacheLock) {
+                    if (startedAt != generation) return@withPermit image
+                    if (bytes == null || image == null) {
+                        synchronized(failed) { failed.add(titleId) }
+                    } else {
+                        // 只持久化能解码的图标，避免把错误响应也计入图标缓存。
+                        writeToDisk(appContext, titleId, bytes)
+                        remember(titleId, image)
+                    }
                 }
-                val image = bitmap.asImageBitmap()
-                remember(titleId, image)
                 image
             }
         }
@@ -158,10 +173,26 @@ object GameIconLoader {
         }
     }
 
-    /** 清掉内存缓存（留给以后做「清理缓存」用）。 */
-    fun clearMemory() {
-        synchronized(memory) { memory.clear() }
-        synchronized(failed) { failed.clear() }
+    /** 读写、统计、清理都从同一个专用目录定位图标，查询时不创建空目录。 */
+    internal fun iconDirectory(context: Context): File = File(context.filesDir, ICON_DIR)
+
+    /**
+     * 只清理图标目录里的文件，保留相册、设置和其他缓存。
+     * 某个文件删除失败时继续清理其余文件，返回值供页面提示并允许重试。
+     */
+    suspend fun clearCache(context: Context): Boolean = withContext(Dispatchers.IO) {
+        synchronized(cacheLock) {
+            generation++
+            synchronized(memory) { memory.clear() }
+            synchronized(failed) { failed.clear() }
+            val dir = iconDirectory(context)
+            val files = dir.listFiles() ?: return@synchronized !dir.exists()
+            var success = true
+            for (file in files) {
+                if (file.isFile && !file.delete() && file.exists()) success = false
+            }
+            success
+        }
     }
 
     /**
@@ -185,13 +216,14 @@ object GameIconLoader {
 
     private fun writeToDisk(context: Context, titleId: String, bytes: ByteArray) {
         runCatching {
-            val dir = File(context.filesDir, ICON_DIR).apply { mkdirs() }
-            File(dir, "$titleId.jpg").writeBytes(bytes)
+            val file = iconFile(context, titleId)
+            file.parentFile?.mkdirs()
+            file.writeBytes(bytes)
         }
     }
 
     private fun iconFile(context: Context, titleId: String): File =
-        File(File(context.filesDir, ICON_DIR), "$titleId.jpg")
+        File(iconDirectory(context), "$titleId.jpg")
 
     /** 依次试候选源，第一个成功的就用它。 */
     private fun fetchFromNetwork(titleId: String): ByteArray? {
