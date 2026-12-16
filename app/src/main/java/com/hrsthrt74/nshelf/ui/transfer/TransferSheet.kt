@@ -20,6 +20,7 @@ package com.hrsthrt74.nshelf.ui.transfer
 
 import android.net.Uri
 import android.util.Size
+import android.view.WindowManager
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -29,9 +30,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -53,9 +57,12 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hrsthrt74.nshelf.data.GalleryImageCache
 import com.hrsthrt74.nshelf.data.ShareMode
@@ -160,6 +167,37 @@ private val PosterFade = MochiBlurTransition(blur = 0.dp, scale = 1f)
  */
 private val SHEET_CONTENT_INSET = 20.dp
 
+/** 扫码和状态页共用的顶栏下方间距。 */
+private val SHEET_CONTENT_TOP = 16.dp
+
+/**
+ * Mochi 按 Large 档测量正文，Medium 档只显示窗口下半段，滚动容器里的高度不能用来定取景框大小。
+ * 手机和平板都按当前窗口高度限宽，旋转或调整分屏比例后同步更新。
+ */
+@Composable
+private fun scanFrameLimit(): Dp {
+    val windowHeight = LocalWindowInfo.current.containerDpSize.height
+    val navigation = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val lineHeight = with(LocalDensity.current) { MochiTheme.textStyles.footnote.lineHeight.toDp() }
+    return scanFrameLimit(windowHeight, navigation, lineHeight)
+}
+
+/** 扫码和传输预览共用 Medium 档的正文高度，避免把面板下方被裁掉的空间算进去。 */
+private fun mediumBodyHeight(windowHeight: Dp, navigation: Dp): Dp {
+    // 顶栏按 Mochi 最大顶边内缩 26dp 和 44dp 按钮预留。底部 8dp 是半屏面板的外缝，
+    // 平板任务栏更高时以任务栏为准。
+    val header = 26.dp + MochiButtonDefaults.BarItemSize
+    val bottom = maxOf(8.dp + SHEET_CONTENT_INSET, navigation)
+    return windowHeight / 2 - header - SHEET_CONTENT_TOP - bottom
+}
+
+/** 取景框是正方形，半屏扣掉上下内容后的剩余高度也就是允许的最大宽度。 */
+internal fun scanFrameLimit(windowHeight: Dp, navigation: Dp, lineHeight: Dp): Dp {
+    val caption = 16.dp + lineHeight
+    // 手机横屏或极矮分屏下仍给镜头留出画面，提示文字可以随面板上拉查看。
+    return (mediumBodyHeight(windowHeight, navigation) - caption).coerceAtLeast(64.dp)
+}
+
 /**
  * 传输面板：整个传输过程只开这一个半屏 sheet。
  *
@@ -215,9 +253,8 @@ fun TransferSheet(
     /**
      * 是不是已经点了「分享」、进入「挑要发给谁」这一步。
      *
-     * 多张时要等这一步才把扇形摊成横滑列表 —— 传完就自动摊开的话，
-     * 用户还没想好要不要发，一屏就被一排缩略图占满了。单张没有可挑的，
-     * 这一步只用来决定下面出不出那排应用图标。
+     * 平板空间不足时预览也会横排，但只有点过「分享」才允许勾选。
+     * 单张没有可挑的，这一步只用来决定下面出不出那排应用图标。
      */
     var expanded by remember(savedItems) { mutableStateOf(false) }
     // 勾了哪几张。存地址而不是文件名：分享要的就是地址，而且同一批里文件名还可能撞。
@@ -322,7 +359,7 @@ fun TransferSheet(
                 // 放不下时能竖着滚：滚到顶再往下拖、往上推还没到最高一档时，拖的是面板（见 MochiSheet）
                 .verticalScroll(rememberScrollState())
                 // 顶部留白统一由这一层给：header 下沿到状态区总共 16dp，里面不再叠第二层 padding
-                .padding(top = 16.dp, bottom = SHEET_CONTENT_INSET),
+                .padding(top = SHEET_CONTENT_TOP, bottom = SHEET_CONTENT_INSET),
         ) {
             // 取景框和状态内容是两块完全不同的东西，硬切太突然。
             // 这里用纯淡入淡出（blur = 0、scale = 1）：相机是 AndroidView，Compose 的模糊对它不生效，
@@ -335,59 +372,32 @@ fun TransferSheet(
                 if (scan) {
                     // 取景框自己不带容器（原来直接摆在面板的 Column 里），这里给它垫一个
                     Column(Modifier.fillMaxWidth()) {
-                        // 取景框自己带留白（方框居中），不再额外缩进
+                        // 只给方框限宽，提示和错误文案继续使用整行。
                         ScanBody(
+                            maxFrameSide = scanFrameLimit(),
                             onScanned = onScanned,
                             zoomPreset = zoomPreset,
                         )
                     }
                 } else {
-                    // 状态、相片堆、按钮共用一个容器。
-                    // 顶部不额外留白：header 自己已经带了一段内缩，状态区直接接在它下面
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    TransferDetails(
+                        state = state,
+                        bodyHeight = previewBodyHeight(),
+                        selecting = expanded && !single,
+                        selection = {
+                            MediaStrip(
+                                items = savedItems,
+                                selected = selected,
+                                onToggle = { item ->
+                                    selected = if (item.uri in selected) {
+                                        selected - item.uri
+                                    } else {
+                                        selected + item.uri
+                                    }
+                                },
+                            )
+                        },
                     ) {
-                        StatusBlock(state)
-
-                        if (session != null) {
-                            // 什么时候摊开成横滑列表：点了分享，而且不止一张。
-                            // 单张没得挑，摆正居中就是它，摊成列表反而显得空
-                            val strip = expanded && !single
-
-                            // 摊开这一下要有过渡：扇形是一沓斜着的照片，列表是一排横着的卡片，
-                            // 高度差得多，硬换会跳一下。这里用默认的模糊替换（不是相机那段
-                            // 特意关掉模糊的 [SheetFade]）：两边都是纯 Compose 内容，
-                            // 糊一下再清晰起来，和按钮换成图标行是同一种手感
-                            MochiBlurCrossfade(
-                                targetState = strip,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) { asStrip ->
-                                if (asStrip) {
-                                    MediaStrip(
-                                        items = savedItems,
-                                        selected = selected,
-                                        onToggle = { item ->
-                                            selected = if (item.uri in selected) {
-                                                selected - item.uri
-                                            } else {
-                                                selected + item.uri
-                                            }
-                                        },
-                                    )
-                                } else {
-                                    // 默认就是这一沓：一眼看出这一批有几张、都长什么样。
-                                    // 还在传的时候也从这儿看进度。
-                                    // 左右各让一点：扇形是按「可用宽度的一半」算卡片大小的，
-                                    // 不留白的话会跟着面板宽度一起变胖
-                                    MediaFan(
-                                        items = session.items,
-                                        modifier = Modifier.padding(horizontal = SHEET_CONTENT_INSET),
-                                    )
-                                }
-                            }
-                        }
-
                         SheetActions(
                             state = state,
                             shareMode = shareMode,
@@ -403,6 +413,78 @@ fun TransferSheet(
                     }
                 }
             }
+        }
+    }
+}
+
+/** 用最大窗口的短边识别平板，分屏只改变可用高度，不把平板误判为手机。 */
+@Composable
+private fun previewBodyHeight(): Dp {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val window = LocalWindowInfo.current.containerDpSize
+    val tablet = remember(context, density, window) {
+        val bounds = context.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
+        with(density) { minOf(bounds.width(), bounds.height()).toDp() >= 600.dp }
+    }
+    if (!tablet) return Dp.Infinity
+    val navigation = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    return mediumBodyHeight(window.height, navigation)
+}
+
+/** 预览使用远端内容，只有主动进入分享选图时才换成可勾选的本地文件。 */
+@Composable
+internal fun TransferDetails(
+    state: TransferUiState,
+    bodyHeight: Dp,
+    selecting: Boolean,
+    selection: @Composable () -> Unit,
+    actions: @Composable () -> Unit,
+) {
+    val session = state.session
+    val preview: @Composable () -> Unit = {
+        if (session != null) {
+            MochiBlurCrossfade(targetState = selecting, modifier = Modifier.fillMaxWidth()) { picking ->
+                if (picking) selection() else MediaPreview(session.items, allowRow = bodyHeight != Dp.Infinity)
+            }
+        }
+    }
+
+    val gap = 16.dp
+    if (bodyHeight == Dp.Infinity || session == null) {
+        // 手机继续按原来的自然高度排版，不限制扇形预览。
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(gap)) {
+            StatusBlock(state)
+            preview()
+            actions()
+        }
+        return
+    }
+
+    // 先量状态和操作区，进度圈、换行的错误说明和分享按钮都按实际高度扣除。
+    // 外层可以滚动，只有中间的预览需要知道半屏剩多少空间。一次测量完成，避免先画扇形再跳成横排。
+    Layout(
+        modifier = Modifier.fillMaxWidth(),
+        content = {
+            Box { StatusBlock(state) }
+            Box { preview() }
+            Box { actions() }
+        },
+    ) { children, constraints ->
+        val status = children[0].measure(constraints)
+        val buttons = children[2].measure(constraints)
+        val spacing = gap.roundToPx()
+        val bottomGap = if (buttons.height > 0) spacing else 0
+        val remaining = bodyHeight.roundToPx() - status.height - buttons.height - spacing - bottomGap
+        // 即使极矮分屏也保留一行卡片，放不下的操作仍可随面板上拉查看。
+        val rowHeight = (STRIP_CARD_WIDTH / SCREENSHOT_ASPECT).roundToPx()
+        val media = children[1].measure(constraints.copy(maxHeight = maxOf(remaining, rowHeight)))
+        val mediaTop = status.height + spacing
+        val buttonsTop = mediaTop + media.height + bottomGap
+        layout(constraints.maxWidth, buttonsTop + buttons.height) {
+            status.placeRelative(0, 0)
+            media.placeRelative(0, mediaTop)
+            buttons.placeRelative(0, buttonsTop)
         }
     }
 }
@@ -701,6 +783,20 @@ private fun MediaStrip(
     selected: Set<Uri>,
     onToggle: (SavedMedia) -> Unit,
 ) {
+    MediaRow(centered = false) {
+        items.forEach { item ->
+            MediaStripCard(
+                item = item,
+                checked = item.uri in selected,
+                onClick = { onToggle(item) },
+            )
+        }
+    }
+}
+
+/** 平板预览和分享选图共用滚动、边缘渐隐与间距。预览不足一行时居中，选图保持靠左。 */
+@Composable
+private fun MediaRow(centered: Boolean, content: @Composable () -> Unit) {
     val scroll = rememberScrollState()
     Row(
         Modifier
@@ -710,15 +806,12 @@ private fun MediaStrip(
             // 留白写在滚动区里面：滑到头时卡片能一直滑到面板边缘，不会在留白处被硬切一刀
             .horizontalScroll(scroll)
             .padding(horizontal = SHEET_CONTENT_INSET),
-        horizontalArrangement = Arrangement.spacedBy(STRIP_CARD_GAP),
+        horizontalArrangement = Arrangement.spacedBy(
+            STRIP_CARD_GAP,
+            if (centered) Alignment.CenterHorizontally else Alignment.Start,
+        ),
     ) {
-        items.forEach { item ->
-            MediaStripCard(
-                item = item,
-                checked = item.uri in selected,
-                onClick = { onToggle(item) },
-            )
-        }
+        content()
     }
 }
 
@@ -836,22 +929,22 @@ private fun VideoBadge(modifier: Modifier = Modifier) {
 }
 
 /**
- * 本次内容的扇形相片堆。
+ * 本次内容的预览。手机传入的高度不受限，平板则在半屏装不下扇形时改成可横滑的一行。
  *
  * 一眼就能看出「这一批有几张、都长什么样」，比一行行缩略图格子更有「刚传完一沓照片」的感觉。
  * 最多摊 [FAN_MAX] 张，多出来的在最后一张上挂一个「+N」。
  */
 @Composable
-private fun MediaFan(items: List<SwitchMediaItem>, modifier: Modifier = Modifier) {
+private fun MediaPreview(items: List<SwitchMediaItem>, allowRow: Boolean) {
     if (items.isEmpty()) return
     val shown = items.take(FAN_MAX)
     // 用 mochi 的连续曲率圆角（G2）而不是 RoundedCornerShape：圆弧和直边相接的地方曲率是跳变的，
     // 小尺寸卡片上那四个角会显得「有点方」；连续曲率是顺着过去的，缩略图看着更软
     val shape = MochiRoundedRectangle(14.dp)
 
-    BoxWithConstraints(modifier.fillMaxWidth()) {
-        // 卡片别太大：半屏面板里它上面是状态、下面是按钮，都要留得住
-        val cardWidth = maxWidth * 0.52f
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // 扇形按扣掉两侧边距后的宽度计算，横排则保留整行滚动范围。
+        val cardWidth = (maxWidth - SHEET_CONTENT_INSET * 2) * 0.52f
         val cardHeight = cardWidth / SCREENSHOT_ASPECT
         // 只有一张时摆正居中：扇形是给多张用的，一张还歪着反而像手抖
         val single = shown.size == 1
@@ -859,6 +952,24 @@ private fun MediaFan(items: List<SwitchMediaItem>, modifier: Modifier = Modifier
         // 单张不旋转，就没有这条斜边要补 —— 以前两种情况统一加，单张便凭空多出上下各一截空白，
         // 图片区比实际照片高出一大块，把下面的分享栏往下顶，看着就像要出屏
         val fanHeight = if (single) cardHeight else cardHeight + cardWidth * 0.26f
+
+        if (allowRow && fanHeight > maxHeight) {
+            // 下载过程中还没有本地文件，沿用扇形里的远端缩略图和视频封面，不显示勾选框。
+            // 横排可以滑到后面的图片，不再截断为前四张或叠加「+N」。
+            MediaRow(centered = true) {
+                items.forEach { item ->
+                    Box(
+                        Modifier
+                            .size(STRIP_CARD_WIDTH, STRIP_CARD_WIDTH / SCREENSHOT_ASPECT)
+                            .clip(shape)
+                            .background(MochiTheme.colorScheme.surfaceContainerHigh),
+                    ) {
+                        PhotoContent(item, shape)
+                    }
+                }
+            }
+            return@BoxWithConstraints
+        }
 
         val count = shown.size
         // 这一撮里最大的倾角：换算「越歪越往下压」时当分母。

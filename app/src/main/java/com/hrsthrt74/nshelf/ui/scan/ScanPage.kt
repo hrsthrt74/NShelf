@@ -53,11 +53,12 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -137,6 +138,8 @@ import kotlin.math.sin
  */
 @Composable
 fun ScanBody(
+    /** 半屏面板能容纳的最大正方形边长，包含两圈描边。 */
+    maxFrameSide: Dp,
     /** 取景框用哪套缩放档位；设置 → 传输里换预设时，这里会跟着换档 */
     zoomPreset: ViewfinderZoomPreset,
     onScanned: (WifiCredentials) -> Unit,
@@ -225,13 +228,14 @@ fun ScanBody(
     val frameShadow = MochiTheme.shadows.raised
 
     // 相机区域
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        // 保留两侧各 12.5% 的基本留白。半屏高度不足时等量加大左右边距，预览仍为正方形。
+        // 尚未授权时要给图标、按钮和它们的间距留够高度，极矮分屏可上拉面板操作。
+        val limit = if (hasCamera) maxFrameSide else maxFrameSide.coerceAtLeast(128.dp)
+        val side = minOf(maxWidth * 0.75f, limit)
         Box(
             Modifier
-                // 取景框占面板宽度的比例：0.75 比原来的 0.8 略小一圈，
-                // 半屏面板里上下还能留出标题和提示的位置，不至于顶满
-                .fillMaxWidth(0.75f)
-                .aspectRatio(1f)
+                .size(side)
                 // 只有拿到相机权限才画这圈框：没权限时这儿是一张「授予权限」的卡片，
                 // 套个镜头框反而像是相机已经开着了
                 .then(

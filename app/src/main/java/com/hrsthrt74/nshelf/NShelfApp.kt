@@ -546,27 +546,26 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                                 )
                             }
 
-                            // 底栏背景渐变：上透下不透，颜色跟顶栏同款（都是页面底色 groupedBackground）。
-                            // MochiTabScaffold 里 content 先画、标签栏后画，渐变写在 content 内，自然落在标签栏下面；
-                            // 内容滚到底栏后面时被这层渐变柔和盖住，不会在胶囊边缘硬切。
-                            val bottomFade = MochiDefaults.groupedBackground()
-                            Box(
-                                Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .fillMaxWidth()
-                                    // 高度覆盖标签栏那一条，并往上多延伸一截专门做渐隐
-                                    .height(MochiTabScaffoldDefaults.contentBottomPadding() + 16.dp)
-                                    .drawBehind {
-                                        // 顶部全透明 → 底部实色；只变 alpha、色相恒为页面底色，避免半透明处发灰
-                                        drawRect(
-                                            Brush.verticalGradient(
-                                                colors = listOf(bottomFade.copy(alpha = 0f), bottomFade),
-                                                startY = 0f,
-                                                endY = size.height,
-                                            ),
-                                        )
-                                    }
-                            )
+                            // 只有图库会滚到标签栏背后。传输页已避开标签栏，再叠渐变会淡化横屏插图和按钮下沿。
+                            if (page == 1) {
+                                val bottomFade = MochiDefaults.groupedBackground()
+                                Box(
+                                    Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                        // 高度覆盖标签栏那一条，并往上多延伸一截专门做渐隐
+                                        .height(MochiTabScaffoldDefaults.contentBottomPadding() + 16.dp)
+                                        .drawBehind {
+                                            drawRect(
+                                                Brush.verticalGradient(
+                                                    colors = listOf(bottomFade.copy(alpha = 0f), bottomFade),
+                                                    startY = 0f,
+                                                    endY = size.height,
+                                                ),
+                                            )
+                                        }
+                                )
+                            }
                         }
                         }
 
