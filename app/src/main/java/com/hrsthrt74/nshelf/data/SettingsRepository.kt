@@ -165,8 +165,11 @@ data class AppSettings(
     val transferCount: Int = 0,
 )
 
-/** 图库网格列数的可选档位。 */
-val GALLERY_COLUMN_RANGE = 1..3
+/** 存储兼容两类设备的全部档位。换屏或恢复备份时只限制显示值，保留原来的选择。 */
+internal val STORED_GALLERY_COLUMN_RANGE = 1..4
+
+/** 设置选项和双指缩放共用同一组档位，两种设备默认都显示 2 列。 */
+internal fun galleryColumnRange(isTablet: Boolean): IntRange = if (isTablet) 2..4 else 1..3
 
 /**
  * 整体外观。
@@ -320,7 +323,7 @@ class SettingsRepository(private val context: Context) {
                 // 夹一下范围：万一以后改了档位，旧值也不会把网格撑成 0 列或 7 列
                 galleryShelfMode = prefs[Keys.GalleryShelfMode] ?: DEFAULT_GALLERY_SHELF_MODE,
                 galleryColumns = (prefs[Keys.GalleryColumns] ?: DEFAULT_GALLERY_COLUMNS)
-                    .coerceIn(GALLERY_COLUMN_RANGE),
+                    .coerceIn(STORED_GALLERY_COLUMN_RANGE),
                 // 默认关：分组会打断按时间浏览，用户自己开
                 galleryGroupByApp = prefs[Keys.GalleryGroupByApp] ?: false,
                 // 默认按拍摄时间：和主机相册的顺序一致；存的值不认识就退回默认
@@ -395,7 +398,7 @@ class SettingsRepository(private val context: Context) {
 
     /** 设置页和图库手势都写入原有的列数键，升级后沿用之前的选择。 */
     suspend fun setGalleryColumns(columns: Int) = write { prefs ->
-        prefs[Keys.GalleryColumns] = columns.coerceIn(GALLERY_COLUMN_RANGE)
+        prefs[Keys.GalleryColumns] = columns.coerceIn(STORED_GALLERY_COLUMN_RANGE)
     }
 
     /** 记住「图库是否按软件分组」：三点菜单里那一项是开关，改一次写一次。 */

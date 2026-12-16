@@ -277,7 +277,7 @@ class GalleryShelfTest {
                     mediaFilter = MediaFilter.All, onSelectMediaFilter = {},
                     groupByApp = true, onToggleGroupByApp = {},
                     sortOrder = sort, onSelectSort = { sort = it },
-                    groups = emptyList(), loading = false, columns = 2, onStepColumns = {},
+                    groups = emptyList(), loading = false, preferredColumns = 2, onColumnsChange = {},
                     preview = preview, showHistoricalMedia = false,
                     editing = false, selectedUris = emptyList(),
                     onEnterEdit = {}, onToggleSelect = {}, onExitEdit = {},

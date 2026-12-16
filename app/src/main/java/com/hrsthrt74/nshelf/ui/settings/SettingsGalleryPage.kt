@@ -26,10 +26,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import com.hrsthrt74.nshelf.data.AppSettings
 import com.hrsthrt74.nshelf.data.DuplicateCleaner
-import com.hrsthrt74.nshelf.data.GALLERY_COLUMN_RANGE
 import com.hrsthrt74.nshelf.data.GameNameLanguage
 import com.hrsthrt74.nshelf.data.PreviewSwipeUpPanel
 import com.hrsthrt74.nshelf.data.ShareMode
+import com.hrsthrt74.nshelf.data.galleryColumnRange
+import com.hrsthrt74.nshelf.ui.rememberIsTablet
 import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.MochiSwitch
 import ui.feice.mochi.list.MochiListRow
@@ -52,8 +53,9 @@ internal fun GalleryPage(
     onMuteVideo: (Boolean) -> Unit,
     onCleanDuplicates: suspend () -> DuplicateCleaner.Result,
 ) {
+    // 旧版平板可能保存了 1 列，设置里要选中图库实际显示的 2 列。
+    val columnRange = galleryColumnRange(rememberIsTablet())
     SettingsPageColumn {
-        // 把浏览方式和密度放在一起。列数从原有范围生成，和图库双指缩放保持一致。
         SettingsSection(
             title = "显示",
             footer = "展示架模式下，左右滑动卡带盒就能切换游戏筛选。",
@@ -67,8 +69,8 @@ internal fun GalleryPage(
                 ),
                 ToggleRow(
                     label = "网格列数",
-                    options = GALLERY_COLUMN_RANGE.map { "$it 列" to it },
-                    value = settings.galleryColumns,
+                    options = columnRange.map { "$it 列" to it },
+                    value = settings.galleryColumns.coerceIn(columnRange),
                     onChange = onGalleryColumns,
                 ),
             )

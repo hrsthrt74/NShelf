@@ -20,7 +20,6 @@ package com.hrsthrt74.nshelf.ui.transfer
 
 import android.net.Uri
 import android.util.Size
-import android.view.WindowManager
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -72,7 +71,9 @@ import com.hrsthrt74.nshelf.data.VideoPoster
 import com.hrsthrt74.nshelf.data.ViewfinderZoomPreset
 import com.hrsthrt74.nshelf.data.WifiCredentials
 import com.hrsthrt74.nshelf.data.decodeUri
+import com.hrsthrt74.nshelf.ui.rememberIsTablet
 import com.hrsthrt74.nshelf.ui.scan.ScanBody
+import com.hrsthrt74.nshelf.ui.sheetContentWidth
 import com.hrsthrt74.nshelf.ui.share.ShareApp
 import com.hrsthrt74.nshelf.ui.share.ShareEntry
 import com.hrsthrt74.nshelf.ui.share.ShareTargetsRow
@@ -161,7 +162,7 @@ private val PosterFade = MochiBlurTransition(blur = 0.dp, scale = 1f)
  * 副作用是正文被整块测成「面板宽 − 两侧内缩」，横滑列表的滚动视口也跟着缩在里头 ——
  * 滑到边上会停在一块留白上，两端的渐隐也落在半空。
  *
- * 传输面板的正文要摆两条横滑列表，视口必须贴着面板两边，所以这里不用 MochiSheetContent，
+ * 传输面板的正文要摆两条横滑列表，视口必须贴着正文两边，所以这里不用 MochiSheetContent，
  * 自己排：左右留白由每块内容自己加，横滑列表那两块不加（它们自己把留白写进滚动区里）。
  * 20dp 是这类面板正文的常规留白，和顶栏那两颗按钮的视觉重心对得上。
  */
@@ -341,6 +342,7 @@ fun TransferSheet(
 
     MochiSheet(sheet, onDismiss = onDismissed) {
         MochiSheetHeader(
+            modifier = Modifier.sheetContentWidth(),
             title = if (scanning) "扫码连接" else "传输",
             navigationIcon = {
                 MochiBarIconButton(onClick = { sheet.hide() }) {
@@ -351,13 +353,13 @@ fun TransferSheet(
         )
         // 正文自己排，不用 MochiSheetContent：它会把整块内容测成「面板宽 − 两侧内缩」，
         // 横滑列表的滚动视口跟着缩在里头，滑到边上会停在一块留白上（见 [SHEET_CONTENT_INSET]）。
-        // 这里铺满面板宽，左右的留白交给每块内容自己加 —— 横滑那两块把留白写进滚动区里，
-        // 于是能一直滑到面板边缘
+        // 平板上把横滑视口和顶栏一起居中，列表自己的留白仍放在横滑区里。
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 // 放不下时能竖着滚：滚到顶再往下拖、往上推还没到最高一档时，拖的是面板（见 MochiSheet）
                 .verticalScroll(rememberScrollState())
+                .sheetContentWidth()
                 // 顶部留白统一由这一层给：header 下沿到状态区总共 16dp，里面不再叠第二层 padding
                 .padding(top = SHEET_CONTENT_TOP, bottom = SHEET_CONTENT_INSET),
         ) {
@@ -420,14 +422,8 @@ fun TransferSheet(
 /** 用最大窗口的短边识别平板，分屏只改变可用高度，不把平板误判为手机。 */
 @Composable
 private fun previewBodyHeight(): Dp {
-    val context = LocalContext.current
-    val density = LocalDensity.current
+    if (!rememberIsTablet()) return Dp.Infinity
     val window = LocalWindowInfo.current.containerDpSize
-    val tablet = remember(context, density, window) {
-        val bounds = context.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
-        with(density) { minOf(bounds.width(), bounds.height()).toDp() >= 600.dp }
-    }
-    if (!tablet) return Dp.Infinity
     val navigation = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     return mediumBodyHeight(window.height, navigation)
 }

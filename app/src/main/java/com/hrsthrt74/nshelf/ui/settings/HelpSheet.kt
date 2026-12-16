@@ -46,6 +46,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hrsthrt74.nshelf.R
+import com.hrsthrt74.nshelf.ui.sheetContentWidth
 import ui.feice.mochi.basic.MochiBarIconButton
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.MochiSheet
@@ -73,6 +74,7 @@ fun HelpSheet(
 ) {
     MochiSheet(sheet) {
         MochiSheetHeader(
+            modifier = Modifier.sheetContentWidth(),
             title = "如何发送截图",
             navigationIcon = {
                 MochiBarIconButton(onClick = { sheet.hide() }) {
@@ -119,6 +121,7 @@ internal fun HelpContent(
             Modifier
                 .fillMaxSize()
                 .verticalScroll(scroll)
+                .sheetContentWidth()
                 // 左右和设置页的卡片外边距一致
                 .padding(horizontal = 16.dp)
                 .padding(top = 16.dp, bottom = bottomPadding),

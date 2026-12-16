@@ -533,8 +533,8 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                                     // 分组：空列表 = 不分段（没开开关，或者筛到了某一组）
                                     groups = gallery.groups,
                                     loading = gallery.loading,
-                                    columns = gallery.columns,
-                                    onStepColumns = gallery::stepColumns,
+                                    preferredColumns = gallery.columns,
+                                    onColumnsChange = gallery::setColumnCount,
                                     preview = preview,
                                     showHistoricalMedia = settings.showHistoricalMedia,
                                     // ---------- 编辑态（长按多选）----------

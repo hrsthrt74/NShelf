@@ -31,12 +31,12 @@ import androidx.lifecycle.viewModelScope
 import com.hrsthrt74.nshelf.data.CaptureId
 import com.hrsthrt74.nshelf.data.DEFAULT_GALLERY_COLUMNS
 import com.hrsthrt74.nshelf.data.DEFAULT_GALLERY_SHELF_MODE
-import com.hrsthrt74.nshelf.data.GALLERY_COLUMN_RANGE
 import com.hrsthrt74.nshelf.data.GalleryItem
 import com.hrsthrt74.nshelf.data.GalleryRepository
 import com.hrsthrt74.nshelf.data.GallerySortOrder
 import com.hrsthrt74.nshelf.data.GameCatalog
 import com.hrsthrt74.nshelf.data.GameNameLanguage
+import com.hrsthrt74.nshelf.data.STORED_GALLERY_COLUMN_RANGE
 import com.hrsthrt74.nshelf.data.SettingsRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -117,7 +117,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         private set
 
     /**
-     * 网格列数：双指缩放切换，1 列（大图）~ 3 列（密集），默认 2 列。
+     * 用户选择的列数，默认 2 列。页面按当前屏幕限制显示范围，换屏时保留这份偏好。
      *
      * 启动时从设置里读一次，之后本地这份就是真相：切列数立即生效，再异步写回 DataStore。
      */
@@ -290,18 +290,11 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     /**
-     * 双指缩放切一档：delta 为 -1（放大）或 +1（缩小），到两端就停住不再写盘。
-     */
-    fun stepColumns(delta: Int) {
-        setColumnCount(columns + delta)
-    }
-
-    /**
-     * 设置页直接选某一档列数，双指缩放也通过这里写回。
-     * 越界或者没变化就直接返回，不写盘。
+     * 设置页和双指缩放都传最终选中的列数。旧偏好可能和屏幕上显示的列数不同，
+     * 例如平板把旧的 1 列显示成 2 列，此时捏合一档应直接保存 3 列。
      */
     fun setColumnCount(count: Int) {
-        val next = count.coerceIn(GALLERY_COLUMN_RANGE)
+        val next = count.coerceIn(STORED_GALLERY_COLUMN_RANGE)
         if (next == columns) return
         // 先改本地再写盘：等 DataStore 落完再动 UI，双指切换会顿一下
         columns = next

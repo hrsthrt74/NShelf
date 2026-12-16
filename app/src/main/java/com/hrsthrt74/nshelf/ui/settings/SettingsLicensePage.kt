@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.hrsthrt74.nshelf.ui.sheetContentWidth
 import com.mikepenz.aboutlibraries.Libs
 import com.mikepenz.aboutlibraries.entity.Library
 import com.mikepenz.aboutlibraries.util.withContext
@@ -96,7 +97,8 @@ internal fun LicensePage() {
     Box(Modifier.fillMaxSize().mochiScrollFadeMask(listState)) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
+            // 许可页用独立的懒列表，和普通设置页共用正文宽度。
+            modifier = Modifier.fillMaxSize().sheetContentWidth(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 24.dp),
         ) {
             // 数据来源卡：上面这张清单是「代码依赖」，这一张是「数据依赖」，出处不同所以分开。

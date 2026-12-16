@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -46,14 +47,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,12 +87,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hrsthrt74.nshelf.R
-import com.hrsthrt74.nshelf.data.GALLERY_COLUMN_RANGE
 import com.hrsthrt74.nshelf.data.GalleryImageCache
 import com.hrsthrt74.nshelf.data.GalleryItem
 import com.hrsthrt74.nshelf.data.GallerySortOrder
 import com.hrsthrt74.nshelf.data.GameIconLoader
 import com.hrsthrt74.nshelf.data.decodeUri
+import com.hrsthrt74.nshelf.data.galleryColumnRange
+import com.hrsthrt74.nshelf.ui.rememberIsTablet
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.Dispatchers
@@ -154,8 +156,8 @@ internal fun GalleryPage(
      */
     groups: List<GalleryGroup>,
     loading: Boolean,
-    columns: Int,
-    onStepColumns: (Int) -> Unit,
+    preferredColumns: Int,
+    onColumnsChange: (Int) -> Unit,
     /** 网格和预览共享当前页及可见图片的位置，翻页后返回也能找到对应的格子。 */
     preview: GalleryPreviewState,
     /** 设置里「显示以前的图片」是不是开着：只用来决定空状态里要不要提一句怎么找回旧文件 */
@@ -172,10 +174,12 @@ internal fun GalleryPage(
     /** 退出编辑态（「完成」按钮 / 返回键） */
     onExitEdit: () -> Unit,
 ) {
-    val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    // 横屏大图会临时隐藏状态栏。底下的图库始终给它留位，避免开合时整张网格上下移动，
+    // 也让缩回动画在最后一帧仍能对准同一个格子。
+    @OptIn(ExperimentalLayoutApi::class)
+    val topInset = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
     val scrollState = rememberScrollState()
     val edgeProgress = MochiScrollEdgeDefaults.progress(scrollState)
-    val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
     MochiTabReselectHandler { scrollState.animateScrollTo(0) }
@@ -217,27 +221,32 @@ internal fun GalleryPage(
     }
 
     // ---------- 列数形变状态 ----------
+    // 当前小窗宽度只影响格子的尺寸。旧偏好越界时，从实际显示的档位开始缩放。
+    val columnRange = galleryColumnRange(rememberIsTablet())
+    val columns = preferredColumns.coerceIn(columnRange)
+    // 折叠屏切换档位范围时，取消旧布局的收尾动画，避免它在新屏幕上提交旧档位。
+    val scope = key(columnRange) { rememberCoroutineScope() }
     // progress：0 = 完全是 liveColumns 列的布局，1 = 完全是目标列数的布局。
     // 手指在动的时候直接 snapTo 跟着走，松手再补完或弹回。
-    val morph = remember { Animatable(0f) }
+    val morph = remember(columnRange) { Animatable(0f) }
     // -1 = 正在往「少一列」变（手指张开），+1 = 往「多一列」变（手指捏合），0 = 没方向
-    var direction by remember { mutableIntStateOf(0) }
+    var direction by remember(columnRange) { mutableIntStateOf(0) }
     // 形变是围绕「屏幕中心那一项」做的，提交那一刻滚动位置要挪同样的像素数，
     // 内容才不会弹回按旧行高算出来的位置。网格每帧把它报上来（见 MorphingGrid 的 onCenterShift）
     var centerShift by remember { mutableIntStateOf(0) }
 
     // ---------- 一次手势连续跨多档 ----------
     // 手势进行中，当前列数先在本地推进（gestureColumns），不立刻写回设置：
-    // 中间经过的档位用形变 + 滚动补偿直接落到画面上，松手时再把「起点 → 终点」的净变化一次提交。
-    var gestureActive by remember { mutableStateOf(false) }
-    // 手势开始时的列数，松手提交时用来算净变化量
+    // 中间经过的档位用形变 + 滚动补偿直接落到画面上，松手时再提交最终列数。
+    var gestureActive by remember(columnRange) { mutableStateOf(false) }
+    // 手势开始时的列数，用来计算连续缩放的位置
     var gestureBaseColumns by remember { mutableIntStateOf(columns) }
     // 手势中的本地基准列数（跨过中间档位时提前前进）
     var gestureColumns by remember { mutableIntStateOf(columns) }
     // 渲染用的当前列数：手势中跟着本地基准走，平时就是父层传进来的列数
     val liveColumns = if (gestureActive) gestureColumns else columns
     // 双指缩放可以连续跨档，目标列数最多到范围端点
-    val toColumns = (liveColumns + direction).coerceIn(GALLERY_COLUMN_RANGE)
+    val toColumns = (liveColumns + direction).coerceIn(columnRange)
 
     // 触感：每跨一档的确认感都提前到「手指还在屏幕上」的时候给（见 handlePinch），
     // 跨到下一档或松手时复位
@@ -246,11 +255,11 @@ internal fun GalleryPage(
 
     // 手势进度：正数 = 张开（想看更大 → 少一列），负数 = 捏合（多一列）。
     // 把带符号进度换算成「连续列坐标」= 起始列数 - signed，每 ±1 走完一档；
-    // 跨过中间档位（列数范围里的 1↔2↔3 的 2）时提前把基准挪过去，手指不松就能继续往下一档走，
+    // 跨过中间档位（手机 2 列、平板 3 列）时提前把基准挪过去，手指不松就能继续往下一档走，
     // 只有走到端点时才允许超过 1 的一点点橡皮筋过冲。
     val handlePinch: (Float) -> Unit = { signed ->
-        val minColumns = GALLERY_COLUMN_RANGE.first
-        val maxColumns = GALLERY_COLUMN_RANGE.last
+        val minColumns = columnRange.first
+        val maxColumns = columnRange.last
         if (!gestureActive) {
             // 第一次收到缩放增量：锁定手势起点
             gestureActive = true
@@ -360,7 +369,7 @@ internal fun GalleryPage(
 
     // 松手：过了一半就补完当前这一档，没过就弹回去。
     // 中途已经跨过的中间档位（gestureColumns 提前前进过的）无论如何都算数，
-    // 最后把「起点 → 终点」的净变化一次提交给 ViewModel。
+    // 最后把实际落到的列数一次提交给 ViewModel。
     // 用弹簧而不是 tween：tween 走匀速加一点缓动，看着很"机械"；
     // 弹簧自带先快后慢 + 轻微过冲，收尾有回弹，跟系统里的手势动画一个味道
     val handlePinchEnd: () -> Unit = {
@@ -370,10 +379,9 @@ internal fun GalleryPage(
             val baseColumns = gestureBaseColumns
             val currentBase = gestureColumns
             val dir = direction
-            val target = (currentBase + dir).coerceIn(GALLERY_COLUMN_RANGE)
+            val target = (currentBase + dir).coerceIn(columnRange)
             val canCommit = dir != 0 && target != currentBase && morph.value >= COMMIT_THRESHOLD
             val finalColumns = if (canCommit) target else currentBase
-            val delta = finalColumns - baseColumns
             // 提交这一档时要用「当前这一对布局」的锚点补偿量
             val shift = if (canCommit) centerShift else 0
             scope.launch {
@@ -387,7 +395,7 @@ internal fun GalleryPage(
                 direction = 0
                 gestureActive = false
                 gestureColumns = finalColumns
-                if (delta != 0) onStepColumns(delta)
+                if (finalColumns != baseColumns) onColumnsChange(finalColumns)
                 // 形变以屏幕中心为锚，滚动位置得跟着挪同样的量。
                 // 放在进度归零之前：两者同一帧生效，画面不会先跳一下再被人拽回去
                 if (shift != 0) scrollState.scrollTo(scrollState.value + shift)
@@ -396,7 +404,7 @@ internal fun GalleryPage(
         }
     }
 
-    val pinchModifier = pinchMorphModifier(onPinch = handlePinch, onEnd = handlePinchEnd)
+    val pinchModifier = pinchMorphModifier(columnRange, onPinch = handlePinch, onEnd = handlePinchEnd)
 
     // 编辑态下双指缩放整条停用：手指在多选时本来就是在「点选 / 拖动」，再让网格跟着捏合形变，
     // 格子会一边跑一边被勾，误触得厉害。所以编辑态干脆不挂这个手势修饰符（单指点击、滚动照旧）
@@ -603,6 +611,7 @@ internal fun GalleryPage(
         // 筛选 / 更多那两颗按钮在编辑态整个不出现 —— 多选的时候换筛选会让「已选中的那几张」
         // 一夜之间从网格里消失（它们属于被筛掉的那一组），底栏却还摆着「删除 n 项」，很容易删错。
         GalleryTitleBar(
+            topInset = topInset,
             title = if (editing) "已选择 ${selectedUris.size} 项" else titles.first,
             subtitle = if (editing) null else titles.second,
             backgroundProgress = edgeProgress,
@@ -758,19 +767,20 @@ internal fun GalleryPage(
  * - 一次手势可以连续跨多档：跨过中间档位时由调用方（handlePinch）提前推进基准，
  *   手指不松就能接着往下一档走；只有走到列数范围端点时，进度才允许超过 1
  *   （最多 [MAX_PINCH]）画成轻微的橡皮筋过冲。
- * - 累计值限制在 [MAX_GESTURE_PINCH] 内：覆盖全部列数跨度，再留出端点处的橡皮筋余量。
  * - 一次手势里只要出现过两指，就一直吃到手指全部松开，避免松掉一根手指后
  *   剩下那根被网格当成拖动，画面乱跳。
  */
 @Composable
-private fun pinchMorphModifier(onPinch: (Float) -> Unit, onEnd: () -> Unit): Modifier {
-    // pointerInput(Unit) 的协程体只启动一次，捕获的 lambda 不会跟着重组更新，
+private fun pinchMorphModifier(columnRange: IntRange, onPinch: (Float) -> Unit, onEnd: () -> Unit): Modifier {
+    // 仅在档位范围变化时重启手势监听。切列过程中的普通重组只更新回调，
     // 所以包一层 rememberUpdatedState，保证拿到的永远是最新回调（也就读得到最新列数）
     val latestPinch by rememberUpdatedState(onPinch)
     val latestEnd by rememberUpdatedState(onEnd)
 
-    return remember {
-        Modifier.pointerInput(Unit) {
+    return remember(columnRange) {
+        // 一次手势可以跨完当前设备的所有档位，端点再留一点橡皮筋余量。
+        val maxPinch = (columnRange.last - columnRange.first) + (MAX_PINCH - 1f)
+        Modifier.pointerInput(columnRange) {
             awaitEachGesture {
                 // 第一根手指按下；不抢消费权，只是等手势开始
                 awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -790,8 +800,7 @@ private fun pinchMorphModifier(onPinch: (Float) -> Unit, onEnd: () -> Unit): Mod
                             accumulated *= zoom
                             // 不封顶在 1：端点处的多出来的部分交给网格画成过冲；
                             // 中间档位跨满 1 后由 handlePinch 推进基准继续往下一档走
-                            val signed = (ln(accumulated) / LN_PINCH_STEP)
-                                .coerceIn(-MAX_GESTURE_PINCH, MAX_GESTURE_PINCH)
+                            val signed = (ln(accumulated) / LN_PINCH_STEP).coerceIn(-maxPinch, maxPinch)
                             latestPinch(signed)
                         }
                         // 吃掉事件：既不让列表跟着滚，也不让松手时误触发缩略图点击
@@ -1075,6 +1084,7 @@ private val GRADIENT_EXTENSION = 24.dp
  */
 @Composable
 private fun GalleryTitleBar(
+    topInset: Dp,
     title: String,
     subtitle: String?,
     backgroundProgress: () -> Float,
@@ -1122,7 +1132,7 @@ private fun GalleryTitleBar(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .statusBarsPadding()
+                    .padding(top = topInset)
                     .height(MochiTitleBarDefaults.Height)
                     .padding(horizontal = MochiButtonDefaults.BarHorizontalPadding),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1181,20 +1191,20 @@ private val ICON_SIZE = 20.dp
 
 /**
  * 每档列数的格子间距：列越少格子越大，留白也跟着放宽；
- * 3 列最密，间距收一半，一眼能看出「更紧凑」但又不至于挤成一片。
+ * 3、4 列共用紧凑间距，平板开小窗时也给缩略图留够空间。
  */
 private fun gallerySpacing(columns: Int): Dp = when (columns) {
     1 -> 12.dp
-    3 -> 4.dp
+    3, 4 -> 4.dp
     else -> 8.dp
 }
 
 /**
- * 每档列数的圆角：和间距一起收。3 列时圆角小一号，格子小的时候大圆角会显得发胖。
+ * 每档列数的圆角和间距一起收，3、4 列使用小圆角，避免缩略图边缘裁切过多。
  */
 private fun galleryCorner(columns: Int): Dp = when (columns) {
     1 -> 14.dp
-    3 -> 6.dp
+    3, 4 -> 6.dp
     else -> 10.dp
 }
 
@@ -1440,10 +1450,6 @@ private val LN_PINCH_STEP = ln(PINCH_STEP)
 
 /** 手势进度（单档内）最多报到 1.6：端点处再往上也没有画面可看（网格那边会顶住），免得数值乱飞。 */
 private const val MAX_PINCH = 1.6f
-
-/** 一次手势累计进度的上限：跨完所有列数档位 + 端点处的橡皮筋余量。 */
-private val MAX_GESTURE_PINCH =
-    (GALLERY_COLUMN_RANGE.last - GALLERY_COLUMN_RANGE.first) + (MAX_PINCH - 1f)
 
 /** 松手时走了一半以上就把这一档补完，否则弹回。 */
 private const val COMMIT_THRESHOLD = 0.5f

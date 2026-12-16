@@ -66,6 +66,7 @@ import com.hrsthrt74.nshelf.data.MediaUsage
 import com.hrsthrt74.nshelf.data.PreviewSwipeUpPanel
 import com.hrsthrt74.nshelf.data.ShareMode
 import com.hrsthrt74.nshelf.data.ViewfinderZoomPreset
+import com.hrsthrt74.nshelf.ui.sheetContentWidth
 import ui.feice.mochi.basic.MochiBarIconButton
 import ui.feice.mochi.basic.MochiSheet
 import ui.feice.mochi.basic.MochiSheetHeader
@@ -252,7 +253,7 @@ fun SettingsSheet(
                         )
 
                         // 打赏页：一张赞赏码，内容自己负责居中
-                        SettingsRoute.Donate -> DonateContent(Modifier.fillMaxSize())
+                        SettingsRoute.Donate -> DonateContent(Modifier.fillMaxSize().sheetContentWidth())
 
                         // 开源许可：第三方组件清单（页面结构见 `SettingsLicensePage.kt`）
                         SettingsRoute.License -> LicensePage()
@@ -300,6 +301,7 @@ private fun SettingsHeader(route: String, onLeading: () -> Unit) {
     val root = route == SettingsRoute.Root
     val icon = if (root) "x" else "chevron-left"
     MochiSheetHeader(
+        modifier = Modifier.sheetContentWidth(),
         title = when (route) {
             SettingsRoute.Transfer -> "传输"
             SettingsRoute.Gallery -> "图库"
@@ -476,6 +478,7 @@ internal fun SettingsPageColumn(content: @Composable ColumnScope.() -> Unit) {
             Modifier
                 .fillMaxSize()
                 .verticalScroll(scroll)
+                .sheetContentWidth()
                 // 左右比面板内缩一点，和列表卡片在页面上的边距一致
                 .padding(horizontal = 16.dp)
                 .padding(top = 16.dp, bottom = 24.dp),

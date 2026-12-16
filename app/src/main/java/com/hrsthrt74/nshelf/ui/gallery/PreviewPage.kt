@@ -26,9 +26,14 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.os.CancellationSignal
 import android.provider.MediaStore
 import android.text.format.DateUtils
 import android.text.format.Formatter
+import android.view.WindowInsets.Type
+import android.view.WindowInsetsAnimationControlListener
+import android.view.WindowInsetsAnimationController
+import android.view.WindowInsetsController
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -66,7 +71,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -117,8 +121,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import com.hrsthrt74.nshelf.data.GalleryImageCache
 import com.hrsthrt74.nshelf.data.GalleryItem
 import com.hrsthrt74.nshelf.data.PreviewSwipeUpPanel
@@ -196,7 +198,7 @@ private val DISMISS_FLING_VELOCITY = 900.dp
  * 横屏时顶栏离屏幕上边缘留的那一点空。
  *
  * 竖屏时这条空档由状态栏提供（[MochiTitleBar] 内部就是 `statusBarsPadding()`）；
- * 横屏把状态栏收起来之后（见 [LandscapeStatusBar]）那个 padding 变成 0，
+ * 横屏从第一帧起就按隐藏状态栏排版（见 [LandscapeStatusBar]），如果没有额外间距，
  * 整条栏就贴到屏幕边上了 —— 44dp 的圆按钮上半圈看着像被切掉一块。
  *
  * 直接取和左右边距同一个值（[MochiButtonDefaults.BarHorizontalPadding]）：栏里的内容离四个边一样远，
@@ -309,8 +311,8 @@ internal fun PreviewPage(
     // 但状态栏的隐藏必须在布局之前就定下来（它会改变顶栏拿到的高度），所以得在这儿就算出来
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    // 信息面板要从顶栏下边缘铺到底，得知道顶栏占了多少（状态栏 + 栏本身）
-    val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    // 横屏顶栏固定使用自己的上边距。系统栏的显隐回调可能晚一帧，不让工具栏和面板跟着跳。
+    val topInset = if (isLandscape) 0.dp else WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
     // ---------- 旋转屏幕 ----------
     // 系统那个「自动旋转」开关决定按钮画成什么样子（一把锁，还是带动画方向的手机），
@@ -444,6 +446,9 @@ internal fun PreviewPage(
     var dragJob by remember { mutableStateOf<Job?>(null) }
     // 已经松手并提交关闭：这之后不再接新手势（页面正在缩回去，再拖一次没有意义）
     var dismissing by remember { mutableStateOf(false) }
+    // 返回键、顶栏返回和下滑松手共用这个提交点。退出一开始就让状态栏回来，
+    // 不必等图片落回网格。手势中途取消、只收起分享面板时都不改变状态栏。
+    if (isLandscape && !dismissing) LandscapeStatusBar()
     // 图片和背景各跑一条动画。图片的位置、尺寸、圆角共用同一进度，背景只做一次平滑淡入。
     // 中途返回时从当前进度反向收起，直到图片落回网格才卸载预览、恢复原格子的显示。
     val expansion = remember { Animatable(0f, visibilityThreshold = 0.0005f) }
@@ -566,9 +571,7 @@ internal fun PreviewPage(
         label = "preview-background",
     )
     // 背景变黑后系统栏那一排图标得跟着换浅色，否则浅色主题下直接看不见
-    ImmersiveSystemBars(dark = immersive)
-    // 横屏时状态栏整个收起来：横屏最缺的就是高度，那一条正好是白送的
-    LandscapeStatusBar(hide = isLandscape)
+    ImmersiveSystemBars(dark = immersive && !dismissing)
 
     BoxWithConstraints(
         Modifier
@@ -1270,7 +1273,6 @@ private fun PreviewTitleBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .mochiScrollEdgeFade(MochiDefaults.groupedBackground())
-                .statusBarsPadding()
                 .padding(top = LANDSCAPE_TOP_GAP)
                 .height(MochiTitleBarDefaults.Height)
                 .offset(y = -MochiTitleBarDefaults.ContentLift)
@@ -1307,33 +1309,38 @@ private fun PreviewTitleBar(
 }
 
 /**
- * 横屏时把状态栏收起来。
- *
- * 横屏本来就是「想把画面看大一点」，而横屏最缺的正是高度 —— 状态栏那一条是白送的。
- * 状态栏收起后，[PreviewTitleBar] 的 `statusBarsPadding()` 和图片区用的 topInset 都会归零，
- * 顶栏上方只剩下 [LANDSCAPE_TOP_GAP] 预留的间距。
- *
- * 没有把系统栏设成「永久隐藏」（`BEHAVIOR_SHOW_BARS_BY_SWIPE` 那种）：看时间、看电量还是偶尔要做的事，
- * 手指从顶边往下划一下能临时叫出来，过一会儿自己再缩回去，这个分寸刚好。
- *
- * 转回竖屏、或者离开这一页时必须把状态栏叫回来 —— 否则图库页顶上会光秃秃的。
+ * 横屏大图只接管状态栏。首次打开时系统默认的淡出可能拖到图片展开之后，
+ * 拿到动画控制权就直接完成隐藏，仍保留从顶边下滑临时查看时间的能力。
  */
 @Composable
-private fun LandscapeStatusBar(hide: Boolean) {
+private fun LandscapeStatusBar() {
     val view = LocalView.current
-    DisposableEffect(view, hide) {
-        val controller = view.context.findActivityOrNull()
-            ?.window
-            ?.let { WindowCompat.getInsetsController(it, view) }
-        if (hide && controller != null) {
-            controller.systemBarsBehavior =
-                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            controller.hide(WindowInsetsCompat.Type.statusBars())
-        }
+    DisposableEffect(view) {
+        val bars = view.windowInsetsController ?: return@DisposableEffect onDispose {}
+        val previousBehavior = bars.systemBarsBehavior
+        val request = CancellationSignal()
+        bars.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        bars.controlWindowInsetsAnimation(
+            Type.statusBars(), 0L, null, request,
+            object : WindowInsetsAnimationControlListener {
+                override fun onReady(controller: WindowInsetsAnimationController, types: Int) {
+                    controller.finish(false)
+                }
+
+                override fun onFinished(controller: WindowInsetsAnimationController) = Unit
+
+                override fun onCancelled(controller: WindowInsetsAnimationController?) {
+                    // 分屏或窗口刚获得焦点时，系统可能暂不交出控制权。等取消回调结束再走
+                    // 普通隐藏请求；若这期间已经返回或转回竖屏，就丢弃旧请求。
+                    view.post { if (!request.isCanceled) bars.hide(Type.statusBars()) }
+                }
+            },
+        )
         onDispose {
-            // 新建的组合一挂上就会先 dispose 掉旧的：hide 从 true 变成 false 时，
-            // 这里是「先叫回来」再按新状态什么都不做，同一帧里完成，看不到闪
-            controller?.show(WindowInsetsCompat.Type.statusBars())
+            // 快速返回时先取消尚未就绪的隐藏请求，避免旧回调又把图库的状态栏收起。
+            request.cancel()
+            bars.show(Type.statusBars())
+            bars.systemBarsBehavior = previousBehavior
         }
     }
 }

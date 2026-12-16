@@ -29,6 +29,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.hrsthrt74.nshelf.ui.sheetContentWidth
 import ui.feice.mochi.basic.MochiBarIconButton
 import ui.feice.mochi.basic.MochiSheet
 import ui.feice.mochi.basic.MochiSheetHeader
@@ -139,6 +140,7 @@ private fun HelpCenterHeader(route: String, onLeading: () -> Unit) {
     val root = route == HelpCenterRoute.Root
     val icon = if (root) "x" else "chevron-left"
     MochiSheetHeader(
+        modifier = Modifier.sheetContentWidth(),
         title = when (route) {
             HelpCenterRoute.HowToSend -> "如何发送截图"
             HelpCenterRoute.UploadTrouble -> "无法发送截图"
