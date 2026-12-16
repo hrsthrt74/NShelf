@@ -54,6 +54,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -61,9 +62,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -111,6 +114,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -152,14 +156,19 @@ import ui.feice.mochi.basic.MochiItem
 import ui.feice.mochi.basic.MochiOpenMode
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.effect.content.MochiBlurCrossfade
+import ui.feice.mochi.effect.content.MochiBlurText
 import ui.feice.mochi.effect.content.MochiBlurTransitions
 import ui.feice.mochi.effect.mask.mochiScrollFadeMask
 import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.navigation.MochiBackButton
 import ui.feice.mochi.navigation.MochiTitleBar
 import ui.feice.mochi.navigation.MochiTitleBarDefaults
+import ui.feice.mochi.navigation.mochiScrollEdgeFade
 import ui.feice.mochi.theme.MochiDefaults
+import ui.feice.mochi.theme.MochiMaterialsScope
+import ui.feice.mochi.theme.MochiScrollEdge
 import ui.feice.mochi.theme.MochiTheme
+import ui.feice.mochi.theme.MochiTopBarStyle
 import ui.feice.mochi.utils.rememberMochiHaptics
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -859,24 +868,11 @@ internal fun PreviewPage(
             exit = fadeOut(tween(durationMillis = 160)),
             modifier = Modifier.graphicsLayer { alpha = backgroundAlpha() },
         ) {
-            MochiTitleBar(
+            PreviewTitleBar(
+                isLandscape = isLandscape,
                 title = "${pagerState.currentPage + 1} / ${items.size}",
-                // 横屏时把栏的内容往下推一点：mochi 的栏内边距全靠 statusBarsPadding，
-                // 状态栏一收就归零了，整条栏会贴在屏幕边上（见 LANDSCAPE_TOP_GAP）。
-                //
-                // 底色必须写在 padding **前面**：背景按修饰符链从外往内画，写在前面的
-                // 画的是「含 padding 的整块」，于是从屏幕顶边一路铺到栏底，
-                // 不会在顶上留出一条透出图片的缝。竖屏不给，那段由状态栏自己占
-                modifier = if (isLandscape) {
-                    Modifier
-                        .background(MochiDefaults.groupedBackground())
-                        .padding(top = LANDSCAPE_TOP_GAP)
-                } else {
-                    Modifier
-                },
-                // 副标题不要文件名了，改成这张图的完整时间：文件名在「信息」面板里看得更清楚
                 subtitle = currentItem?.let { formatFullTime(context, it.dateAdded * 1000L) },
-                navigationIcon = { MochiBackButton(onClick = { dismissing = true }) },
+                onBack = { dismissing = true },
                 actions = {
                     // 旋转按钮自己站一颗：竖屏时右边就它一个，横屏时它和下面那组操作分开 ——
                     // 它管的是「这块画面怎么摆」，分享 / 删除 / 更多管的是「拿这张图做什么」，
@@ -908,7 +904,6 @@ internal fun PreviewPage(
                         )
                     }
                 },
-                backgroundProgress = { 1f },
             )
         }
 
@@ -955,7 +950,7 @@ internal fun PreviewPage(
                     )
                 }
 
-                // 横屏时这一条整个让出来：操作栏已经搬进顶栏（见 MochiTitleBar 的 actions）。
+                // 横屏时这一条整个让出来：操作栏已经搬进顶栏（见 PreviewTitleBar 的 actions）。
                 // 屏幕本来就不高，省下这一条画面能多露一截；图片页在横屏下于是没有任何底栏，
                 // 画面一直铺到屏幕下缘
                 if (!isLandscape) {
@@ -1240,11 +1235,83 @@ private fun dismissDragModifier(
 }
 
 /**
+ * 只给预览顶栏启用 Mochi 的半透明渐隐，底栏和其他页面继续沿用应用的材质。
+ * 竖屏沿用 [MochiTitleBar] 的居中布局，横屏把页码和时间排在返回按钮旁。
+ */
+@Composable
+private fun PreviewTitleBar(
+    isLandscape: Boolean,
+    title: String,
+    subtitle: String?,
+    onBack: () -> Unit,
+    actions: @Composable RowScope.() -> Unit,
+) {
+    val materials = MochiTheme.materials
+    val previewMaterials = remember(materials) {
+        // Mochi 默认把渐隐延伸到栏外 20.dp，淡入淡出时这段会被动画图层裁掉。
+        // 让渐隐在顶栏下沿恰好变为全透明，横竖屏都无需扩大图层或改变顶栏占位。
+        val edge = MochiScrollEdge.of(MochiTopBarStyle.TranslucentFade).copy(extent = 0.dp)
+        materials.copy(scrollEdge = edge)
+    }
+    MochiMaterialsScope(previewMaterials) {
+        if (!isLandscape) {
+            MochiTitleBar(
+                title = title,
+                subtitle = subtitle,
+                navigationIcon = { MochiBackButton(onClick = onBack) },
+                actions = actions,
+            )
+            return@MochiMaterialsScope
+        }
+
+        // 标准顶栏会强制标题居中。横屏单独排这一行，渐隐仍由 Mochi 绘制，
+        // 放在所有内边距之前，让顶端留白和按钮区域共用一段连续的渐隐。
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .mochiScrollEdgeFade(MochiDefaults.groupedBackground())
+                .statusBarsPadding()
+                .padding(top = LANDSCAPE_TOP_GAP)
+                .height(MochiTitleBarDefaults.Height)
+                .offset(y = -MochiTitleBarDefaults.ContentLift)
+                .padding(horizontal = MochiButtonDefaults.BarHorizontalPadding),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MochiBackButton(onClick = onBack)
+            // 先给两侧按钮留足宽度，文字用剩余空间。翻页时两行都从左侧原地切换。
+            Column(
+                modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                horizontalAlignment = Alignment.Start,
+            ) {
+                MochiBlurText(
+                    text = title,
+                    style = MochiTheme.textStyles.navTitle,
+                    color = MochiTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (subtitle != null) {
+                    MochiBlurText(
+                        text = subtitle,
+                        style = MochiTheme.textStyles.footnote.copy(fontSize = 12.sp, lineHeight = 14.sp),
+                        color = MochiTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            actions()
+        }
+    }
+}
+
+/**
  * 横屏时把状态栏收起来。
  *
  * 横屏本来就是「想把画面看大一点」，而横屏最缺的正是高度 —— 状态栏那一条是白送的。
- * 收起来之后不用再补偿任何东西：[MochiTitleBar] 内部的 `statusBarsPadding()` 读的就是这个 inset，
- * 系统不报状态栏的高度了，顶栏自己就贴到屏幕顶部；下面图片区、信息面板用的 [topInset] 同理。
+ * 状态栏收起后，[PreviewTitleBar] 的 `statusBarsPadding()` 和图片区用的 topInset 都会归零，
+ * 顶栏上方只剩下 [LANDSCAPE_TOP_GAP] 预留的间距。
  *
  * 没有把系统栏设成「永久隐藏」（`BEHAVIOR_SHOW_BARS_BY_SWIPE` 那种）：看时间、看电量还是偶尔要做的事，
  * 手指从顶边往下划一下能临时叫出来，过一会儿自己再缩回去，这个分寸刚好。
@@ -1329,7 +1396,7 @@ private tailrec fun Context.findActivityOrNull(): Activity? = when (this) {
  * （[MochiBarGroup] 的规矩：几格挨在一起，底色只画一份），贴在屏幕右边缘收尾，
  * 和左边的返回按钮一左一右把顶栏撑住。
  *
- * 旋转按钮不在这里 —— 它是单独一颗，见 MochiTitleBar 的 actions。
+ * 旋转按钮不在这里 —— 它是单独一颗，见 PreviewTitleBar 的 actions。
  *
  * @param moreMounted 「更多」的下拉还挂不挂着：点掉菜单里任何一项之后它会暂时被摘出组合
  *   （见 PreviewPage 里的 moreMenuMounted），那段时间这一格退化成静态图标，胶囊不会忽然少一格
