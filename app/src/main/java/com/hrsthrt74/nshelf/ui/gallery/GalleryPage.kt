@@ -53,6 +53,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -969,6 +970,11 @@ private fun GalleryCell(
                     MochiLucideIcon("video", size = 12.dp, tint = Color.White, optical = false)
                 }
             }
+            // 长按进入编辑时，先让勾选圈以空心状态参与一次组合，再交给 Mochi 描绘首个对勾。
+            // 滚动回来时按当前编辑状态初始化，已经选中的图片不会重复播放。
+            var wasEditing by remember(item.uri) { mutableStateOf(editing) }
+            if (wasEditing != editing) SideEffect { wasEditing = editing }
+
             // 编辑态：右上角一个勾选圈。它只负责显示（onCheckedChange = null），
             // 点击整格都归 combinedClickable 管，点圈上和点图片上是一回事。
             // 空心圈画成白色：压在任意一张截图上都看得见（默认的灰圈遇到深色图就没了）
@@ -979,7 +985,7 @@ private fun GalleryCell(
                         .padding(6.dp),
                 ) {
                     MochiCheckbox(
-                        checked = selected,
+                        checked = selected && wasEditing,
                         onCheckedChange = null,
                         colors = MochiCheckboxDefaults.colors(ring = Color.White),
                     )

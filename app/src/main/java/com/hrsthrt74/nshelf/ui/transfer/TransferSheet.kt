@@ -42,6 +42,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -84,7 +85,6 @@ import kotlin.math.abs
 import ui.feice.mochi.basic.MochiActivityIndicator
 import ui.feice.mochi.basic.MochiBarButton
 import ui.feice.mochi.basic.MochiBarIconButton
-import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.MochiButtonDefaults
 import ui.feice.mochi.basic.MochiCheckbox
 import ui.feice.mochi.basic.MochiCheckboxDefaults
@@ -97,8 +97,10 @@ import ui.feice.mochi.basic.Text
 import ui.feice.mochi.effect.content.MochiBlurCrossfade
 import ui.feice.mochi.effect.content.MochiBlurTransition
 import ui.feice.mochi.effect.mask.mochiScrollFadeMask
+import ui.feice.mochi.effect.content.MochiDrawIcon
 import ui.feice.mochi.icons.MochiIconStyle
 import ui.feice.mochi.icons.MochiLucideIcon
+import ui.feice.mochi.icons.rememberMochiLucideIcon
 import ui.feice.mochi.shape.MochiRoundedRectangle
 import ui.feice.mochi.theme.MochiTheme
 import ui.feice.mochi.utils.rememberMochiHaptics
@@ -589,25 +591,37 @@ private fun StatusContent(state: TransferUiState, kind: StatusKind) {
             // 连接中 / 读列表中 / 找 Switch：还没轮到百分比，转圈就够
             StatusKind.Working -> MochiActivityIndicator(size = 26.dp)
 
-            // 其余各给一个形状：状态的区别不用只靠一行字
+            // 结果出现时用 Mochi 默认弹簧描绘一次。只按状态重建动画，错误说明更新时不会重播。
+            StatusKind.Done, StatusKind.Failed -> key(kind) {
+                val failed = kind == StatusKind.Failed
+                val vector = rememberMochiLucideIcon(
+                    name = if (failed) "circle-exclamation-point" else "circle-check",
+                    style = MochiIconStyle.Outline,
+                )
+                if (vector == null) {
+                    // 图标加载期间保留原有高度，避免下方标题跳动。
+                    Box(Modifier.size(30.dp))
+                } else {
+                    MochiDrawIcon(
+                        icon = vector,
+                        drawn = true,
+                        initiallyDrawn = false,
+                        size = 30.dp,
+                        tint = if (failed) scheme.error else scheme.primary,
+                    )
+                }
+            }
+
+            // 暂停和无线网络状态保持静态。
             else -> MochiLucideIcon(
-                name = when (kind) {
-                    StatusKind.Failed -> "circle-exclamation-point"
-                    StatusKind.Done -> "circle-check"
-                    StatusKind.Stopped -> "circle-pause"
-                    else -> "wifi"
-                },
+                name = if (kind == StatusKind.Stopped) "circle-pause" else "wifi",
                 style = if (kind == StatusKind.Idle && state.session != null) {
                     MochiIconStyle.Filled
                 } else {
                     MochiIconStyle.Outline
                 },
                 size = 30.dp,
-                tint = when (kind) {
-                    StatusKind.Failed, StatusKind.WifiOff -> scheme.error
-                    StatusKind.Done -> scheme.primary
-                    else -> scheme.onSurface
-                },
+                tint = if (kind == StatusKind.WifiOff) scheme.error else scheme.onSurface,
             )
         }
 
@@ -686,16 +700,15 @@ private fun SheetActions(
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (failed && state.pendingSsid != null) {
-            MochiButton(
+            TransferActionButton(
+                icon = "refresh-cw",
+                label = "重新连接",
                 onClick = onReconnect,
                 // 正文容器是铺满的，这一颗自己把留白让回来
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = SHEET_CONTENT_INSET),
-            ) {
-                MochiLucideIcon("refresh-cw", size = 20.dp)
-                Text("重新连接")
-            }
+            )
         }
 
         if (canShare) {
@@ -709,16 +722,15 @@ private fun SheetActions(
                 contentAlignment = Alignment.CenterStart,
             ) { open ->
                 if (!open) {
-                    MochiButton(
+                    TransferActionButton(
+                        icon = "share",
+                        label = "分享",
                         onClick = onShareStart,
                         // 正文容器是铺满的，按钮自己把留白让回来，和上下那些文字对齐
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = SHEET_CONTENT_INSET),
-                    ) {
-                        MochiLucideIcon("share", size = 20.dp)
-                        Text("分享")
-                    }
+                    )
                 } else {
                     when (shareMode) {
                         // 应用内：和图片详情那张面板同一排去处，点谁发谁。
@@ -736,16 +748,15 @@ private fun SheetActions(
                         )
 
                         // 系统分享：只有一颗「确定」，点了才拉起系统选择器
-                        ShareMode.System -> MochiButton(
+                        ShareMode.System -> TransferActionButton(
+                            icon = "share",
+                            label = "确定",
                             onClick = onSystemShare,
                             enabled = ready,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = SHEET_CONTENT_INSET),
-                        ) {
-                            MochiLucideIcon("share", size = 20.dp)
-                            Text("确定")
-                        }
+                        )
                     }
                 }
             }

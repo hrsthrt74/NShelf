@@ -73,6 +73,7 @@ import ui.feice.mochi.basic.MochiSheetHeader
 import ui.feice.mochi.basic.MochiSheetState
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.effect.mask.mochiScrollFadeMask
+import ui.feice.mochi.icons.MochiIconStyle
 import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.list.MochiListDefaults
 import ui.feice.mochi.navigation.MochiNavDefaults
@@ -411,7 +412,8 @@ private fun SettingsEntry(title: String, icon: String, onClick: () -> Unit) {
             .padding(horizontal = EntryHorizontalPadding, vertical = EntryVerticalPadding),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        MochiLucideIcon(icon, size = 22.dp, tint = cs.primary)
+        // 仅目录左侧的分类图标固定用填充样式，保留主题强调色和原有图标尺寸。
+        MochiLucideIcon(icon, style = MochiIconStyle.Filled, size = 22.dp, tint = cs.primary)
         // 图标到文字的距离和 MochiListRow 的符号样式一致
         Spacer(Modifier.width(MochiListDefaults.SymbolGap))
         Text(

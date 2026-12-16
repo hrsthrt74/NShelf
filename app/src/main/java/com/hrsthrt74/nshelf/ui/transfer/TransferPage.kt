@@ -18,7 +18,11 @@
 
 package com.hrsthrt74.nshelf.ui.transfer
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -41,21 +45,33 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.hrsthrt74.nshelf.R
+import ui.feice.mochi.anim.mochiReduceMotion
 import ui.feice.mochi.basic.MochiBarIconButton
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.MochiButtonStyle
 import ui.feice.mochi.basic.Text
+import ui.feice.mochi.effect.content.MochiDrawIcon
 import ui.feice.mochi.icons.MochiLucideIcon
+import ui.feice.mochi.icons.rememberMochiLucideIcon
 import ui.feice.mochi.list.MochiListDefaults
 import ui.feice.mochi.navigation.LocalMochiBottomBarInset
 import ui.feice.mochi.navigation.MochiTabScaffoldDefaults
@@ -94,7 +110,7 @@ private val ILLUSTRATION_BOTTOM_GAP = 16.dp
  * `String`，画出来一定是文字；这一页要的是一条图片标签，只能自己搭这条顶栏。
  * 整页无需跟随滚动吸附或淡出标题，重新检查连接的入口仍然是右上角那颗刷新按钮。
  *
- * 这里只剩两个入口：开面板（扫码 / 看进度）和设置。
+ * 这里有三个入口：开面板（扫码 / 看进度）、帮助和设置。
  * 连接状态、下载进度、本次内容和失败原因全部搬进了 [TransferSheet] ——
  * 同一件事只在面板里说一遍，页面就不再摆一行「已连接 / 未连接」的常驻状态条：
  * 那一行要么和面板里的话重复，要么得跟着状态改口径，两处迟早写歪。
@@ -122,49 +138,106 @@ fun TransferPage(
     // 横竖屏共用同一组按钮，拖动分屏分隔线也不会改变已有的传输状态。
     TransferLayout(onRefresh) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            MochiButton(
+            TransferActionButton(
+                icon = if (hasActivity) "arrow-left-right" else "qr-code",
+                label = if (hasActivity) "查看传输进度" else "扫码连接",
                 onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.Confirm)
                     // 走哪一条由 hasActivity 决定：没有活要干就是「扫码连接」，前置判断在调用方
                     if (hasActivity) onOpenSheet() else onScan()
                 },
                 modifier = Modifier.fillMaxWidth(),
-            ) {
-                MochiLucideIcon(if (hasActivity) "arrow-left-right" else "qr-code", size = 20.dp)
-                Text(if (hasActivity) "查看传输进度" else "扫码连接")
-            }
+            )
 
             // 「帮助」排在「设置」左边，各占一半宽：两颗都是次要按钮，一样大才不会显得谁更重要
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                MochiButton(
+                TransferActionButton(
+                    icon = "circle-question-mark",
+                    label = "帮助",
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.Confirm)
                         onOpenHelp()
                     },
                     style = MochiButtonStyle.Outlined,
                     modifier = Modifier.weight(1f),
-                ) {
-                    MochiLucideIcon("circle-question-mark", size = 20.dp)
-                    Text("帮助")
-                }
+                )
 
-                MochiButton(
+                TransferActionButton(
+                    icon = "settings",
+                    label = "设置",
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.Confirm)
                         onOpenSettings()
                     },
                     style = MochiButtonStyle.Outlined,
                     modifier = Modifier.weight(1f),
-                ) {
-                    MochiLucideIcon("settings", size = 20.dp)
-                    Text("设置")
-                }
+                )
             }
         }
     }
+}
+
+/** 在按下时抢先描绘图标，让快速点击也能在面板盖住按钮前看到反馈。 */
+@Composable
+internal fun TransferActionButton(
+    icon: String,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier,
+    style: MochiButtonStyle = MochiButtonStyle.Filled,
+    enabled: Boolean = true,
+) {
+    var pressCount by remember { mutableIntStateOf(0) }
+    MochiButton(
+        onClick = onClick,
+        style = style,
+        enabled = enabled,
+        modifier = modifier.pointerInput(enabled) {
+            if (!enabled) return@pointerInput
+            // 在事件分发的第一轮只观察首指落下，不消费事件，点击和滑动仍由按钮和滚动容器判断。
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                pressCount++
+            }
+        },
+    ) {
+        val vector = rememberMochiLucideIcon(icon)
+        if (vector == null) {
+            Spacer(Modifier.size(20.dp))
+        } else if (icon == "refresh-cw") {
+            // 重新连接后按钮可能立即消失，因此从按下就开始转，不等网络请求返回。
+            MochiLucideIcon(icon, size = 20.dp, modifier = refreshRotation(pressCount))
+        } else {
+            // 首次显示完整图标。每次按下只重建描绘动画，松手和面板关闭时都不回放。
+            key(pressCount) {
+                MochiDrawIcon(
+                    icon = vector,
+                    drawn = true,
+                    initiallyDrawn = pressCount == 0,
+                    size = 20.dp,
+                    spec = tween(durationMillis = 180),
+                )
+            }
+        }
+        Text(label)
+    }
+}
+
+@Composable
+private fun refreshRotation(trigger: Int): Modifier {
+    val angle = remember { Animatable(0f) }
+    val reduceMotion = mochiReduceMotion()
+    // 首次显示时保持静止。连续触发时从当前角度继续顺时针转到正向，避免中途跳回。
+    LaunchedEffect(trigger, reduceMotion) {
+        if (trigger > 0 && !reduceMotion) {
+            angle.animateTo(360f, tween(durationMillis = 360))
+        }
+        angle.snapTo(0f)
+    }
+    return Modifier.graphicsLayer { rotationZ = angle.value }
 }
 
 @Composable
@@ -192,8 +265,15 @@ private fun TransferHeader(onRefresh: () -> Unit) {
         )
         // 刷新按钮推到最右：标签宽度由图片自己的比例决定，用固定外边距会随图变形
         Spacer(Modifier.weight(1f))
-        MochiBarIconButton(onClick = onRefresh, contentKey = "transfer.refresh") {
-            MochiLucideIcon("refresh-cw", contentDescription = "重新检查连接")
+        var refreshCount by remember { mutableIntStateOf(0) }
+        MochiBarIconButton(
+            onClick = {
+                refreshCount++
+                onRefresh()
+            },
+            contentKey = "transfer.refresh",
+        ) {
+            MochiLucideIcon("refresh-cw", contentDescription = "重新检查连接", modifier = refreshRotation(refreshCount))
         }
     }
 }
