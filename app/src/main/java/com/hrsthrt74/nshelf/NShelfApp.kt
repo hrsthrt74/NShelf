@@ -501,7 +501,24 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                             Box(
                                 Modifier
                                     .fillMaxSize()
-                                    .graphicsLayer { translationY = -barSlide },
+                                    .graphicsLayer { translationY = -barSlide }
+                                    // Mochi 转场时两页短暂重叠，目标页空白处或缩放后的边缘
+                                    // 仍可能命中旧页。在子控件之前拦下旧页的新按下事件，
+                                    // 避免误开图片，同时保留已经开始的横滑手势和后续移动事件。
+                                    .pointerInput(page, tabState) {
+                                        awaitPointerEventScope {
+                                            while (true) {
+                                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                                if (page != tabState.selectedIndex) {
+                                                    event.changes.forEach { change ->
+                                                        if (change.pressed && !change.previousPressed) {
+                                                            change.consume()
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
                             ) {
                                 when (page) {
                                     0 -> TransferPage(
