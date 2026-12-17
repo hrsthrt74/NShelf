@@ -764,7 +764,7 @@ internal fun GalleryPage(
  *   滚动容器在 Main 阶段就不会再当作拖动处理。
  * - 单指完全不碰，点击和上下滚动保持原样。
  * - 吐出去的是「带符号的连续进度」：正数 = 张开（少一列），负数 = 捏合（多一列）。
- *   用对数算：手指张开到 [PINCH_STEP] 倍正好走完一整档，张一半就走一半。
+ *   按对数计算进度，指距变为初始值的 [PINCH_STEP] 倍走完一档，变为其平方根倍走完半档。
  * - 一次手势可以连续跨多档：跨过中间档位时由调用方（handlePinch）提前推进基准，
  *   手指不松就能接着往下一档走；只有走到列数范围端点时，进度才允许超过 1
  *   （最多 [MAX_PINCH]）画成轻微的橡皮筋过冲。
@@ -1450,8 +1450,8 @@ private fun topIndexInGroups(
     return (itemCount - 1).coerceAtLeast(0)
 }
 
-/** 手指张开到这么多倍，正好走完一整档列数切换。 */
-private const val PINCH_STEP = 1.5f
+/** 指距扩大到初始值的两倍或缩小到一半时走完一档，增大该值可同时延长两个方向的行程。 */
+private const val PINCH_STEP = 2f
 private val LN_PINCH_STEP = ln(PINCH_STEP)
 
 /** 手势进度（单档内）最多报到 1.6：端点处再往上也没有画面可看（网格那边会顶住），免得数值乱飞。 */
