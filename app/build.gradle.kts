@@ -24,6 +24,14 @@ plugins {
     alias(libs.plugins.aboutlibraries.android)
 }
 
+// 签名文件只保存在本机。按第一个等号拆分，保留密码中的等号、反斜杠和空格。
+// 通过 Gradle 读取文件，修改密码后下次构建会重新加载配置。
+val signingValues = providers.fileContents(rootProject.layout.projectDirectory.file("key.properties"))
+    .asText.orNull.orEmpty().removePrefix("\uFEFF").lineSequence()
+    .filter { '=' in it && !it.trimStart().startsWith("#") }
+    .associate { it.substringBefore('=').trim() to it.substringAfter('=') }
+val releasePassword = signingValues["storePassword"].orEmpty()
+
 android {
     namespace = "com.hrsthrt74.nshelf"
     compileSdk {
@@ -40,10 +48,26 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    // 缺少本机凭据时允许构建未签名包，避免影响其他开发者同步项目或调试。
+    if (releasePassword.isNotEmpty()) {
+        signingConfigs.create("release") {
+            storeFile = rootProject.file(signingValues.getValue("storeFile"))
+            keyAlias = signingValues.getValue("keyAlias")
+            storePassword = releasePassword
+            // Android Studio 创建的密钥通常和密钥库共用密码，也支持单独指定。
+            keyPassword = signingValues["keyPassword"].orEmpty().ifEmpty { releasePassword }
+        }
+    }
+
     buildTypes {
         release {
+            // 正式包仅打入 ARM64 原生库，调试包仍支持 x86 模拟器。
+            ndk { abiFilters += "arm64-v8a" }
+            signingConfig = signingConfigs.findByName("release")
             optimization {
-                enable = false
+                // 仅在正式版启用 R8，移除未使用的代码、优化字节码并混淆名称。
+                // 发布时保留对应版本的 mapping.txt，方便还原崩溃堆栈。
+                enable = true
             }
         }
     }
