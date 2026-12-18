@@ -68,6 +68,8 @@ android {
                 // 仅在正式版启用 R8，移除未使用的代码、优化字节码并混淆名称。
                 // 发布时保留对应版本的 mapping.txt，方便还原崩溃堆栈。
                 enable = true
+                // 补充 ML Kit 通过反射创建组件注册器所需的保留规则。
+                proguardFiles.add(project.file("proguard-rules.pro"))
             }
         }
     }
