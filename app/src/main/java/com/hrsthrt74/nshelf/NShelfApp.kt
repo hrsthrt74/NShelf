@@ -303,9 +303,8 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
             // 不挡的话 VPN 弹窗刚设好就被它清掉，表现就是「点继续之后什么都没了」。
             var actionRan by remember { mutableStateOf(false) }
 
-            // WLAN 关着时的去处：不弹窗讲道理，直接把系统网络面板摆到用户面前，
-            // 理由用一条提示说给他听。面板画在应用窗口上面，所以先让提示显形、延迟一点再跳，
-            // 不然用户只看到半个胶囊就被面板盖住。
+            // WLAN 关闭时立即请求系统面板，无需等待提示条的入场动画。
+            // 仍通过 openWifiPanel 记录扫码意图，方便用户开启 WLAN 后回来继续扫码。
             val openWifiPanelForScan: () -> Unit = {
                 toast.show(
                     title = "需要使用 WLAN",
@@ -315,11 +314,7 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                     // 留得久一点，从设置回来时还能瞥见一眼
                     durationMillis = 6000,
                 )
-                scope.launch {
-                    // 进场弹簧约 0.4s 落位，多等一会儿让它彻底站稳再跳
-                    delay(900)
-                    openWifiPanel()
-                }
+                openWifiPanel()
             }
 
             // 扫码的唯一入口：四道关按顺序过 ——
