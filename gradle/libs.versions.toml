@@ -12,7 +12,7 @@ lifecycleCompose = "2.11.0"
 activityCompose = "1.13.0"
 kotlin = "2.3.10"
 composeBom = "2026.02.01"
-mochi = "0.5.0"
+mochi = "0.6.0"
 datastore = "1.3.0"
 okhttp = "5.5.1"
 # 播放：只取 ExoPlayer 核心，不取 media3-ui（那套控制条是 View 体系的，和 mochi 拼不到一起）
