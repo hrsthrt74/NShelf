@@ -645,7 +645,7 @@ private fun StatusContent(state: TransferUiState, kind: StatusKind) {
  * 传完之后那一行标题。
  *
  * 三种信息都可能同时出现（存了几项 / 跳过几项重复 / 失败几项），
- * 按「有没有、值不值一提」依次拼，别让「成功 0 项 · 失败 0 项」这种半成品口径露出来：
+ * 按「有没有、值不值一提」依次拼，别让「成功 0 项、失败 0 项」这种半成品口径露出来：
  * - 全部重复 → 「N 项已在相册中」，比「已保存 0 项」说得清楚，也不像口语
  * - 有失败 → 失败永远要说出来，跳过的重复跟在后面
  * - 什么都没有 → 老老实实报存了几项
@@ -657,8 +657,8 @@ private fun resultTitle(result: DownloadResult?): String {
 
     if (failed > 0) {
         return buildString {
-            append("成功 $succeeded 项 · 失败 $failed 项")
-            if (skipped > 0) append(" · 跳过 $skipped 项重复")
+            append("成功 $succeeded 项、失败 $failed 项")
+            if (skipped > 0) append("、跳过 $skipped 项重复")
         }
     }
     if (succeeded == 0 && skipped > 0) return "$skipped 项已在相册中，未重复保存"

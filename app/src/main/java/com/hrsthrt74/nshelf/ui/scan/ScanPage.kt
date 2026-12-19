@@ -306,7 +306,7 @@ fun ScanBody(
                                     hint = if (raw.startsWith("http", ignoreCase = true)) {
                                         "这是第二张码（网页地址），请扫第一张 Wi-Fi 码"
                                     } else {
-                                        "没认出这个二维码，确保扫的是第一张"
+                                        "二维码无效。请扫描第一张二维码。"
                                     }
                                 }
                             }

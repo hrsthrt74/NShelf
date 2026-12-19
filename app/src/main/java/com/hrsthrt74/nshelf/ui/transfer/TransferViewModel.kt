@@ -227,7 +227,7 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                         // 让「重新连接 xxx」那张卡片出现，不用重新扫码
                         pendingSsid = state.lastSsid,
                         result = null,
-                        message = "与 Switch 的连接已断开。它可能已经退出「发送到智能设备」。",
+                        message = "与 Switch 的连接已断开。",
                     )
                 }
             }
@@ -436,8 +436,7 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                         busy = false,
                         phase = LinkPhase.Failed,
                         pendingSsid = credentials.ssid,
-                        message = "系统扫不到 ${credentials.ssid}。确认 Switch 还停在「发送到智能设备」那一屏；" +
-                            "如果手机自己开着个人热点，先关掉它——多数机型热点和 WLAN 不能同时工作。",
+                        message = "未找到 ${credentials.ssid}。请确认 Switch 处于「发送到智能设备」页面。",
                     )
                 }
 
@@ -449,9 +448,7 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                         busy = false,
                         phase = LinkPhase.Failed,
                         pendingSsid = credentials.ssid,
-                        message = "系统的 WLAN 请求卡住了：既没弹确认框，也没有失败回调。" +
-                            "可以到系统 WLAN 设置里手动连 ${credentials.ssid}；" +
-                            "如果设置里也连不上，把 WLAN 关掉再打开一次——这一步能清掉系统里卡住的请求，不用重启手机。",
+                        message = "WLAN 连接超时。请手动连接 ${credentials.ssid} 或重启 WLAN。",
                     )
                 }
 
@@ -461,8 +458,7 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                         busy = false,
                         phase = LinkPhase.Failed,
                         pendingSsid = credentials.ssid,
-                        message = "系统里积压了太多网络请求，拒绝了这次连接。" +
-                            "把 WLAN 关掉再打开一次就能清干净，然后重新扫码。",
+                        message = "网络请求过多。请重启 WLAN 后重新扫码。",
                     )
                 }
 
@@ -473,7 +469,7 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                         busy = false,
                         phase = LinkPhase.Failed,
                         pendingSsid = credentials.ssid,
-                        message = "这次连接没有成功（确认框被取消，或者关联失败）。可以重试，或者到系统 WLAN 设置里手动连接 ${credentials.ssid}。",
+                        message = "连接未成功。请重试或手动连接 ${credentials.ssid}。",
                     )
                 }
             }
@@ -852,8 +848,7 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
          * 措辞还不一样。Android 16+ 访问 192.168.x.x 必须有这个权限，
          * 没有的话包会被系统静默丢掉，看起来就像 Switch 不回话。
          */
-        const val NEEDS_LOCAL_NETWORK = "缺「本地网络」权限：系统会拦掉所有发往 192.168.0.1 的请求，" +
-            "热点连着也读不到列表。到系统设置里给 NShelf 打开它。"
+        const val NEEDS_LOCAL_NETWORK = "缺少「本地网络」权限。请在系统设置中授权。"
 
         /**
          * 传输方式的尝试顺序。
@@ -893,9 +888,9 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
 }
 
 internal fun Throwable.toFriendlyMessage(): String = when (this) {
-    is UnknownHostException -> "解析不到 Switch 的地址"
-    is SocketTimeoutException -> "Switch 没有响应，确认它还在「发送到智能设备」页面"
-    is ConnectException -> "连不上 192.168.0.1，先确认手机连的是 switch_ 开头的热点"
+    is UnknownHostException -> "Switch 地址解析失败"
+    is SocketTimeoutException -> "Switch 响应超时"
+    is ConnectException -> "无法连接到 Switch。请确认已连接 switch_ 开头的热点。"
     is IOException -> message ?: "网络出错"
     else -> message ?: this::class.java.simpleName
 }
