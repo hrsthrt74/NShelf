@@ -90,6 +90,7 @@ import androidx.compose.ui.unit.sp
 import com.hrsthrt74.nshelf.R
 import com.hrsthrt74.nshelf.data.GalleryImageCache
 import com.hrsthrt74.nshelf.data.GalleryItem
+import com.hrsthrt74.nshelf.data.GalleryGrouping
 import com.hrsthrt74.nshelf.data.GallerySortOrder
 import com.hrsthrt74.nshelf.data.GameIconLoader
 import com.hrsthrt74.nshelf.data.decodeUri
@@ -127,7 +128,7 @@ import ui.feice.mochi.theme.MochiDefaults
 import ui.feice.mochi.theme.MochiTheme
 import ui.feice.mochi.utils.rememberMochiHaptics
 import java.time.Instant
-import java.time.LocalDateTime
+import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.math.ceil
 import kotlin.math.ln
@@ -136,23 +137,23 @@ import kotlin.math.ln
 internal fun GalleryPage(
     /** 已经按 [activeFilter] 过滤过的列表，网格和预览都用这一份 */
     items: List<GalleryItem>,
-    /** 展示架和标准模式的筛选菜单共用软件分组，展示架不含「全部」。 */
+    /** 展示架和标准模式的筛选菜单共用软件分组。 */
     shelfMode: Boolean,
     filters: List<GameFilter>,
     /** 当前筛选；null = 全部。取值和 [GameFilter.key] 一一对应 */
     activeFilter: String?,
     onSelectFilter: (String?) -> Unit,
-    /** 媒体类型过滤（全部 / 仅图片 / 仅视频），三点菜单里平铺选择 */
+    /** 媒体类型过滤（全部 / 仅图片 / 仅视频）。 */
     mediaFilter: MediaFilter,
     onSelectMediaFilter: (MediaFilter) -> Unit,
-    /** 三点菜单里的开关：按软件分组（只在筛选是「全部」时真的分段） */
-    groupByApp: Boolean,
-    onToggleGroupByApp: () -> Unit,
+    /** 「分组」子菜单选中的方式。展示架只提供按时间分组和不分组。 */
+    grouping: GalleryGrouping,
+    onSelectGrouping: (GalleryGrouping) -> Unit,
     /** 当前排序方式（按拍摄时间 / 按加入时间），三点菜单里通过「排序」选择 */
     sortOrder: GallerySortOrder,
     onSelectSort: (GallerySortOrder) -> Unit,
     /**
-     * 网格里的分组；空列表 = 不分段（没开分组，或者筛选到了某一组）。
+     * 网格里的分组；空列表表示不分段。
      * 每一项的 [GalleryGroup.start] 都是 [items] 里的下标，标题按它插在对应的格子前面。
      */
     groups: List<GalleryGroup>,
@@ -602,7 +603,7 @@ internal fun GalleryPage(
             items = items,
             topIndex = topIndex,
             filters = filters,
-            // 展示架下方单独写游戏名，顶栏始终沿用时间线的日期和当前游戏的项目数。
+            // 展示架下方单独写游戏名，顶栏显示当前时间段或日期。
             activeFilter = activeFilter.takeUnless { shelfMode },
             activeGroup = activeGroup,
             // 从后台回来会重读相册。已有内容时保持展示架日期，避免短暂跳成「正在读取相册」。
@@ -693,10 +694,10 @@ internal fun GalleryPage(
                                     }
                                 }
 
-                                // 媒体类型和排序在两种模式下都可用。展示架已按游戏浏览，省去分组开关。
+                                // 三个一级入口在两种模式下保持一致，展示架只隐藏二级的「按软件分组」。
                                 val menuItems = remember(
-                                    shelfMode, mediaFilter, groupByApp, sortOrder,
-                                    onSelectMediaFilter, onToggleGroupByApp, onSelectSort,
+                                    shelfMode, mediaFilter, grouping, sortOrder,
+                                    onSelectMediaFilter, onSelectGrouping, onSelectSort,
                                 ) {
                                     buildList {
                                         add(MochiItem(
@@ -719,9 +720,15 @@ internal fun GalleryPage(
                                                 galleryMenuItem(label, icon, sortOrder == order) { onSelectSort(order) }
                                             }.toImmutableList(),
                                         ))
-                                        if (!shelfMode) {
-                                            add(galleryMenuItem("按软件分组", "grid-2x2", groupByApp, onToggleGroupByApp))
-                                        }
+                                        add(MochiItem(
+                                            label = "分组",
+                                            icon = { MochiLucideIcon("layers", size = ICON_SIZE, tint = it) },
+                                            submenu = GROUP_MENU_ENTRIES
+                                                .filterNot { shelfMode && it.first == GalleryGrouping.App }
+                                                .map { (mode, label, icon) ->
+                                                    galleryMenuItem(label, icon, grouping == mode) { onSelectGrouping(mode) }
+                                                }.toImmutableList(),
+                                        ))
                                     }.toImmutableList()
                                 }
                                 MochiBarGroupDropdownItem(
@@ -1001,9 +1008,8 @@ private const val SCREENSHOT_ASPECT = 16f / 9f
 /**
  * 相册页顶栏的两行标题。
  *
- * - 大标题（first）：筛选后 = 当前游戏名；开了按软件分组时 = 当前滚到顶部那一组的名字
- *   （[activeGroup]，分组把时间轴打散了，显示日期没意义）；否则 = 当前滚到顶部的那一项的日期
- *   （[topIndex] 由 [GalleryPage] 按滚动位置算出，列表按加入时间倒序，越靠上越新；今年省略年份）；
+ * - 大标题（first）：标准模式筛选后显示游戏名；分段时显示顶部的软件名或时间段
+ *   （[activeGroup]）；否则显示滚到顶部的那一项的日期（今年省略年份）；
  *   还没读到东西时给空串，让位给正文的空状态。
  * - 小标题（second）：数量。分组时写成「本组 / 总数」，一眼能看出这组占多少、整个图库多少；
  *   不分组的日常视图里两者是一样的，就只写一个总数。空列表不显示（空状态里已经说过了）。
@@ -1041,19 +1047,12 @@ private fun galleryTitles(
  * 顶栏大标题上的日期：取当前滚到顶部的那张图的截图时间。
  *
  * 优先用 [GalleryItem.capturedAt]（从 Switch 命名里解出的真实截图时间），没有的话退回
- * [GalleryItem.dateAdded]（媒体库的加入时间，秒 → 毫秒）。只显示到「日」：顶栏地方不大，
- * 同一次传上来的图本来就挤在同一天，写到日就够认出是哪一批了。今年的图片省略年份
- * （和 iOS 相册一致），跨年的才带上年份好区分。
+ * [GalleryItem.dateAdded]（媒体库的加入时间，单位为秒）。未分组时保留具体日期。
  */
 private fun formatGalleryDate(item: GalleryItem): String {
-    val dateTime: LocalDateTime = item.capturedAt
-        ?: Instant.ofEpochSecond(item.dateAdded).atZone(ZoneId.systemDefault()).toLocalDateTime()
-    val monthDay = "${dateTime.monthValue}月${dateTime.dayOfMonth}日"
-    return if (dateTime.year == LocalDateTime.now().year) {
-        monthDay
-    } else {
-        "${dateTime.year}年$monthDay"
-    }
+    val date = item.capturedAt?.toLocalDate()
+        ?: Instant.ofEpochSecond(item.dateAdded).atZone(ZoneId.systemDefault()).toLocalDate()
+    return date.galleryDateLabel(LocalDate.now().year)
 }
 
 /**
@@ -1272,6 +1271,13 @@ private val SORT_MENU_ENTRIES = listOf(
     Triple(GallerySortOrder.Added, "按加入时间", "clock"),
 )
 
+/** 分组与排序分别选择，切换分段方式时保留当前的时间顺序。 */
+private val GROUP_MENU_ENTRIES = listOf(
+    Triple(GalleryGrouping.None, "不分组", "circle-off"),
+    Triple(GalleryGrouping.App, "按软件分组", "grid-2x2"),
+    Triple(GalleryGrouping.Time, "按时间分组", "calendar-days"),
+)
+
 /** 弹窗里插图的显示尺寸：源图 256×128，按 2:1 缩小，放在对话框里刚好占一行。 */
 private val OTHER_TIP_ILLUS_WIDTH = 224.dp
 private val OTHER_TIP_ILLUS_HEIGHT = 112.dp
@@ -1386,10 +1392,7 @@ private val GALLERY_HEADER_LINE_HEIGHT = 44.dp
 private val GALLERY_HEADER_HEIGHT = GALLERY_HEADER_LINE_HEIGHT + GALLERY_HEADER_TOP_GAP
 
 /**
- * 一格分组标题：左边游戏图标、右边分组名。
- *
- * 图标复用筛选菜单那一份（[FilterIcon]），所以菜单里叫「惊奇」、图标长什么样，
- * 网格里的标题就和它一模一样——两处永远对得上。
+ * 日期标题只显示文字，软件标题保留筛选菜单图标。两者共用行高，网格的滚动定位保持一致。
  */
 @Composable
 private fun GalleryGroupHeader(group: GalleryGroup) {
@@ -1398,16 +1401,20 @@ private fun GalleryGroupHeader(group: GalleryGroup) {
         Modifier
             .fillMaxWidth()
             .height(GALLERY_HEADER_HEIGHT)
-            // 上边距把这一组和上一组的最后一行隔开；剩下的部分就是标题行本身
-            .padding(top = GALLERY_HEADER_TOP_GAP, start = 2.dp, end = 2.dp),
+            .padding(
+                top = GALLERY_HEADER_TOP_GAP,
+                // 日期从缩略图左沿向内收 8dp，软件图标仍沿用原来的 2dp 边距。
+                start = if (group.appKey == null) 8.dp else 2.dp,
+                end = 2.dp,
+            ),
         // 竖直居中：图标和文字在这一行里对齐同一条中线，上下留白自然对称。
         // 贴底对齐会让图标压在文字基线上、整行看着往下坠（文字本身还带着下沿的降部）
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // 图标比文字稍大一点、颜色调淡：它是「认一眼是哪款游戏」的锚点，
-        // 但别抢过标题本身的份量
-        FilterIcon(group.key, tint = scheme.onSurfaceVariant, size = 22.dp)
+        if (group.appKey != null) {
+            FilterIcon(group.appKey, tint = scheme.onSurfaceVariant, size = 22.dp)
+        }
         MochiBlurText(
             group.label,
             style = MochiTheme.textStyles.subhead.copy(fontWeight = FontWeight.SemiBold),

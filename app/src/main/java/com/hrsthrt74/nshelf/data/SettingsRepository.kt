@@ -77,13 +77,8 @@ data class AppSettings(
     val galleryShelfMode: Boolean = DEFAULT_GALLERY_SHELF_MODE,
     /** 两种模式共用同一档列数，设置和双指缩放都能修改。 */
     val galleryColumns: Int = DEFAULT_GALLERY_COLUMNS,
-    /**
-     * 图库是否「按软件分组」：开启后网格里按游戏分段，每段头上带一个标题。
-     *
-     * 只在顶栏筛选是「全部」时生效——筛到某一款游戏时本来就只剩一组，再分段没有意义。
-     * 默认关：分成一段一段的会打断「按时间一路往下翻」的连贯感，想看分组的人自己开。
-     */
-    val galleryGroupByApp: Boolean = false,
+    /** 图库的分段方式。默认不分组，切换展示架时保留标准模式的按软件分组偏好。 */
+    val galleryGrouping: GalleryGrouping = GalleryGrouping.None,
     /**
      * 图库网格的排序方式：按拍摄时间（默认）还是按加入时间。
      *
@@ -234,6 +229,9 @@ enum class PreviewSwipeUpPanel {
     Info,
 }
 
+/** 「分组」子菜单的互斥选项。时间分组沿用当前排序选中的时间字段。 */
+enum class GalleryGrouping { None, App, Time }
+
 /**
  * 图库的排序方式。
  *
@@ -324,8 +322,10 @@ class SettingsRepository(private val context: Context) {
                 galleryShelfMode = prefs[Keys.GalleryShelfMode] ?: DEFAULT_GALLERY_SHELF_MODE,
                 galleryColumns = (prefs[Keys.GalleryColumns] ?: DEFAULT_GALLERY_COLUMNS)
                     .coerceIn(STORED_GALLERY_COLUMN_RANGE),
-                // 默认关：分组会打断按时间浏览，用户自己开
-                galleryGroupByApp = prefs[Keys.GalleryGroupByApp] ?: false,
+                // 老版本只存了「按软件分组」开关。首次选择新分组前沿用旧值，升级后不丢偏好。
+                galleryGrouping = prefs[Keys.GalleryGrouping].toEnum(
+                    if (prefs[Keys.GalleryGroupByApp] == true) GalleryGrouping.App else GalleryGrouping.None,
+                ),
                 // 默认按拍摄时间：和主机相册的顺序一致；存的值不认识就退回默认
                 gallerySort = prefs[Keys.GallerySort].toEnum(GallerySortOrder.Captured),
                 // 默认开；老用户没有这个键时也能看到一次说明
@@ -401,9 +401,10 @@ class SettingsRepository(private val context: Context) {
         prefs[Keys.GalleryColumns] = columns.coerceIn(STORED_GALLERY_COLUMN_RANGE)
     }
 
-    /** 记住「图库是否按软件分组」：三点菜单里那一项是开关，改一次写一次。 */
-    suspend fun setGalleryGroupByApp(enabled: Boolean) = write { prefs ->
-        prefs[Keys.GalleryGroupByApp] = enabled
+    /** 三种分组共用一个枚举键。选过一次后就不再需要旧版的布尔键。 */
+    suspend fun setGalleryGrouping(grouping: GalleryGrouping) = write { prefs ->
+        prefs[Keys.GalleryGrouping] = grouping.name
+        prefs.remove(Keys.GalleryGroupByApp)
     }
 
     /** 记住图库的排序方式：三点菜单里选一次写一次，下次冷启动还是这一种。 */
@@ -512,6 +513,7 @@ class SettingsRepository(private val context: Context) {
         val GalleryShelfMode = booleanPreferencesKey("gallery_shelf_mode")
         val GalleryColumns = intPreferencesKey("gallery_columns")
         val GalleryGroupByApp = booleanPreferencesKey("gallery_group_by_app")
+        val GalleryGrouping = stringPreferencesKey("gallery_grouping")
         /** 图库排序（captured / added）。键名别动，改了等于把用户选的顺序退回默认。 */
         val GallerySort = stringPreferencesKey("gallery_sort")
         /** 「其他」分类说明弹窗要不要弹。键名别动，改了等于把用户关掉的提示又弹出来。 */

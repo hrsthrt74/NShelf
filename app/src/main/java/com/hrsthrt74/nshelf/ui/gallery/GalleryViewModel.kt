@@ -19,6 +19,10 @@
 package com.hrsthrt74.nshelf.ui.gallery
 
 import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -31,6 +35,7 @@ import androidx.lifecycle.viewModelScope
 import com.hrsthrt74.nshelf.data.CaptureId
 import com.hrsthrt74.nshelf.data.DEFAULT_GALLERY_COLUMNS
 import com.hrsthrt74.nshelf.data.DEFAULT_GALLERY_SHELF_MODE
+import com.hrsthrt74.nshelf.data.GalleryGrouping
 import com.hrsthrt74.nshelf.data.GalleryItem
 import com.hrsthrt74.nshelf.data.GalleryRepository
 import com.hrsthrt74.nshelf.data.GallerySortOrder
@@ -45,6 +50,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 
 /**
@@ -53,7 +60,7 @@ import java.time.ZoneId
  * 和游戏筛选是两个独立维度：游戏筛选按 title id 分组，这个按图片 / 视频分，
  * 两者是「与」的关系（见 [GalleryViewModel.visibleItems]）。
  *
- * 三项在菜单里平铺显示，各自携带对应的枚举值。
+ * 三项在「筛选」子菜单里互斥选择。
  */
 enum class MediaFilter { All, Images, Videos }
 
@@ -74,17 +81,16 @@ data class GameFilter(
 )
 
 /**
- * 网格里的一个分组（按软件分组时每个游戏一段）。
+ * 网格里的一个软件或时间段。
  *
  * [start] 是这一组的第一张图在 [GalleryViewModel.visibleItems] 里的下标，[count] 是这一组的张数。
  * 之所以用「起点 + 数量」而不是直接塞一份图列表：网格要和预览页共用同一个扁平列表，
  * 按下标翻页、跳转全都是同一套；分组信息只有「第几张到第几张」这一种角色。
  *
- * [key] 和筛选菜单的 [GameFilter.key] 是同一套取值（title id / [SYSTEM_KEY] / [OTHER_KEY]），
- * 标题左边的图标就是按它画的，所以分组的依据和筛选菜单永远一致。
+ * 软件段沿用 [GameFilter.key] 来画图标。时间段没有对应的软件，[appKey] 为 null。
  */
 data class GalleryGroup(
-    val key: String,
+    val appKey: String?,
     val label: String,
     val start: Int,
     val count: Int,
@@ -137,18 +143,27 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     var nameLanguage: GameNameLanguage by mutableStateOf(GameNameLanguage.Chinese)
         private set
 
-    /** 媒体类型过滤，默认全部。三点菜单里平铺选择。 */
+    /** 媒体类型过滤，默认全部。 */
     var mediaFilter: MediaFilter by mutableStateOf(MediaFilter.All)
         private set
 
-    /**
-     * 是否「按软件分组」（三点菜单里的开关）。
-     *
-     * 开着的期间 [visibleItems] 会按分组顺序重排，并给出 [groups]；筛选到某一款游戏时
-     * 这个开关不起作用（只剩一组，再分段没意义），但状态本身保留着，筛回「全部」就恢复。
-     */
-    var groupByApp: Boolean by mutableStateOf(false)
-        private set
+    // 展示架本身就能切换软件。只在显示时把「按软件分组」映射为「不分组」，
+    // 这样切回标准模式仍能恢复原来的分段，菜单的选中项也始终与展示架一致。
+    private var preferredGrouping by mutableStateOf(GalleryGrouping.None)
+    val grouping: GalleryGrouping
+        get() = if (shelfMode && preferredGrouping == GalleryGrouping.App) GalleryGrouping.None
+        else preferredGrouping
+
+    // 即使媒体列表完全没变，跨过本地午夜也要重新划分「今天」「昨天」。
+    // 时区还会影响文件名中的拍摄时间与媒体库加入时间的先后顺序。
+    private var zone by mutableStateOf(ZoneId.systemDefault())
+    private var today by mutableStateOf(LocalDate.now(zone))
+    private val dateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            zone = ZoneId.systemDefault()
+            today = LocalDate.now(zone)
+        }
+    }
 
     /**
      * 排序方式：默认按拍摄时间，三点菜单里可以切成按加入时间。
@@ -245,16 +260,22 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
     /**
      * 网格实际渲染的列表：排序 [sortOrder]、游戏筛选 [filterKey]、媒体类型 [mediaFilter]、
-     * 按软件分组几个维度叠加（前两个在 [sortedState] / [mediaFilteredState] 里已经做完）。
+     * 分组 [grouping] 几个维度叠加。排序和媒体过滤已在 [mediaFilteredState] 里完成。
      * 只过滤不改 [items] 本身——预览页也用这一份，翻页范围跟着一起收窄。
      */
     private val layoutState = derivedStateOf { buildLayout(mediaFilteredState.value) }
     val visibleItems: List<GalleryItem> get() = layoutState.value.items
 
-    /** 网格里的分组（每个游戏一段）；没开分组、或者筛到了某一组时是空列表。 */
+    /** 网格里的段首和数量，空列表表示连续展示。 */
     val groups: List<GalleryGroup> get() = layoutState.value.groups
 
     init {
+        // 系统日期变更时只更新分段所用的日历，无需重新查询媒体库。
+        application.registerReceiver(dateReceiver, IntentFilter().apply {
+            addAction(Intent.ACTION_DATE_CHANGED)
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+        }, Context.RECEIVER_NOT_EXPORTED)
         // 设置页可以随时切换模式，只订阅这一项，避免改其他设置时打断浏览。
         viewModelScope.launch {
             settingsRepository.settings.map { it.galleryShelfMode }.distinctUntilChanged().collect {
@@ -269,9 +290,9 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             columns = settingsRepository.settings.first().galleryColumns
         }
-        // 分组开关同理：只取启动时的那一次，之后以本地状态为准（切完立即生效）
+        // 分组方式只读一次，之后以本地状态为准（切完立即生效）。
         viewModelScope.launch {
-            groupByApp = settingsRepository.settings.first().galleryGroupByApp
+            preferredGrouping = settingsRepository.settings.first().galleryGrouping
         }
         // 排序同理：启动读一次，之后切一次写一次
         viewModelScope.launch {
@@ -287,6 +308,11 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                     if (items.isNotEmpty()) items = withNames(items, language)
                 }
         }
+    }
+
+    override fun onCleared() {
+        getApplication<Application>().unregisterReceiver(dateReceiver)
+        super.onCleared()
     }
 
     /**
@@ -314,7 +340,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         if (shelfKey != null && source.none { groupKeyOf(it) == shelfKey }) shelfKey = null
     }
 
-    /** 三点菜单里直接选媒体类型（平铺的三个选项）。 */
+    /** 三点菜单里选择媒体类型。 */
     fun chooseMediaFilter(filter: MediaFilter) {
         mediaFilter = filter
         // 换档后可能整组都没内容了（比如某个游戏只截了图、没录像，切到「仅视频」时
@@ -323,12 +349,11 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         validateFilters()
     }
 
-    /** 三点菜单里切换「按软件分组」。开了只在筛选是「全部」时生效，见 [buildLayout]。 */
-    fun toggleGroupByApp() {
-        val next = !groupByApp
-        // 先改本地再写盘：等 DataStore 落完再动 UI，网格会顿一下
-        groupByApp = next
-        viewModelScope.launch { settingsRepository.setGalleryGroupByApp(next) }
+    /** 先更新网格再异步保存。重复点击当前选项时保留标准模式原有的偏好。 */
+    fun chooseGrouping(next: GalleryGrouping) {
+        if (next == grouping) return
+        preferredGrouping = next
+        viewModelScope.launch { settingsRepository.setGalleryGrouping(next) }
     }
 
     /**
@@ -376,7 +401,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
      * 解析不出来就退回 [GalleryItem.dateAdded]（秒 → 毫秒），保证可比。
      */
     private fun capturedMillis(item: GalleryItem): Long = item.capturedAt
-        ?.atZone(ZoneId.systemDefault())
+        ?.atZone(zone)
         ?.toInstant()
         ?.toEpochMilli()
         ?: item.dateAdded * 1000L
@@ -454,27 +479,31 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     /**
      * 算出网格要渲染的扁平列表和分段信息。
      *
-     * 三档：
-     * 1. 筛到了某一组 → 只剩这一组的图，不分段（本来就一组，标题是多余的）
-     * 2. 「全部」+ 开了按软件分组 → 按 [groupEntries] 的顺序一段接一段排，并给出每段起点
-     * 3. 其余 → 原样（已经按 [sortOrder] 排过，见 [sortedState]）
-     *
-     * 第 2 档会改变列表顺序，但预览页拿的是同一份列表，所以翻页 / 返回缩回的那一格
-     * 仍然对得上；段内顺序沿用 [groupEntries] 拿到的顺序，也就是当前选中的排法，没有被打乱。
+     * 先取当前游戏，再在可见范围内切时间段。这样展示架切换游戏后，段首下标和数量
+     * 只包含当前游戏的图片。只有标准模式的「全部」按软件分组时才需要重排列表。
      */
     private fun buildLayout(source: List<GalleryItem>): GalleryLayout {
         val key = filterKey
-        if (key != null) {
-            return GalleryLayout(source.filter { groupKeyOf(it) == key }, emptyList())
+        val visible = if (key == null) source else source.filter { groupKeyOf(it) == key }
+        if (grouping == GalleryGrouping.Time) {
+            val order = sortOrder
+            val sections = timeGroups(visible.size, today, zone) { index ->
+                // 必须与 sortItems 的排序键一致，尤其是新导入的旧截图和无法解析文件名的媒体。
+                val item = visible[index]
+                when (order) {
+                    GallerySortOrder.Captured -> capturedMillis(item)
+                    GallerySortOrder.Added -> item.dateAdded * 1000L
+                }
+            }
+            return GalleryLayout(visible, sections)
         }
-        // 展示架的「全部」沿用图库时间顺序，标准模式的分组偏好留到切回时生效。
-        if (shelfMode || !groupByApp || source.isEmpty()) return GalleryLayout(source, emptyList())
+        if (grouping != GalleryGrouping.App || key != null) return GalleryLayout(visible, emptyList())
 
         val flat = ArrayList<GalleryItem>(source.size)
         val groups = ArrayList<GalleryGroup>()
         groupEntries(source).forEach { (filter, list) ->
             groups += GalleryGroup(
-                key = filter.key!!,
+                appKey = filter.key,
                 label = filter.label,
                 start = flat.size,
                 count = list.size,
@@ -483,6 +512,42 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         }
         return GalleryLayout(flat, groups)
     }
+}
+
+/**
+ * 每个有媒体的自然日占一段。列表已经按时间倒序，只需用每段第一项确定当天的起点，
+ * 再向后找到第一张早于该起点的图片。跳过没有媒体的日期，保留原有的预览下标。
+ * 按当地日历求零点，避免夏令时切换时用固定 24 小时切错日期。
+ */
+internal fun timeGroups(
+    itemCount: Int,
+    today: LocalDate,
+    zone: ZoneId,
+    millisAt: (Int) -> Long,
+): List<GalleryGroup> = buildList {
+    val yesterday = today.minusDays(1)
+    var start = 0
+    while (start < itemCount) {
+        val date = Instant.ofEpochMilli(millisAt(start)).atZone(zone).toLocalDate()
+        val midnight = date.atStartOfDay(zone).toInstant().toEpochMilli()
+        var end = start + 1
+        while (end < itemCount && millisAt(end) >= midnight) end++
+
+        // 先判断相对日期，元旦看到上一年的 12 月 31 日也应该显示「昨天」。
+        val label = when (date) {
+            today -> "今天"
+            yesterday -> "昨天"
+            else -> date.galleryDateLabel(today.year)
+        }
+        add(GalleryGroup(null, label, start, end - start))
+        start = end
+    }
+}
+
+/** 时间分组和普通时间线共用日期格式。今年只写月日，跨年时补上年份。 */
+internal fun LocalDate.galleryDateLabel(currentYear: Int): String {
+    val monthDay = "${monthValue}月${dayOfMonth}日"
+    return if (year == currentYear) monthDay else "${year}年$monthDay"
 }
 
 /**

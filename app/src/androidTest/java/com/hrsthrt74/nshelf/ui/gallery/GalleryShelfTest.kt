@@ -46,6 +46,7 @@ import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hrsthrt74.nshelf.data.GalleryGrouping
 import com.hrsthrt74.nshelf.data.GalleryItem
 import com.hrsthrt74.nshelf.data.GallerySortOrder
 import org.junit.Assert.assertEquals
@@ -266,18 +267,24 @@ class GalleryShelfTest {
         }
         val preview = GalleryPreviewState()
         var sort by mutableStateOf(GallerySortOrder.Captured)
+        var grouping by mutableStateOf(GalleryGrouping.None)
         var shelfMode by mutableStateOf(true)
         compose.setContent {
             MochiTheme {
+                // 模拟在拍摄次日查看这批媒体，验证按天分组后用「昨天」替换具体日期。
+                val visible = if (active == OTHER_KEY) items.take(24) else items
+                val sections = if (grouping == GalleryGrouping.Time) {
+                    listOf(GalleryGroup(null, "昨天", 0, visible.size))
+                } else emptyList()
                 GalleryPage(
                     // 切换前后使用不同长度，验证淡出后提交的项目数确实来自新列表。
-                    items = if (active == OTHER_KEY) items.take(24) else items,
+                    items = visible,
                     filters = games, shelfMode = shelfMode,
                     activeFilter = active, onSelectFilter = { active = it },
                     mediaFilter = MediaFilter.All, onSelectMediaFilter = {},
-                    groupByApp = true, onToggleGroupByApp = {},
+                    grouping = grouping, onSelectGrouping = { grouping = it },
                     sortOrder = sort, onSelectSort = { sort = it },
-                    groups = emptyList(), loading = false, preferredColumns = 2, onColumnsChange = {},
+                    groups = sections, loading = false, preferredColumns = 2, onColumnsChange = {},
                     preview = preview, showHistoricalMedia = false,
                     editing = false, selectedUris = emptyList(),
                     onEnterEdit = {}, onToggleSelect = {}, onExitEdit = {},
@@ -298,9 +305,21 @@ class GalleryShelfTest {
         compose.onNodeWithText("全部").assertIsNotDisplayed()
         compose.onNodeWithText("2001年2月3日").assertIsDisplayed()
 
-        // 展示架隐藏分组，时间选项只在展开排序后出现。
+        // 一级菜单只展示大类。展示架可以按时间分组，但不能再按软件分组。
         compose.onNodeWithContentDescription("更多设置").performTouchInput { click() }
         compose.onNodeWithText("按软件分组").assertDoesNotExist()
+        compose.onNodeWithText("按时间分组").assertDoesNotExist()
+        compose.onNodeWithText("不分组").assertDoesNotExist()
+        compose.onNodeWithText("分组").performTouchInput { click() }
+        compose.onNodeWithText("按软件分组").assertDoesNotExist()
+        compose.onNodeWithText("不分组").assertIsDisplayed()
+        compose.onNodeWithText("按时间分组").performTouchInput { click() }
+        compose.runOnIdle { assertEquals(GalleryGrouping.Time, grouping) }
+        compose.onNodeWithText("32 / 32 项").assertIsDisplayed()
+        compose.onNodeWithText("2001年2月3日").assertDoesNotExist()
+
+        // 更改排序后保留分组选择。
+        compose.onNodeWithContentDescription("更多设置").performTouchInput { click() }
         compose.onNodeWithText("2 列").assertDoesNotExist()
         compose.onNodeWithText("筛选").assertIsDisplayed()
         compose.onNodeWithText("按加入时间").assertDoesNotExist()
@@ -308,14 +327,22 @@ class GalleryShelfTest {
         compose.onNodeWithText("按加入时间").performTouchInput { click() }
         compose.runOnIdle {
             assertEquals(GallerySortOrder.Added, sort)
+            assertEquals(GalleryGrouping.Time, grouping)
             shelfMode = false
             active = null
         }
-        // 切回标准模式后恢复筛选、分组，列数在两个模式下都只从设置显式选择。
+        // 标准模式的「按软件分组」也移到了二级菜单；选择不分组后取消时间分段。
         compose.onNodeWithContentDescription("按游戏筛选").assertIsDisplayed()
         compose.onNodeWithContentDescription("更多设置").performTouchInput { click() }
-        compose.onNodeWithText("按软件分组").assertIsDisplayed()
+        compose.onNodeWithText("按软件分组").assertDoesNotExist()
         compose.onNodeWithText("2 列").assertDoesNotExist()
+        compose.onNodeWithText("分组").performTouchInput { click() }
+        compose.onNodeWithText("按软件分组").assertIsDisplayed()
+        compose.onNodeWithText("按时间分组").assertIsDisplayed()
+        compose.onNodeWithText("不分组").performTouchInput { click() }
+        compose.runOnIdle { assertEquals(GalleryGrouping.None, grouping) }
+        compose.onNodeWithText("32 项").assertIsDisplayed()
+        compose.onNodeWithText("32 / 32 项").assertDoesNotExist()
     }
 
     @Test

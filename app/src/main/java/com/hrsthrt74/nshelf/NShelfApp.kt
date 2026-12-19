@@ -538,12 +538,12 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                                     onSelectFilter = gallery::setFilter,
                                     mediaFilter = gallery.mediaFilter,
                                     onSelectMediaFilter = gallery::chooseMediaFilter,
-                                    groupByApp = gallery.groupByApp,
-                                    onToggleGroupByApp = gallery::toggleGroupByApp,
+                                    grouping = gallery.grouping,
+                                    onSelectGrouping = gallery::chooseGrouping,
                                     // 排序：默认按拍摄时间，三点菜单里可切成按加入时间
                                     sortOrder = gallery.sortOrder,
                                     onSelectSort = gallery::chooseSort,
-                                    // 分组：空列表 = 不分段（没开开关，或者筛到了某一组）
+                                    // 时间分组在筛选单个游戏后也会按当前可见列表生成段首。
                                     groups = gallery.groups,
                                     loading = gallery.loading,
                                     preferredColumns = gallery.columns,
