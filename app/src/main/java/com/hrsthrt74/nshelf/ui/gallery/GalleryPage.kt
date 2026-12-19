@@ -603,8 +603,9 @@ internal fun GalleryPage(
             items = items,
             topIndex = topIndex,
             filters = filters,
-            // 展示架下方单独写游戏名，顶栏显示当前时间段或日期。
+            // 展示架下方单独写游戏名，顶栏无需重复。
             activeFilter = activeFilter.takeUnless { shelfMode },
+            grouping = grouping,
             activeGroup = activeGroup,
             // 从后台回来会重读相册。已有内容时保持展示架日期，避免短暂跳成「正在读取相册」。
             loading = loading && (!shelfMode || items.isEmpty()),
@@ -1008,10 +1009,10 @@ private const val SCREENSHOT_ASPECT = 16f / 9f
 /**
  * 相册页顶栏的两行标题。
  *
- * - 大标题（first）：标准模式筛选后显示游戏名；分段时显示顶部的软件名或时间段
- *   （[activeGroup]）；否则显示滚到顶部的那一项的日期（今年省略年份）；
+ * - 大标题（first）：标准模式筛选后显示游戏名；按软件分组时显示顶部的软件名，
+ *   按时间分组时省略日期，不分组时显示顶部那一项的日期（今年省略年份）；
  *   还没读到东西时给空串，让位给正文的空状态。
- * - 小标题（second）：数量。分组时写成「本组 / 总数」，一眼能看出这组占多少、整个图库多少；
+ * - 小标题（second）：按时间分组时隐藏，按软件分组时显示「本组 / 总数」；
  *   不分组的日常视图里两者是一样的，就只写一个总数。空列表不显示（空状态里已经说过了）。
  *
  * 返回 Pair 而不是 data class：只有两项，就地解构够用，不多造类型。
@@ -1021,6 +1022,7 @@ private fun galleryTitles(
     topIndex: Int,
     filters: List<GameFilter>,
     activeFilter: String?,
+    grouping: GalleryGrouping,
     activeGroup: GalleryGroup?,
     loading: Boolean,
 ): Pair<String, String?> {
@@ -1029,12 +1031,15 @@ private fun galleryTitles(
     val title = when {
         active != null -> active.label
         loading -> "正在读取相册"
-        // 分组时标题跟着组走：滚到哪一组就显示哪一组的名字
+        // 时间分组的日期已写在网格里。即使分组数据尚未就绪，也不要回退到单项日期。
+        grouping == GalleryGrouping.Time -> ""
         activeGroup != null -> activeGroup.label
         top != null -> formatGalleryDate(top)
         else -> ""
     }
     val subtitle = when {
+        // 时间分组不展示数量，避免滚动时顶栏反复切换各日期的项数。
+        grouping == GalleryGrouping.Time -> null
         top == null -> null
         // 分组时把「本组多少项 / 全库多少项」一起给出来
         activeGroup != null -> "${activeGroup.count} / ${items.size} 项"
@@ -1150,13 +1155,16 @@ private fun GalleryTitleBar(
                         // 加在 Column 上而不是单个 Text 上，标题和小标题才会一起右移、保持左对齐。
                         .padding(start = 4.dp, end = 8.dp),
                 ) {
-                    MochiBlurText(
-                        title,
-                        style = MochiTheme.textStyles.navTitle,
-                        color = scheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    // 时间分组没有标题时跳过文字布局，右侧操作按钮仍然可用。
+                    if (title.isNotEmpty()) {
+                        MochiBlurText(
+                            title,
+                            style = MochiTheme.textStyles.navTitle,
+                            color = scheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                     // 小标题（数量）：换数字本来就走模糊替换；进 / 出编辑态时整行出现 / 消失，
                     // 也用同一套模糊，高度跟着平滑过渡，大标题不会「啪」地跳一格。
                     // 淡出途中要画原来那句（那时入参已经是 null 了），所以把最后一个非空值记下来
