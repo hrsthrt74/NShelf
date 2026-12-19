@@ -767,6 +767,8 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
     fun clearFinished() {
         if (state.downloading || state.busy) return
         if (state.phase == LinkPhase.Connecting || state.phase == LinkPhase.Reading) return
+        // 只有本轮真正结束才重置，传输中临时收起面板仍属于同一轮。
+        helpHintShown = false
         // 「这批传过了」的记忆跟着这一轮一起作废，否则下一批挑到同样的文件会被跳过
         autoDownloadedShare = null
         // 这一批的录像封面也一并扔掉：下一个分享换个视频，留着旧封面只会在文件名相撞时张冠李戴
@@ -792,6 +794,17 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
      */
     fun forgetLastShare() {
         autoDownloadedShare = null
+        helpHintShown = false
+    }
+
+    // 连接和下载共用一次提示机会。随 ViewModel 保留，避免重试或屏幕旋转后重复弹出。
+    private var helpHintShown = false
+
+    /** 由界面在收到失败状态时调用，只有本轮首次失败需要展示帮助入口。 */
+    fun consumeFailureHelpHint(): Boolean {
+        if (helpHintShown) return false
+        helpHintShown = true
+        return true
     }
 
     /**

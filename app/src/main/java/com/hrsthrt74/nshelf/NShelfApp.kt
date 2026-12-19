@@ -403,12 +403,18 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
             }
 
             val lastResult = transfer.state.result
-            LaunchedEffect(lastResult) {
-                if (lastResult != null && lastResult.succeeded > 0) {
-                    toast.show("已保存 ${lastResult.succeeded} 项到相册")
-                    // 下完立刻重读相册，不用等下一次 ON_RESUME
-                    gallery.refresh()
+            val connectionFailed = transfer.state.phase == LinkPhase.Failed
+            LaunchedEffect(lastResult, connectionFailed) {
+                // 部分下载失败时优先显示可点击的帮助，避免保存提示覆盖它。
+                // 已保存的内容仍需立即刷新，具体成功和失败数量由传输面板展示。
+                val saved = lastResult?.succeeded ?: 0
+                val failed = connectionFailed || (lastResult?.failed ?: 0) > 0
+                if (failed && transfer.consumeFailureHelpHint()) {
+                    toast.show("需要帮助？点我查看", onClick = { helpSheet.show() })
+                } else if (saved > 0 && !connectionFailed) {
+                    toast.show("已保存 $saved 项到相册")
                 }
+                if (saved > 0) gallery.refresh()
             }
 
             // 已经连上 Switch 了也不收面板：面板本身就从取景框换成状态和本次内容。
