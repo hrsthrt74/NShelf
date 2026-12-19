@@ -89,7 +89,9 @@ val SwitchGradientStops: List<Pair<Float, Color>> = listOf(
     0.40f to Color(0xFF89D9E2),
     0.50f to Color(0xFFCED9FF),
     0.62f to Color(0xFF746BF7),
-    0.81f to Color(0xFFE3A2FF),
+    // 提前进入粉紫色，让浅粉色在 85%～89% 之间保持原色，再按原来的节奏过渡到蓝紫色。
+    0.77f to Color(0xFFE3A2FF),
+    0.85f to Color(0xFFFCD1DD),
     0.89f to Color(0xFFFCD1DD),
     0.95f to Color(0xFFA8ABFF),
 )
