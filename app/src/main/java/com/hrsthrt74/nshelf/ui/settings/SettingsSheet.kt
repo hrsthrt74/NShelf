@@ -61,6 +61,7 @@ import com.hrsthrt74.nshelf.data.AppAppearance
 import com.hrsthrt74.nshelf.data.AppIcon
 import com.hrsthrt74.nshelf.data.AppSettings
 import com.hrsthrt74.nshelf.data.DuplicateCleaner
+import com.hrsthrt74.nshelf.data.GalleryItem
 import com.hrsthrt74.nshelf.data.GameNameLanguage
 import com.hrsthrt74.nshelf.data.MediaUsage
 import com.hrsthrt74.nshelf.data.PreviewSwipeUpPanel
@@ -114,6 +115,8 @@ import ui.feice.mochi.theme.PaletteStyle
 fun SettingsSheet(
     sheet: MochiSheetState,
     settings: AppSettings,
+    /** 图库已加载的媒体，预览无需再查询相册或申请权限。 */
+    galleryItems: () -> List<GalleryItem>,
     /** 当前正在用的桌面图标，由调用方从 PackageManager 读出来传进来 */
     currentIcon: AppIcon,
     /** 整体外观：Mochi / iOS */
@@ -211,6 +214,7 @@ fun SettingsSheet(
 
                         SettingsRoute.Gallery -> GalleryPage(
                             settings = settings,
+                            items = galleryItems(),
                             onGalleryShelfMode = onGalleryShelfMode,
                             onGalleryColumns = onGalleryColumns,
                             onShowHistoricalMedia = onShowHistoricalMedia,

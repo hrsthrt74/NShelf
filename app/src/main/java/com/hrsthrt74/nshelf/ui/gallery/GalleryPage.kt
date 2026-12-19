@@ -442,7 +442,7 @@ internal fun GalleryPage(
         val padSidePx = with(density) { GRID_SIDE_PADDING.toPx() }
         // 展示架也在滚动内容里。日期推算和网格用同一个起点，滑过展示架才开始换行。
         val contentTop = topInset + MochiTitleBarDefaults.Height + 8.dp
-        val shelfUnit = (maxWidth / 2066f).coerceIn(0.215.dp, 0.28.dp)
+        val shelfUnit = galleryShelfUnit(maxWidth)
         val gridTop = contentTop + if (shelfMode) galleryShelfHeight(shelfUnit) else 0.dp
         val padTopPx = with(density) { gridTop.toPx() }
         val spacePx = with(density) { gallerySpacing(liveColumns).toPx() }
@@ -1003,8 +1003,8 @@ private fun GalleryCell(
     }
 }
 
-/** Switch 的截图和录像都是 16:9。 */
-private const val SCREENSHOT_ASPECT = 16f / 9f
+/** Switch 的截图和录像都是 16:9。设置里的缩略预览共用图库的比例、边距、间距和圆角。 */
+internal const val SCREENSHOT_ASPECT = 16f / 9f
 
 /**
  * 相册页顶栏的两行标题。
@@ -1197,7 +1197,7 @@ private fun GalleryTitleBar(
  * 和格间距一起决定「疏密」：3 列时间距只有 4dp，左右再留 16dp 会让两侧显得空，
  * 整块看着比中间稀。12dp 和 3 列的间距比例更顺，1 列时也不至于贴到屏幕边缘。
  */
-private val GRID_SIDE_PADDING = 12.dp
+internal val GRID_SIDE_PADDING = 12.dp
 
 /** 筛选菜单里图标的边长：菜单行高 52dp，20dp 的方块和 20sp 的行内文字视觉上齐平。 */
 private val ICON_SIZE = 20.dp
@@ -1206,7 +1206,7 @@ private val ICON_SIZE = 20.dp
  * 每档列数的格子间距：列越少格子越大，留白也跟着放宽；
  * 3、4 列共用紧凑间距，平板开小窗时也给缩略图留够空间。
  */
-private fun gallerySpacing(columns: Int): Dp = when (columns) {
+internal fun gallerySpacing(columns: Int): Dp = when (columns) {
     1 -> 12.dp
     3, 4 -> 4.dp
     else -> 8.dp
@@ -1215,7 +1215,7 @@ private fun gallerySpacing(columns: Int): Dp = when (columns) {
 /**
  * 每档列数的圆角和间距一起收，3、4 列使用小圆角，避免缩略图边缘裁切过多。
  */
-private fun galleryCorner(columns: Int): Dp = when (columns) {
+internal fun galleryCorner(columns: Int): Dp = when (columns) {
     1 -> 14.dp
     3, 4 -> 6.dp
     else -> 10.dp

@@ -26,6 +26,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import com.hrsthrt74.nshelf.data.AppSettings
 import com.hrsthrt74.nshelf.data.DuplicateCleaner
+import com.hrsthrt74.nshelf.data.GalleryItem
 import com.hrsthrt74.nshelf.data.GameNameLanguage
 import com.hrsthrt74.nshelf.data.PreviewSwipeUpPanel
 import com.hrsthrt74.nshelf.data.ShareMode
@@ -39,6 +40,7 @@ import ui.feice.mochi.list.MochiListRow
 @Composable
 internal fun GalleryPage(
     settings: AppSettings,
+    items: List<GalleryItem>,
     onGalleryShelfMode: (Boolean) -> Unit,
     onGalleryColumns: (Int) -> Unit,
     onShowHistoricalMedia: (Boolean) -> Unit,
@@ -53,56 +55,35 @@ internal fun GalleryPage(
     onMuteVideo: (Boolean) -> Unit,
     onCleanDuplicates: suspend () -> DuplicateCleaner.Result,
 ) {
-    // 旧版平板可能保存了 1 列，设置里要选中图库实际显示的 2 列。
-    val columnRange = galleryColumnRange(rememberIsTablet())
     SettingsPageColumn {
-        SettingsSection(
-            title = "显示",
-            footer = "展示架模式下，左右滑动卡带盒就能切换游戏筛选。",
-        ) {
+        // 旧版平板可能保存了 1 列，预览和选项都按图库实际能显示的列数来排。
+        val columnRange = galleryColumnRange(rememberIsTablet())
+        val columns = settings.galleryColumns.coerceIn(columnRange)
+        GalleryModePicker(settings.galleryShelfMode, columns, items, onGalleryShelfMode)
+        SettingsSection(title = null, footer = "无法获取首选语言名时会自动回退。") {
             SettingToggles(
-                ToggleRow(
-                    label = "图库模式",
-                    options = listOf("展示架" to true, "标准" to false),
-                    value = settings.galleryShelfMode,
-                    onChange = onGalleryShelfMode,
-                ),
                 ToggleRow(
                     label = "网格列数",
                     options = columnRange.map { "$it 列" to it },
-                    value = settings.galleryColumns.coerceIn(columnRange),
+                    value = columns,
                     onChange = onGalleryColumns,
+                ),
+                ToggleRow(
+                    label = "游戏名语言",
+                    options = listOf(
+                        "繁中" to GameNameLanguage.Chinese,
+                        "日文" to GameNameLanguage.Japanese,
+                        "英文" to GameNameLanguage.English,
+                    ),
+                    value = settings.gameNameLanguage,
+                    onChange = onGameNameLanguage,
                 ),
             )
         }
-        GameLanguageSection(settings, onGameNameLanguage)
         ActionSection(settings, onShareMode, onPreviewSwipeUpPanel)
         VideoSection(settings, onLoopVideo, onAutoPlayVideo, onMuteVideo)
         OtherSection(settings, onShowHistoricalMedia, onGalleryOtherTipVisible)
         CleanupSection(onCleanDuplicates)
-    }
-}
-
-/** 语言属于显示设置，单独保留回退说明。 */
-@Composable
-private fun GameLanguageSection(settings: AppSettings, onGameNameLanguage: (GameNameLanguage) -> Unit) {
-    // 游戏名语言：行标题自己够用，footer 只补一句「取不到会怎么办」
-    SettingsSection(
-        title = null,
-        footer = "无法获取首选语言名时会自动回退。",
-    ) {
-        SettingToggles(
-            ToggleRow(
-                label = "游戏名语言",
-                options = listOf(
-                    "繁中" to GameNameLanguage.Chinese,
-                    "日文" to GameNameLanguage.Japanese,
-                    "英文" to GameNameLanguage.English,
-                ),
-                value = settings.gameNameLanguage,
-                onChange = onGameNameLanguage,
-            ),
-        )
     }
 }
 

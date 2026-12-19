@@ -726,6 +726,8 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
             SettingsSheet(
                 sheet = settingsSheet,
                 settings = settings,
+                // 仅在进入图库设置时读取，排序、游戏名语言和媒体增删都跟随现有图库。
+                galleryItems = { gallery.sortedItems },
                 currentIcon = currentIcon,
                 // 换外观：写进 DataStore，settings 流推回来之后整棵树按新外观重装
                 onAppearance = { appearance -> scope.launch { settingsRepo.setAppearance(appearance) } },

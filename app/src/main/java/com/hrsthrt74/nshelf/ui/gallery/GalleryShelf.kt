@@ -126,6 +126,9 @@ private val ShelfTitleTransition = MochiBlurTransition(
     exit = tween(65, easing = LinearOutSlowInEasing),
 )
 
+/** 图库和设置里的缩略展示架按同一宽度规则换算盒脊、内托及盒间距。 */
+internal fun galleryShelfUnit(width: Dp): Dp = (width / 2066f).coerceIn(0.215.dp, 0.28.dp)
+
 /** 给标题预留随系统字号变化的一行，避免大字体时压到第一排图片。 */
 @Composable
 internal fun galleryShelfHeight(unit: Dp): Dp =

@@ -220,6 +220,9 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
      */
     private val sortedState = derivedStateOf { sortItems(items) }
 
+    /** 设置页预览的是「全部」，沿用图库排序，不受当前游戏或媒体类型筛选影响。 */
+    internal val sortedItems: List<GalleryItem> get() = sortedState.value
+
     /**
      * 只按媒体类型过滤后的列表，游戏筛选还没叠上来。
      *
