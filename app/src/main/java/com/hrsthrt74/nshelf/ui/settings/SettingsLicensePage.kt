@@ -36,9 +36,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.hrsthrt74.nshelf.ui.sheetContentWidth
+import com.hrsthrt74.nshelf.R
 import com.mikepenz.aboutlibraries.Libs
 import com.mikepenz.aboutlibraries.entity.Library
-import com.mikepenz.aboutlibraries.util.withContext
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.effect.mask.mochiScrollFadeMask
 import ui.feice.mochi.list.MochiListDefaults
@@ -82,7 +82,13 @@ internal fun LicensePage() {
     // 解析本地 raw 资源：文件只有几十 KB，remember 里同步读一次就够，
     // 不必为了它另起一个带 loading 的 Flow（翻页动画期间多一次转圈反而更晃眼）
     val libraries = remember(context) {
-        runCatching { Libs.Builder().withContext(context).build().libraries }
+        runCatching {
+            // 直接引用插件生成的资源 ID，让 release 资源压缩器能追踪到许可清单。
+            // 读取后交给 AboutLibraries 解析，避免按名称查找时因资源被裁剪而返回空列表。
+            val json = context.resources.openRawResource(R.raw.aboutlibraries)
+                .bufferedReader().use { it.readText() }
+            Libs.Builder().withJson(json).build().libraries
+        }
             .getOrDefault(emptyList())
             // 固定按名字排序：JSON 里的顺序跟着依赖解析走，换个构建环境就可能变，
             // 排序后同一份依赖在任何人手机上看到的名次都一样，找起来有肌肉记忆
