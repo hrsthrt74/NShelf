@@ -25,6 +25,8 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -128,6 +130,7 @@ fun TransferPage(
     /** 打开帮助中心。按钮贴在「设置」左边 */
     onOpenHelp: () -> Unit,
     onRefresh: () -> Unit,
+    showSettingsBadge: Boolean = false,
 ) {
     val haptic = LocalHapticFeedback.current
 
@@ -167,6 +170,7 @@ fun TransferPage(
 
                 TransferActionButton(
                     icon = "settings",
+                    showBadge = showSettingsBadge,
                     label = "设置",
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.Confirm)
@@ -189,6 +193,7 @@ internal fun TransferActionButton(
     modifier: Modifier,
     style: MochiButtonStyle = MochiButtonStyle.Filled,
     enabled: Boolean = true,
+    showBadge: Boolean = false,
 ) {
     var pressCount by remember { mutableIntStateOf(0) }
     MochiButton(
@@ -223,6 +228,10 @@ internal fun TransferActionButton(
             }
         }
         Text(label)
+        // 小圆点跟随按钮文字，保留原按钮的整块点击区域。
+        if (showBadge) {
+            Spacer(Modifier.size(8.dp).background(MochiTheme.colorScheme.primary, CircleShape))
+        }
     }
 }
 

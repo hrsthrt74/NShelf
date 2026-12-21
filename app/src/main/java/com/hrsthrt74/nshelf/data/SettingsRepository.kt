@@ -43,6 +43,13 @@ import java.io.IOException
  * 读取方拿到的永远是一份完整的 [AppSettings]，不用关心某个键存不存在。
  */
 data class AppSettings(
+    // 看过邀请只清角标，不代表同意。老版本升级也默认关闭。
+    val analyticsEnabled: Boolean = false,
+    val analyticsSeen: Boolean = false,
+    // 邀请只在主动关闭或选择授权后收起，与角标是否已读无关。
+    val analyticsInviteDismissed: Boolean = false,
+    // 仅控制设置目录里的调试入口，独立于统计授权，重置邀请后仍保留。
+    val debugUnlocked: Boolean = false,
     /**
      * 整体外观（主题）。
      *
@@ -303,6 +310,26 @@ private val Context.settingsDataStore: DataStore<Preferences> by preferencesData
  * 所以 UI 不用另存一份状态，也不会两边不同步。枚举存的是 `name`，改枚举项等于丢用户已存的设置。
  */
 class SettingsRepository(private val context: Context) {
+    // 只写已读位，避免延迟到达的已读事件覆盖刚选择的开关值。
+    suspend fun markAnalyticsSeen() = write { it[Keys.AnalyticsSeen] = true }
+
+    suspend fun unlockDebug() = write { it[Keys.DebugUnlocked] = true }
+
+    // 一次事务恢复首次使用的三项默认值，避免已开启统计和未读邀请同时出现。
+    // 不触碰本地传输次数、其他偏好或调试入口，也不尝试删除服务器上的历史记录。
+    suspend fun resetAnalytics() = write {
+        it.remove(Keys.AnalyticsSeen)
+        it.remove(Keys.AnalyticsInviteDismissed)
+        it.remove(Keys.AnalyticsEnabled)
+    }
+
+    // 明确允许、拒绝、点叉或主动关闭开关后都不再邀请。
+    suspend fun setAnalyticsEnabled(enabled: Boolean) = write {
+        it[Keys.AnalyticsSeen] = true
+        it[Keys.AnalyticsEnabled] = enabled
+        it[Keys.AnalyticsInviteDismissed] = true
+    }
+
 
     /** 设置的流。读不出来（文件损坏等）时按默认设置继续跑，别让页面崩在这儿。 */
     val settings: Flow<AppSettings> = context.settingsDataStore.data
@@ -311,6 +338,11 @@ class SettingsRepository(private val context: Context) {
             AppSettings(
                 appearance = prefs[Keys.Appearance].toEnum(AppAppearance.Mochi),
                 vpnHintDismissed = prefs[Keys.VpnHintDismissed] ?: false,
+                analyticsEnabled = prefs[Keys.AnalyticsEnabled] ?: false,
+                analyticsSeen = prefs[Keys.AnalyticsSeen] ?: false,
+                // 旧版只有已读位，无法区分看过和点叉。未授权时恢复卡片，保留角标状态。
+                analyticsInviteDismissed = prefs[Keys.AnalyticsInviteDismissed] ?: false,
+                debugUnlocked = prefs[Keys.DebugUnlocked] ?: false,
                 hotspotHintDismissed = prefs[Keys.HotspotHintDismissed] ?: false,
                 // 默认便携模式：老用户没有这个键时，取景框行为和以前一模一样
                 viewfinderZoomPreset = prefs[Keys.ViewfinderZoomPreset]
@@ -502,6 +534,10 @@ class SettingsRepository(private val context: Context) {
     private object Keys {
         val Appearance = stringPreferencesKey("appearance")
         val VpnHintDismissed = booleanPreferencesKey("vpn_hint_dismissed")
+        val AnalyticsSeen = booleanPreferencesKey("analytics_seen")
+        val AnalyticsInviteDismissed = booleanPreferencesKey("analytics_invite_dismissed")
+        val AnalyticsEnabled = booleanPreferencesKey("analytics_enabled")
+        val DebugUnlocked = booleanPreferencesKey("debug_unlocked")
         val HotspotHintDismissed = booleanPreferencesKey("hotspot_hint_dismissed")
         /** 取景框缩放预设（portable / tv）。键名别动，改了等于把用户选的预设退回默认。 */
         val ViewfinderZoomPreset = stringPreferencesKey("viewfinder_zoom_preset")

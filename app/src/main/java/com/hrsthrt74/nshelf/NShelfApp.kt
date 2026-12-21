@@ -19,6 +19,9 @@
 package com.hrsthrt74.nshelf
 
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.LocalActivity
+import com.microsoft.clarity.Clarity
+import com.microsoft.clarity.ClarityConfig
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -124,6 +127,31 @@ import ui.feice.mochi.theme.isDark
 
 private const val RouteRoot = "root"
 
+// Clarity 在进程内共享，旋转屏幕重建 Activity 时只重新遮罩窗口，避免重复初始化。
+private var analyticsStarted = false
+
+private fun updateAnalytics(activity: android.app.Activity, enabled: Boolean) {
+    // 调试包只验证界面和本地设置，不向正式项目发送测试数据。
+    if (activity.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) return
+    if (!enabled) {
+        // 从未同意时不调用 SDK。撤回时先暂停采集，再撤回存储授权。
+        if (analyticsStarted) {
+            Clarity.pause()
+            Clarity.consent(false, false)
+        }
+        return
+    }
+
+    if (!analyticsStarted) {
+        analyticsStarted = Clarity.initialize(activity, ClarityConfig("zwdt0h3lk3")) == true
+        if (!analyticsStarted) return
+    }
+    // 相册和扫码共用主窗口，统一遮罩，不依赖每个新页面单独声明。
+    Clarity.maskView(activity.window.decorView)
+    Clarity.consent(false, true)
+    if (Clarity.isPaused() == true) Clarity.resume()
+}
+
 /**
  * 从系统 WLAN / 互联网面板回到 App 之后，等这么久再接着做事。
  *
@@ -158,6 +186,11 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
     // setKeepOnScreenCondition），用户看不到任何「临时配色」。
     // DataStore 首次读取通常只有几毫秒，不会让人觉得卡在 logo 上。
     val settings = loadedSettings ?: return
+    // 等本地授权读取完成再初始化。用户可能在 Activity 已启动后才选择加入。
+    val activity = LocalActivity.current
+    LaunchedEffect(activity, settings.analyticsEnabled) {
+        if (activity != null) updateAnalytics(activity, settings.analyticsEnabled)
+    }
 
     // 清理重复文件的工具：无状态、只依赖 ContentResolver，remember 一下复用
     val duplicateCleaner = remember(context) { DuplicateCleaner(context) }
@@ -535,6 +568,7 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                                     // 「看进度」不再过前置判断：面板里已经有内容了，直接开
                                     onOpenSheet = { transferSheet.show() },
                                     onOpenSettings = { openSettings(inGallery = false) },
+                                    showSettingsBadge = !settings.analyticsSeen,
                                     // 首页「帮助」打开帮助中心，关掉就落回这里。
                                     // 和传输面板顶栏那颗「帮助」不同：那条路仍直达四步发送流程
                                     onOpenHelp = { helpCenterSheet.show() },
@@ -730,6 +764,16 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
             )
 
             SettingsSheet(
+                onAnalyticsSeen = { scope.launch { settingsRepo.markAnalyticsSeen() } },
+                onUnlockDebug = { scope.launch { settingsRepo.unlockDebug() } },
+                onResetAnalytics = {
+                    // 重置后直接收起面板。回到设置目录会立刻消费刚恢复的未读角标。
+                    scope.launch {
+                        settingsRepo.resetAnalytics()
+                        settingsSheet.hide()
+                    }
+                },
+                onAnalyticsChange = { enabled -> scope.launch { settingsRepo.setAnalyticsEnabled(enabled) } },
                 sheet = settingsSheet,
                 startInGallery = startInGallerySettings,
                 settings = settings,

@@ -90,6 +90,7 @@ aboutLibraries {
 }
 
 dependencies {
+    implementation("com.microsoft.clarity:clarity:3.11.0")
     implementation(platform(libs.androidx.compose.bom))
 
     // UI：mochi（不使用 Material3）

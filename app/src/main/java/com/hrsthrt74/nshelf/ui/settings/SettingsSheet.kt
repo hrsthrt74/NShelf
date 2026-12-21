@@ -39,6 +39,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInWindow
+import ui.feice.mochi.basic.MochiButton
+import ui.feice.mochi.basic.MochiButtonStyle
+import ui.feice.mochi.basic.MochiDialog
+import ui.feice.mochi.basic.MochiDialogAction
+import ui.feice.mochi.basic.MochiDialogActionRole
+import kotlinx.collections.immutable.persistentListOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -77,11 +86,13 @@ import ui.feice.mochi.effect.mask.mochiScrollFadeMask
 import ui.feice.mochi.icons.MochiIconStyle
 import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.list.MochiListDefaults
+import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.navigation.MochiNavDefaults
 import ui.feice.mochi.navigation.MochiNavHost
 import ui.feice.mochi.navigation.MochiNavigator
 import ui.feice.mochi.navigation.rememberMochiNavigator
 import ui.feice.mochi.shape.MochiCapsule
+import ui.feice.mochi.shape.MochiRoundedRectangle
 import ui.feice.mochi.theme.ColorSchemeMode
 import ui.feice.mochi.theme.MochiDefaults
 import ui.feice.mochi.theme.MochiTheme
@@ -117,6 +128,10 @@ fun SettingsSheet(
     /** 从帮助页打开时直接显示图库设置。 */
     startInGallery: Boolean,
     settings: AppSettings,
+    onAnalyticsSeen: () -> Unit,
+    onUnlockDebug: () -> Unit,
+    onResetAnalytics: () -> Unit,
+    onAnalyticsChange: (Boolean) -> Unit,
     /** 图库已加载的媒体，预览无需再查询相册或申请权限。 */
     galleryItems: () -> List<GalleryItem>,
     /** 当前正在用的桌面图标，由调用方从 PackageManager 读出来传进来 */
@@ -193,6 +208,39 @@ fun SettingsSheet(
             // 面板底色（浮起一层的分组底）。每一页都得自己铺一层：侧推途中下一页从右边进来，
             // 不铺就会透出下面那页的卡片
             val surface = MochiDefaults.sheetBackground()
+            // 两个入口共享待确认状态。展示说明时不写入授权，返回或点框外也不会启动 SDK。
+            var confirmingAnalytics by rememberSaveable { mutableStateOf(false) }
+            MochiDialog(
+                visible = confirmingAnalytics,
+                onDismissRequest = { confirmingAnalytics = false },
+                dismissOnOutsideTap = true,
+                title = "开启使用情况分析？",
+                icon = {
+                    // 沿用 Mochi 照片权限示例的 64dp 图标底板、16dp 圆角和 60% 字形比例。
+                    val colors = MochiTheme.colorScheme
+                    Box(
+                        Modifier.size(64.dp).background(
+                            colors.primaryContainer,
+                            remember { MochiRoundedRectangle(16.dp) },
+                        ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        MochiLucideIcon(
+                            "chart-column", style = MochiIconStyle.Filled,
+                            size = 38.dp, tint = colors.onPrimaryContainer,
+                        )
+                    }
+                },
+                message = "Microsoft Clarity 会收集设备型号、系统和应用版本、屏幕信息、所在国家或地区、应用异常、界面布局和触控手势，用于分析使用情况和重建操作回放。\n\n" +
+                    "NShelf 不向 Clarity 提供姓名、账号、相册原文件、二维码内容或 Wi-Fi 密码。Clarity 不直接截屏或录屏，但会使用标识符关联使用记录。\n\n" +
+                    "你可以随时在「设置 → 关于」关闭分析。",
+                actions = persistentListOf(
+                    MochiDialogAction(label = "确认开启", role = MochiDialogActionRole.Primary) {
+                        onAnalyticsChange(true)
+                    },
+                    MochiDialogAction(label = "取消", role = MochiDialogActionRole.Cancel) { },
+                ),
+            )
             MochiNavHost(
                 nav,
                 // 新页推进来时下面那页露出的衬底用面板自己的底色，不用默认的分组底
@@ -255,6 +303,13 @@ fun SettingsSheet(
                         )
 
                         SettingsRoute.About -> AboutPage(
+                            analyticsEnabled = settings.analyticsEnabled,
+                            // 撤回授权直接生效，重新开启时再次展示采集说明。
+                            onAnalyticsChange = { enabled ->
+                                if (enabled) confirmingAnalytics = true else onAnalyticsChange(false)
+                            },
+                            onUnlockDebug = onUnlockDebug,
+                            onOpenPermissions = { nav.push(SettingsRoute.Permissions) },
                             // 顶部那颗图标要和「个性化」色卡里选中的一致，
                             // 所以把同一个 currentIcon 传进去（画法也共用 AppIconFace）
                             currentIcon = currentIcon,
@@ -271,9 +326,18 @@ fun SettingsSheet(
 
                         // 开源许可：第三方组件清单（页面结构见 `SettingsLicensePage.kt`）
                         SettingsRoute.License -> LicensePage()
+                        SettingsRoute.Permissions -> PermissionsHelpPage()
+                        SettingsRoute.Debug -> DebugPage(onResetAnalytics)
 
                         // 剩下的就是根页：目录
-                        else -> SettingsMenu(nav)
+                        else -> SettingsMenu(nav, settings.debugUnlocked) {
+                            // 已读仅控制传输页角标，反复进入设置仍可操作这张卡片。
+                            if (!settings.analyticsEnabled && !settings.analyticsInviteDismissed) AnalyticsInvite(
+                                onSeen = { if (!settings.analyticsSeen) onAnalyticsSeen() },
+                                onClose = { onAnalyticsChange(false) },
+                                onAllow = { confirmingAnalytics = true },
+                            )
+                        }
                     }
                 }
             }
@@ -298,6 +362,8 @@ private object SettingsRoute {
     /** 数据管理：媒体和应用数据的占用统计、游戏图标清理 */
     const val Storage = "settings/storage"
     const val About = "settings/about"
+    const val Permissions = "settings/permissions"
+    const val Debug = "settings/debug"
     /** 关于页里点进去的「给作者加个鸡腿」 */
     const val Donate = "settings/donate"
     /** 关于页里点进去的「开源许可」：构建期生成的第三方组件清单 */
@@ -322,6 +388,8 @@ private fun SettingsHeader(route: String, root: Boolean, onLeading: () -> Unit) 
             SettingsRoute.Usage -> "使用统计"
             SettingsRoute.Storage -> "数据管理"
             SettingsRoute.About -> "关于"
+            SettingsRoute.Permissions -> "权限说明"
+            SettingsRoute.Debug -> "调试"
             // 打赏页的标题就是「支持作者」原来那个分组名，分组小标题去掉后由顶栏接手
             SettingsRoute.Donate -> "支持作者"
             // 开源许可：条目多、要靠顶栏说明这是哪一页，标题不能省
@@ -360,8 +428,9 @@ private fun SettingsHeader(route: String, root: Boolean, onLeading: () -> Unit) 
  * 图标不带底块，图形的颜色就是主题强调色，再垫一层底色反而脏。
  */
 @Composable
-private fun SettingsMenu(nav: MochiNavigator) {
+private fun SettingsMenu(nav: MochiNavigator, debugUnlocked: Boolean, invitation: @Composable () -> Unit) {
     SettingsPageColumn {
+        invitation()
         // 六张卡片算一组，间距比分组之间小一档（和「配色」里那两张卡片同一个节奏）
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SettingsEntry(title = "传输", icon = "arrow-left-right") { nav.push(SettingsRoute.Transfer) }
@@ -370,6 +439,10 @@ private fun SettingsMenu(nav: MochiNavigator) {
             SettingsEntry(title = "使用统计", icon = "chart-column") { nav.push(SettingsRoute.Usage) }
             SettingsEntry(title = "数据管理", icon = "chart-pie") { nav.push(SettingsRoute.Storage) }
             SettingsEntry(title = "关于", icon = "info") { nav.push(SettingsRoute.About) }
+            // 调试入口始终追加在目录末尾，普通用户的六个入口顺序不变。
+            if (debugUnlocked) {
+                SettingsEntry(title = "调试", icon = "bug") { nav.push(SettingsRoute.Debug) }
+            }
         }
     }
 }
@@ -439,6 +512,65 @@ private fun SettingsEntry(title: String, icon: String, onClick: () -> Unit) {
 
 /** 目录行的上下留白：库里是 15dp（行高 52），这里加到 20dp，行高约 62dp。 */
 private val EntryVerticalPadding = 20.dp
+
+/** 重置按钮只出现在解锁后的调试子页。先说明会关闭分析，避免误以为仅清除角标。 */
+@Composable
+private fun DebugPage(onResetAnalytics: () -> Unit) {
+    SettingsPageColumn {
+        SettingsSection(
+            title = "使用情况分析",
+            footer = "关闭分析，恢复邀请卡片和未读角标，并返回传输页。本地传输记录不受影响。",
+        ) {
+            MochiListRow(title = "重置使用情况分析状态", onClick = onResetAnalytics)
+        }
+    }
+}
+
+// 「关于」本身已有开关，只有帮助页需要额外标明开关位置。
+internal const val AnalyticsDescription =
+    "开启后，Microsoft Clarity 会收集设备信息、应用版本、界面布局和点击手势，用于分析使用情况和回放操作。"
+
+@Composable
+private fun AnalyticsInvite(onSeen: () -> Unit, onClose: () -> Unit, onAllow: () -> Unit) {
+    var reported by remember { mutableStateOf(false) }
+    SettingsSection(title = null) {
+        Column(
+            Modifier.fillMaxWidth().padding(16.dp).onGloballyPositioned { coordinates ->
+                // 面板可能提前组合，等卡片进入窗口才消费提醒，不要求用户点击。
+                if (!reported && !coordinates.boundsInWindow().isEmpty) {
+                    reported = true
+                    onSeen()
+                }
+            },
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            // 图标与标题对齐，正文在标题下方换行，按钮使用整张卡片的宽度。
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                MochiLucideIcon(
+                    "chart-column", style = MochiIconStyle.Filled, size = 28.dp, tint = MochiTheme.colorScheme.primary,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("帮助改进 NShelf", modifier = Modifier.weight(1f), style = MochiTheme.textStyles.body)
+                        // 收紧标题行，保留 Compose 为可点击元素自动扩展的触控范围。
+                        Box(
+                            Modifier.size(26.dp).clip(MochiCapsule)
+                                .clickable(onClickLabel = "关闭邀请", role = Role.Button, onClick = onClose),
+                            contentAlignment = Alignment.Center,
+                        ) { MochiLucideIcon("x", size = 15.dp, tint = MochiTheme.colorScheme.onSurfaceVariant) }
+                    }
+                    HelpBody("本应用可选启用 Microsoft Clarity 匿名统计，以助于我们改进应用。这是可选的，且默认关闭。")
+                }
+            }
+            // 两个选项同宽同色。拒绝与叉号都收起邀请，保持统计关闭。
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                MochiButton(onClick = onClose, style = MochiButtonStyle.Outlined, modifier = Modifier.weight(1f)) { Text("拒绝") }
+                MochiButton(onClick = onAllow, style = MochiButtonStyle.Outlined, modifier = Modifier.weight(1f)) { Text("允许") }
+            }
+        }
+    }
+}
 
 /**
  * 目录行的左右留白：库里 [MochiListDefaults.RowPadding] 是 16dp，

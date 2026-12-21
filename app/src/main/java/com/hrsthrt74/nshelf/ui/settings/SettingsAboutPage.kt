@@ -93,6 +93,7 @@ import ui.feice.mochi.list.MochiListLeadingStyle
 import ui.feice.mochi.list.MochiListDefaults
 import ui.feice.mochi.shape.MochiRoundedRectangle
 import ui.feice.mochi.list.MochiListRow
+import ui.feice.mochi.basic.MochiSwitch
 import ui.feice.mochi.theme.MochiTheme
 import ui.feice.mochi.theme.prominent
 
@@ -183,6 +184,10 @@ private val AboutHeaderVerticalPadding = 20.dp
  */
 @Composable
 internal fun AboutPage(
+    analyticsEnabled: Boolean,
+    onAnalyticsChange: (Boolean) -> Unit,
+    onUnlockDebug: () -> Unit,
+    onOpenPermissions: () -> Unit,
     /** 当前正在用的桌面图标，和「个性化」页色卡里选中的是同一套 */
     currentIcon: AppIcon,
     /** 「给作者加个鸡腿」：在本面板里推进一页，内容是赞赏码（`SettingsDonatePage.kt`） */
@@ -204,7 +209,11 @@ internal fun AboutPage(
         Box(contentAlignment = Alignment.TopCenter) {
             var reward by remember { mutableIntStateOf(0) }
             SettingsSection(title = null) {
-                AboutHeader(icon = currentIcon, version = version, onOneUp = { reward++ })
+                AboutHeader(icon = currentIcon, version = version, onOneUp = { reward++ }) {
+                    // 连点只解锁菜单项，任何重置操作都需进入调试页主动执行。
+                    onUnlockDebug()
+                    Toast.makeText(context, "已解锁「设置 → 调试」", Toast.LENGTH_SHORT).show()
+                }
             }
             // 上一条还没消失就又攒满八下时，从头播放，旧动画随 key 一起销毁。
             if (reward != 0) key(reward) {
@@ -281,8 +290,19 @@ internal fun AboutPage(
             )
         }
 
+        // 权限和分析选项放在项目链接下方，复用帮助中心的说明和首次邀请的授权开关。
+        SettingsSection(title = null, footer = AnalyticsDescription) {
+            MochiListRow(title = "权限说明", onClick = onOpenPermissions, chevron = true)
+            MochiListRow(
+                title = "匿名使用情况分析",
+                trailing = {
+                    MochiSwitch(checked = analyticsEnabled, onCheckedChange = onAnalyticsChange)
+                },
+            )
+        }
+
         // 整页最后一行署名：不进卡片、不可点，纯粹留一句作者的话垫底。
-        // 放在 SettingsPageColumn 的末尾，是为了让它排在开源许可之后 —— 列表滚动到底
+        // 放在 SettingsPageColumn 的末尾，让它排在所有卡片之后。列表滚动到底
         // 看见它，就知道这页真的到头了；塞进任何一张卡片里都会让它看起来像个可点的设置项。
         //
         // 字号用 footnote（和封面版本号同一档），颜色取次要色压低存在感：这句是给愿意
@@ -325,7 +345,10 @@ private fun AuthorPlatform(modifier: Modifier, icon: Int, label: String, url: St
  * 上方的 [AboutHeaderVerticalPadding] 也给图标跳起时留出空间。
  */
 @Composable
-private fun AboutHeader(icon: AppIcon, version: String, onOneUp: () -> Unit) {
+private fun AboutHeader(icon: AppIcon, version: String, onOneUp: () -> Unit, onVersionTaps: () -> Unit) {
+    // 连点版本号七次解锁调试页。停顿超过一秒重新计数，和图标彩蛋互不干扰。
+    var taps by remember { mutableIntStateOf(0) }
+    var lastTap by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
     val cs = MochiTheme.colorScheme
     val ts = MochiTheme.textStyles
 
@@ -348,6 +371,15 @@ private fun AboutHeader(icon: AppIcon, version: String, onOneUp: () -> Unit) {
         // 前缀 v 恒带，版本号读不到时只留一个「—」，不显示成光秃秃的 v
         Text(
             text = "v" + version.ifEmpty { "—" },
+            modifier = Modifier.clickable(interactionSource = null, indication = null) {
+                val now = android.os.SystemClock.uptimeMillis()
+                taps = if (now - lastTap > 1000L) 1 else taps + 1
+                lastTap = now
+                if (taps == 7) {
+                    taps = 0
+                    onVersionTaps()
+                }
+            },
             style = ts.footnote,
             color = cs.onSurfaceVariant,
         )

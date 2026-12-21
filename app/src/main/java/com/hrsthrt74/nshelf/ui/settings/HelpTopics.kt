@@ -213,6 +213,7 @@ internal fun MediaPrivacyPage() {
         HelpNoteCard {
             HelpNote("下载封面时，NShelf 会向第三方封面服务发送游戏编号，无需上传截图或视频。")
             HelpNote("当你主动分享时，所选文件会交给你选择的应用，由该应用处理。")
+            HelpNote(AnalyticsDescription + "可在「设置 → 关于」随时关闭。")
         }
     }
 }
