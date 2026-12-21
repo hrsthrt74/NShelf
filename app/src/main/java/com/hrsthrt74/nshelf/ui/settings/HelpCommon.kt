@@ -27,13 +27,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.theme.MochiTheme
 
 /**
- * 帮助页的文本卡片，三个帮助页（无法发送截图 / 其他分类 / 截图识别）共用。
+ * 帮助中心各篇说明共用的文本卡片。
  *
  * 抽出来的理由：这三页原先各写一份 `SettingsSection { Column(padding) { Text } }`，
  * padding、间距、字号都是复制粘贴的，改样式得改三遍，还容易改漏一处。
@@ -67,7 +68,7 @@ private val HelpLineHeight = 24.sp
 /**
  * 帮助正文的统一样式：subhead（15sp）+ 正文色（onSurface）+ 放宽的行高。
  *
- * 三页都从这里取，改样式只改这一个函数。
+ * 所有帮助正文都从这里取，改样式只改这一个函数。
  */
 @Composable
 private fun helpBodyStyle() = MochiTheme.textStyles.subhead.copy(lineHeight = HelpLineHeight)
@@ -128,10 +129,10 @@ internal fun HelpNote(text: String) {
  * 也给别人自绘的卡片（如「其他」分类页的插图卡）统一正文样式。
  */
 @Composable
-internal fun HelpBody(text: String) {
+internal fun HelpBody(text: String, color: Color = MochiTheme.colorScheme.onSurface) {
     Text(
         text = text,
         style = helpBodyStyle(),
-        color = MochiTheme.colorScheme.onSurface,
+        color = color,
     )
 }

@@ -216,13 +216,19 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                 detents = listOf(MochiSheetDetent.Large),
                 initial = MochiSheetDetent.Large,
             )
+            // 每次打开时指定起始页，避免从帮助直达图库后，首页的设置按钮也跳过目录。
+            var startInGallerySettings by rememberSaveable { mutableStateOf(false) }
+            fun openSettings(inGallery: Boolean) {
+                startInGallerySettings = inGallery
+                settingsSheet.show()
+            }
             // 「如何发送截图」面板：全屏，只由传输面板（取景框顶栏那颗「帮助」）打开。
             // 首页那颗「帮助」改开下面的帮助中心了，这里只留一条直达四步流程的路
             val helpSheet = rememberMochiSheetState(
                 detents = listOf(MochiSheetDetent.Large),
                 initial = MochiSheetDetent.Large,
             )
-            // 帮助中心：首页「帮助」按钮打开的全屏面板，目录里是从「关于」搬过来的三条帮助。
+            // 首页的帮助中心包含常见问题快捷入口和分类目录。
             // 里面点「扫码连接」要先收起它自己，再走 requestScan
             val helpCenterSheet = rememberMochiSheetState(
                 detents = listOf(MochiSheetDetent.Large),
@@ -528,8 +534,8 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                                     onScan = requestScan,
                                     // 「看进度」不再过前置判断：面板里已经有内容了，直接开
                                     onOpenSheet = { transferSheet.show() },
-                                    onOpenSettings = { settingsSheet.show() },
-                                    // 首页「帮助」打开帮助中心（三条帮助的目录），关掉就落回这里。
+                                    onOpenSettings = { openSettings(inGallery = false) },
+                                    // 首页「帮助」打开帮助中心，关掉就落回这里。
                                     // 和传输面板顶栏那颗「帮助」不同：那条路仍直达四步发送流程
                                     onOpenHelp = { helpCenterSheet.show() },
                                     onRefresh = { transfer.probe() },
@@ -725,6 +731,7 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
 
             SettingsSheet(
                 sheet = settingsSheet,
+                startInGallery = startInGallerySettings,
                 settings = settings,
                 // 仅在进入图库设置时读取，排序、游戏名语言和媒体增删都跟随现有图库。
                 galleryItems = { gallery.sortedItems },
@@ -829,6 +836,7 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
             HelpCenterSheet(
                 sheet = helpCenterSheet,
                 onStartScan = { requestScan() },
+                onOpenGallerySettings = { openSettings(inGallery = true) },
             )
 
             // 提示宿主挂在导航之外，切页时不会重建

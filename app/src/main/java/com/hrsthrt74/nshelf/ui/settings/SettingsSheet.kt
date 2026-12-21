@@ -107,13 +107,15 @@ import ui.feice.mochi.theme.PaletteStyle
  *
  * 分页方式是「目录 + 二级页」，和 iOS 的设置一样：打开面板先看到几个入口
  * （传输 / 图库 / 个性化 / 使用统计 / 数据管理 / 关于），点进去从右侧推进一页，顶栏左边的关闭按钮就地变成返回。
- * 面板内的返回栈由 [MochiNavigator] 管：系统返回、右滑返回都先退页，退到目录页才关面板。
+ * 面板内的返回栈由 [MochiNavigator] 管：系统返回、右滑返回都先退页，退到起始页才关面板。
  *
  * 面板本身是全屏 sheet（只有 Large 一档），不是半屏：设置要一屏一屏地读，半屏会一直要你往上拉。
  */
 @Composable
 fun SettingsSheet(
     sheet: MochiSheetState,
+    /** 从帮助页打开时直接显示图库设置。 */
+    startInGallery: Boolean,
     settings: AppSettings,
     /** 图库已加载的媒体，预览无需再查询相册或申请权限。 */
     galleryItems: () -> List<GalleryItem>,
@@ -179,7 +181,9 @@ fun SettingsSheet(
     // 在原栈上 pop 会带转场、还得等它跑完，重建最省心。
     var session by rememberSaveable { mutableIntStateOf(0) }
     key(session) {
-        val nav = rememberMochiNavigator(SettingsRoute.Root)
+        // 从帮助进入时直接以图库为根页，关闭后回到首页，不再额外经过设置目录。
+        val startRoute = if (startInGallery) SettingsRoute.Gallery else SettingsRoute.Root
+        val nav = rememberMochiNavigator(startRoute)
         MochiSheet(
             sheet,
             // 面板内的返回栈交给 MochiSheet：有子页时系统返回先退页，退回目录页才关面板
@@ -201,6 +205,7 @@ fun SettingsSheet(
                 ) {
                     SettingsHeader(
                         route = route,
+                            root = route == startRoute,
                         onLeading = { if (nav.canPop) nav.pop() else sheet.hide() },
                     )
                     when (route) {
@@ -306,8 +311,7 @@ private object SettingsRoute {
  * 而是就地变形（mochi 的共享顶栏动画），位置和玻璃底都不会跳。
  */
 @Composable
-private fun SettingsHeader(route: String, onLeading: () -> Unit) {
-    val root = route == SettingsRoute.Root
+private fun SettingsHeader(route: String, root: Boolean, onLeading: () -> Unit) {
     val icon = if (root) "x" else "chevron-left"
     MochiSheetHeader(
         modifier = Modifier.sheetContentWidth(),
