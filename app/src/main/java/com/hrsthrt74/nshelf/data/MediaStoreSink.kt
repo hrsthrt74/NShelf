@@ -28,7 +28,7 @@ import java.io.IOException
 import java.io.OutputStream
 
 /**
- * 往系统相册写一个文件：截图进 `Pictures/NShelf`，视频进 `Movies/NShelf`。
+ * 往系统相册写一个文件：截图和视频统一存入 `Pictures/NShelf`。
  *
  * 写完自己的媒体文件在 Android 10+ 不需要任何存储权限；
  * 用 `IS_PENDING` 标记，别人在写一半时看不到半成品。
@@ -43,8 +43,6 @@ class MediaStoreSink(
 ) {
 
     private val collection: Uri = collectionOf(item.isVideo)
-
-    private val relativePath: String = relativePathOf(item.isVideo)
 
     var uri: Uri? = null
         private set
@@ -124,12 +122,8 @@ class MediaStoreSink(
             MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         }
 
-        /** 图片、视频各写进哪个目录（带尾斜杠，MediaStore 存的就是这个形式）。 */
-        fun relativePathOf(isVideo: Boolean): String = if (isVideo) {
-            "${Environment.DIRECTORY_MOVIES}/$FOLDER/"
-        } else {
-            "${Environment.DIRECTORY_PICTURES}/$FOLDER/"
-        }
+        /** 图片和视频分属不同媒体集合，但共用一个相册。保留末尾斜杠以匹配 MediaStore 的目录格式。 */
+        val relativePath: String = "${Environment.DIRECTORY_PICTURES}/$FOLDER/"
 
         /**
          * 把显示名归一：`photo (2).jpg` → `photo.jpg`。
@@ -164,7 +158,7 @@ class MediaStoreSink(
             val entries = mutableMapOf<String, Uri>()
             val collection = collectionOf(isVideo)
             val selection = "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
-            val args = arrayOf("${relativePathOf(isVideo)}%")
+            val args = arrayOf("$relativePath%")
             runCatching {
                 resolver.query(
                     collection,

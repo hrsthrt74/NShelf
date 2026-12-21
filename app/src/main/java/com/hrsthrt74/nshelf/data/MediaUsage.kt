@@ -29,7 +29,7 @@ import kotlinx.coroutines.withContext
 /**
  * NShelf 的存储快照。相册媒体、游戏图标、安装包、其他私有文件分别计量。
  *
- * 媒体口径和 [GalleryRepository] 完全一致：只数 `Pictures/NShelf`、`Movies/NShelf` 两个目录，
+ * 媒体口径和 [GalleryRepository] 完全一致：只数 `Pictures/NShelf` 目录，
  * 回收站里的（`IS_TRASHED = 1`）不算 —— 用户在图库里已经把它们删了，
  * 统计页要是还把回收站算进来，「删了一堆照片但占用没变」会显得像 bug。
  *
@@ -80,7 +80,7 @@ data class MediaUsage(
 class MediaUsageReader(private val context: Context) {
 
     /**
-     * 扫一遍两个目录，顺便量一下本机这块存储还剩多少。
+     * 分别统计相册里的图片和视频，顺便量一下本机这块存储还剩多少。
      *
      * 放到 IO 上跑：虽然 MediaStore 查询是本地操作，但条目多的时候（比如几千段录像）
      * 游标遍历仍会占住线程，不值得赌它一直很快。
@@ -121,11 +121,11 @@ class MediaUsageReader(private val context: Context) {
             .sumOf { it.length() }
     }
 
-    /** 一个目录扫出来的结果：总字节 + 条目数。 */
+    /** 一个媒体集合的统计结果：总字节 + 条目数。 */
     private class Measure(val bytes: Long, val count: Int)
 
     /**
-     * 数一个目录。
+     * 统计统一目录中的一种媒体。
      *
      * 只投影 SIZE，不读文件名 —— 统计页不关心每一张叫什么，少读一列就少一次跨进程拷贝。
      *
@@ -139,7 +139,7 @@ class MediaUsageReader(private val context: Context) {
         // 回收站不算，理由同 [MediaUsage] 的类注释
         val selection = "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? AND " +
             "${MediaStore.MediaColumns.IS_TRASHED} = 0"
-        val args = arrayOf("${MediaStoreSink.relativePathOf(isVideo)}%")
+        val args = arrayOf("${MediaStoreSink.relativePath}%")
         var bytes = 0L
         var count = 0
 

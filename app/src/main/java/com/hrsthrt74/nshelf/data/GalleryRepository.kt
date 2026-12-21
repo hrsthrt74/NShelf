@@ -59,7 +59,7 @@ data class GalleryItem(
  * 打开「显示以前的图片」时要申请的媒体读取权限。
  *
  * minSdk 是 34，只存在 API 33 之后这一套名字，不用再按版本分流。
- * 图片和录像都要：图库里两者是混在一起显示的，只给图片权限会漏掉 `Movies/NShelf` 里的录屏。
+ * 图片和录像都要：图库里两者是混在一起显示的，只给图片权限会漏掉 `Pictures/NShelf` 里的录屏。
  */
 val MEDIA_READ_PERMISSIONS: Array<String> = arrayOf(
     Manifest.permission.READ_MEDIA_IMAGES,
@@ -90,7 +90,7 @@ fun hasMediaReadPermission(context: Context): Boolean = MEDIA_READ_PERMISSIONS.a
 class GalleryRepository(private val context: Context) {
 
     /**
-     * 让系统重新扫一遍 NShelf 的两个目录，把「服务器上已经没有记录、但文件还在」的旧图补回 MediaStore。
+     * 让系统重新扫一遍 NShelf 目录，把「系统媒体库里已经没有记录、但文件还在」的旧图补回 MediaStore。
      *
      * 为什么需要这一步：卸载应用时，MediaStore 里那些条目的归属会被一起清掉，
      * 有些机型连条目本身都删了，而物理文件还留在文件夹里。这种状态下，
@@ -102,22 +102,16 @@ class GalleryRepository(private val context: Context) {
      * 传目录路径即可，MediaScanner 会自己递归。
      */
     suspend fun rescanFolders() = withContext(Dispatchers.IO) {
-        // 这两个方法在 API 29 起被标了废弃，但替代方案（StorageManager 的 volume 根目录）
-        // 拿到的路径和 MediaStore 里登记的完全一致，代价远大于收益，这里就用废弃版
+        // 只补扫统一相册，避免把 Pictures 下其他应用的文件也交给扫描器。
         @Suppress("DEPRECATION")
-        val roots = listOf(
+        val folder = File(
             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES),
+            MediaStoreSink.FOLDER,
         )
-        val paths = roots
-            .map { File(it, MediaStoreSink.FOLDER).absolutePath }
-            .filter { File(it).isDirectory }
-        // 文件夹还不存在（一次都没传过东西）就什么都不用扫
-        if (paths.isEmpty()) return@withContext
+        if (!folder.isDirectory) return@withContext
 
-        val latch = CountDownLatch(paths.size)
-        MediaScannerConnection.scanFile(context, paths.toTypedArray(), null) { _, _ ->
-            // 每条路径扫完回调一次，不管成功失败都算数：失败时也没什么可做的
+        val latch = CountDownLatch(1)
+        MediaScannerConnection.scanFile(context, arrayOf(folder.absolutePath), null) { _, _ ->
             latch.countDown()
         }
         latch.await(RESCAN_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -127,12 +121,10 @@ class GalleryRepository(private val context: Context) {
     suspend fun load(): List<GalleryItem> = withContext(Dispatchers.IO) {
         val images = query(
             collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
-            relativePath = "${Environment.DIRECTORY_PICTURES}/${MediaStoreSink.FOLDER}",
             isVideo = false,
         )
         val videos = query(
             collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
-            relativePath = "${Environment.DIRECTORY_MOVIES}/${MediaStoreSink.FOLDER}",
             isVideo = true,
         )
         // 这里只按加入时间倒序给出一个「基准顺序」，用户选的排序（拍摄时间 / 加入时间）
@@ -140,7 +132,7 @@ class GalleryRepository(private val context: Context) {
         (images + videos).sortedByDescending { it.dateAdded }
     }
 
-    private fun query(collection: Uri, relativePath: String, isVideo: Boolean): List<GalleryItem> {
+    private fun query(collection: Uri, isVideo: Boolean): List<GalleryItem> {
         val resolver: ContentResolver = context.contentResolver
         val projection = arrayOf(
             MediaStore.MediaColumns._ID,
@@ -151,7 +143,7 @@ class GalleryRepository(private val context: Context) {
         // 系统默认查询本来就排除它们，这里显式写一遍，免得不同 ROM 的默认值不一样
         val selection = "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? AND " +
             "${MediaStore.MediaColumns.IS_TRASHED} = 0"
-        val args = arrayOf("$relativePath/%")
+        val args = arrayOf("${MediaStoreSink.relativePath}%")
         val items = mutableListOf<GalleryItem>()
         runCatching {
             resolver.query(collection, projection, selection, args, "${MediaStore.MediaColumns.DATE_ADDED} DESC")

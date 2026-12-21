@@ -45,7 +45,7 @@ class DuplicateCleaner(private val context: Context) {
      * 系统的所有权检查会直接拒绝 delete，只能让用户自己到相册里处理。
      */
     data class Result(
-        /** 两个目录一共扫到多少个文件。 */
+        /** 相册里一共扫到多少个文件。 */
         val scanned: Int,
         /** 成功删掉的重复副本数。 */
         val removed: Int,
@@ -57,7 +57,7 @@ class DuplicateCleaner(private val context: Context) {
     }
 
     /**
-     * 扫一遍 NShelf 的两个目录，把每组重复里除保留的那一份以外的全部删掉。
+     * 扫一遍 NShelf 目录，把每组重复里除保留的那一份以外的全部删掉。
      *
      * 保留谁：先看名字 —— 没有 `(1)(2)` 后缀的原始名优先，这样清完相册里留下的是
      * `xxx.jpg` 而不是 `xxx (2).jpg`；同为原始名（或同为副本）时留最新的一份。
@@ -69,7 +69,7 @@ class DuplicateCleaner(private val context: Context) {
 
         for (isVideo in listOf(false, true)) {
             val collection = MediaStoreSink.collectionOf(isVideo)
-            val entries = query(collection, MediaStoreSink.relativePathOf(isVideo))
+            val entries = query(collection, MediaStoreSink.relativePath)
             scanned += entries.size
 
             entries
