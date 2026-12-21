@@ -118,28 +118,6 @@ class HotspotClient(context: Context) {
     private var connectedNetwork: Network? = null
 
     /**
-     * 当前是不是就挂在 Switch 的热点上。
-     *
-     * **纯本地判断，一个包都不发。** 三条依据取其一：
-     * 1. 这张 Wi-Fi 的 SSID 以 `switch` 开头（SSID 每台机器固定，不会变）；
-     * 2. 这张 Wi-Fi 没有通过联网校验（`VALIDATED`）—— Switch 热点不通外网，正是这个特征；
-     * 3. 这张 Wi-Fi 连 INTERNET 能力都没有 —— 我们自己用 specifier 申请的网络就是这样。
-     *
-     * 拿不到 SSID（没有「附近的设备」权限时系统会返回 `<unknown ssid>`）就只能靠后两条，
-     * 宁可多试一次，也不要在真连上的时候误判成没连。
-     */
-    fun isOnSwitchHotspot(): Boolean {
-        val network = wifiNetwork() ?: return false
-        val capabilities = manager.getNetworkCapabilities(network) ?: return false
-        val ssid = (capabilities.transportInfo as? WifiInfo)?.ssid?.trim('"')
-        if (!ssid.isNullOrBlank() && ssid.startsWith(SWITCH_SSID_PREFIX, ignoreCase = true)) return true
-        // 不能用 INTERNET 能力判断「用户手动连上的 Wi-Fi」：系统给所有普通 Wi-Fi 都打了
-        // INTERNET，真正区分「能不能上网」的是 VALIDATED。
-        return !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) ||
-            !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-    }
-
-    /**
      * Wi-Fi 开关有没有打开。
      *
      * 关着的时候 `requestNetwork` 会在几十毫秒内直接 `onUnavailable`，
@@ -171,34 +149,20 @@ class HotspotClient(context: Context) {
     fun hasLocalNetworkPermission(): Boolean = hasLocalNetworkAccess(appContext)
 
     /**
-     * 当前应该往哪儿发请求。
+     * 刷新时只返回能确认身份的热点，调用方直接使用这次选中的网络。
      *
-     * 优先用 [connect] 拿到的那个（但必须先确认它还活着）；否则在系统里挑 Wi-Fi：
-     * 名字带 `switch` 的最可信，其次优先挑**上不了网**的那个 ——
-     * 双 Wi-Fi 时日常 Wi-Fi 一定是能上网的，Switch 热点永远不通外网。
+     * 扫码得到的网络仍然有效时，即使系统隐藏了 SSID 也能复用。手动连接则要认出热点名。
+     * 普通 Wi-Fi 刚连上、需要网页登录或断网时也可能没有通过联网校验，
+     * 不能据此向它的 192.168.0.1 请求分享列表。
      */
-    fun wifiNetwork(): Network? {
+    fun switchNetwork(): Network? {
         connectedNetwork?.let { network ->
             // 网络已经没了的时候 getNetworkCapabilities 会返回 null。
             // 这种死网络对象绝不能拿去发包，否则 socket 会绑在一个不存在的 netId 上。
             if (manager.getNetworkCapabilities(network) != null) return network
             connectedNetwork = null
         }
-        val candidates = manager.allNetworks.mapNotNull { network ->
-            val capabilities = manager.getNetworkCapabilities(network) ?: return@mapNotNull null
-            if (!capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return@mapNotNull null
-            val ssid = (capabilities.transportInfo as? WifiInfo)?.ssid?.trim('"')
-            WifiCandidate(
-                network = network,
-                // 「能上网」= 有 INTERNET 能力并且真的通过了联网校验。
-                // 只看 INTERNET 会把所有普通 Wi-Fi 都算成能上网，选错网络。
-                isOnline = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                    capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
-                isSwitchSsid = ssid?.startsWith(SWITCH_SSID_PREFIX, ignoreCase = true) == true,
-            )
-        }
-        return candidates.firstOrNull { it.isSwitchSsid }?.network
-            ?: candidates.minByOrNull { if (it.isOnline) 1 else 0 }?.network
+        return findWifi(WifiQrParser::isSwitchSsid)
     }
 
     suspend fun connect(ssid: String, password: String): HotspotResult {
@@ -208,7 +172,8 @@ class HotspotClient(context: Context) {
         //   已连接状态下再发一次 specifier 请求，Android 上很容易出现「弹窗一直挂着、
         //   onAvailable / onUnavailable 都不回调」的经典故障，绕开它的唯一办法是根本不发请求。
         //   注意这一步要放在 release() 之前：刚注销掉的网络可能还在 allNetworks 里残留一瞬间。
-        findWifi(ssid)?.let { network ->
+        val wanted = ssid.trim('"')
+        findWifi { it.equals(wanted, ignoreCase = true) }?.let { network ->
             Log.i(TAG, "系统已连着 $ssid（$network），直接复用，不再发请求")
             connectedNetwork = network
             return HotspotResult.Connected(network)
@@ -311,7 +276,7 @@ class HotspotClient(context: Context) {
     /**
      * 手机自己的热点（AP）是不是开着。
      *
-     * 和 [isOnSwitchHotspot] 问的不是一回事：那个问「我是不是连在 Switch 的热点上」，
+     * 和 [switchNetwork] 问的不是一回事：那个问「我是不是连在 Switch 的热点上」，
      * 这个问「我是不是自己正在发热点」。绝大多数机器上两者互斥 —— 发热点会把 Wi-Fi 关掉，
      * 而收不到 Wi-Fi 就扫不了 Switch 的码；少数能双频并发的机器上，热点和 Wi-Fi 抢同一块射频，
      * 连上也容易断。所以扫码前值得先问一句。
@@ -377,16 +342,16 @@ class HotspotClient(context: Context) {
             .onFailure { Log.w(TAG, "注销网络请求失败（可能已经被系统收回）", it) }
     }
 
-    /** 在系统已有的 Wi-Fi 里找一张和 [ssid] 同名的（用户手动连上的那种）。 */
-    private fun findWifi(ssid: String): Network? {
-        val wanted = ssid.trim('"')
-        if (wanted.isEmpty()) return null
+    /** 扫码时要与二维码里的名称一致，手动刷新时按 Switch 热点的命名规则查找。 */
+    private fun findWifi(matchesSsid: (String) -> Boolean): Network? {
         return manager.allNetworks.firstOrNull { network ->
             val capabilities = manager.getNetworkCapabilities(network) ?: return@firstOrNull false
             if (!capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return@firstOrNull false
+            // VPN 也可能标记底层的 Wi-Fi 传输类型，不能把隧道当成热点本身。
+            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return@firstOrNull false
             val info = capabilities.transportInfo as? WifiInfo ?: return@firstOrNull false
-            // 没有「附近的设备」权限时 SSID 会是 <unknown ssid>，此时一律认不出来
-            info.ssid?.trim('"')?.equals(wanted, ignoreCase = true) == true
+            val ssid = info.ssid?.trim('"') ?: return@firstOrNull false
+            ssid.isNotEmpty() && ssid != WifiManager.UNKNOWN_SSID && matchesSsid(ssid)
         }
     }
 
@@ -396,15 +361,6 @@ class HotspotClient(context: Context) {
         runCatching { manager.unregisterNetworkCallback(target) }
             .onFailure { Log.w(TAG, "注销网络请求失败（可能已经被系统收回）", it) }
     }
-
-    /** 挑网络时用的小包裹，避免在 lambda 里塞 Triple 读起来费劲。 */
-    private data class WifiCandidate(
-        val network: Network,
-        /** 能不能真的上网（INTERNET 能力 + 联网校验都通过）。 */
-        val isOnline: Boolean,
-        /** SSID 是不是 `switch_` 开头的；拿不到 SSID 时是 false。 */
-        val isSwitchSsid: Boolean,
-    )
 
     private companion object {
         const val TAG = "NShelfHotspot"
@@ -422,9 +378,6 @@ class HotspotClient(context: Context) {
 
         /** 小于这个耗时的 onUnavailable 一定是「没扫到 SSID」，不是用户取消。 */
         const val NOT_FOUND_THRESHOLD_MS = 1_000L
-
-        /** Switch 热点的 SSID 前缀，每台机器固定。 */
-        const val SWITCH_SSID_PREFIX = "switch"
 
         /**
          * 软 AP 网卡的名字前缀（小写比较）。

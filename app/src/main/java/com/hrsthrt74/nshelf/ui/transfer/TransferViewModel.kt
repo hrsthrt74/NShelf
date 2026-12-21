@@ -303,22 +303,20 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
     }
 
     /**
-     * 探一下 `192.168.0.1` 通不通。
+     * 用户点「重新检查」时，先在本机找 Switch 热点，找到才读分享列表。
      *
-     * 只有两种时机该调它：用户点了页面右上角的「重新检查」，或者用户刚被送去系统 WLAN 面板、
-     * 手动连好热点又回来了。启动和普通的回前台不调 —— 连接必须由用户发起。
-     *
-     * **先做纯本地判断**：NS 的分享是一次性的、密码每次都变，没连 `switch_` 热点的时候
-     * 去戳这个地址只会白等一个连接超时。所以先看当前是不是真挂在 Switch 热点上，
-     * 不是就一个包都不发。
+     * 判断和绑定必须用同一个 Network。两次查询之间网络可能切换，
+     * 重新选一次可能把请求发到日常 Wi-Fi，甚至回落到系统默认路由。
      */
     fun probe() {
         if (state.busy || state.downloading) return
         viewModelScope.launch {
             val wifiEnabled = hotspot.isWifiEnabled()
-            val onHotspot = wifiEnabled && hotspot.isOnSwitchHotspot()
+            val network = if (wifiEnabled) hotspot.switchNetwork() else null
 
-            if (!wifiEnabled || !onHotspot) {
+            if (network == null) {
+                // 手动连接的热点断开时可能没有 onLost 回调，别留下上一轮的绑定。
+                if (activeNetwork != null) applyNetwork(null)
                 state = state.copy(
                     busy = false,
                     phase = LinkPhase.Idle,
@@ -349,7 +347,7 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                 )
                 return@launch
             }
-            applyNetwork(hotspot.wifiNetwork())
+            applyNetwork(network)
             loadSession()
         }
     }
@@ -421,7 +419,8 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
 
                 is HotspotResult.Denied -> {
                     Log.e("NShelfTransfer", "连接被系统拒绝：${outcome.detail}")
-                    applyNetwork(hotspot.wifiNetwork())
+                    // 连接失败时只清理上一轮绑定，不能把普通 Wi-Fi 当成备用热点。
+                    applyNetwork(null)
                     state = state.copy(
                         busy = false,
                         phase = LinkPhase.Failed,
@@ -431,7 +430,7 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                 }
 
                 HotspotResult.NotFound -> {
-                    applyNetwork(hotspot.wifiNetwork())
+                    applyNetwork(null)
                     state = state.copy(
                         busy = false,
                         phase = LinkPhase.Failed,
@@ -443,7 +442,7 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                 HotspotResult.Stuck -> {
                     // 系统那条请求卡住了：弹窗没出现，或者点了「连接」也没反应。
                     // App 这边已经清干净了，但系统那边还挂着 —— 只能靠用户手动连 / 开关一次 Wi-Fi 清掉。
-                    applyNetwork(hotspot.wifiNetwork())
+                    applyNetwork(null)
                     state = state.copy(
                         busy = false,
                         phase = LinkPhase.Failed,
@@ -453,7 +452,7 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                 }
 
                 HotspotResult.TooManyRequests -> {
-                    applyNetwork(hotspot.wifiNetwork())
+                    applyNetwork(null)
                     state = state.copy(
                         busy = false,
                         phase = LinkPhase.Failed,
@@ -463,7 +462,7 @@ class TransferViewModel(application: Application) : AndroidViewModel(application
                 }
 
                 else -> {
-                    applyNetwork(hotspot.wifiNetwork())
+                    applyNetwork(null)
 
                     state = state.copy(
                         busy = false,

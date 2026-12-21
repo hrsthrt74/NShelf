@@ -142,6 +142,7 @@ import kotlinx.coroutines.withContext
 import me.saket.telephoto.zoomable.DoubleClickToZoomListener
 import me.saket.telephoto.zoomable.ZoomSpec
 import me.saket.telephoto.zoomable.ZoomableContentLocation
+import me.saket.telephoto.zoomable.ZoomableState
 import me.saket.telephoto.zoomable.rememberZoomableState
 import me.saket.telephoto.zoomable.zoomable
 import ui.feice.mochi.basic.MochiActivityIndicator
@@ -774,13 +775,6 @@ internal fun PreviewPage(
                 .fillMaxSize()
                 .clipToBounds()
                 .then(dismissDragModifier)
-                .previewImageTransition(
-                    source = { currentItem?.let { preview.sources[it.uri] } },
-                    progress = { expansion.value * (1f - 0.16f * back.value) },
-                    fade = pageAlpha,
-                    drag = { dragPx },
-                    dragScale = { 1f - 0.04f * dragProgress() },
-                )
                 // 信息面板打开时，图片区让出「顶栏下面 + 面板上面」这两段：
                 // 高度随进度收缩，图跟着重新适配、居中在那一段里 —— 三段各占各的位置，谁也不压谁
                 .layout { measurable, constraints ->
@@ -811,13 +805,32 @@ internal fun PreviewPage(
                 modifier = Modifier.fillMaxSize(),
             ) { page ->
                 val item = items[page]
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    if (item.isVideo) {
+                // 每页独立持有缩放状态。转场和图片读取同一份变换，翻页后不会沿用上一张的放大位置。
+                val zoom = if (item.isVideo) null else rememberZoomableState(
+                    zoomSpec = ZoomSpec(maxZoomFactor = MAX_ZOOM),
+                )
+                val active = page == pagerState.currentPage
+                val media = if (active) {
+                    Modifier.previewImageTransition(
+                        source = { preview.sources[item.uri] },
+                        zoom = zoom,
+                        expansion = { expansion.value },
+                        back = { back.value },
+                        fade = pageAlpha,
+                        drag = { dragPx },
+                        dragProgress = dragProgress,
+                    )
+                } else {
+                    // 相邻页还原缩放时也不能把图片画到当前页上。
+                    Modifier.clipToBounds()
+                }
+                Box(Modifier.fillMaxSize().then(media), contentAlignment = Alignment.Center) {
+                    if (zoom == null) {
                         VideoPlayer(
                             item = item,
                             thumbnail = preview.sources[item.uri]?.thumbnail(),
                             // 被翻走的那一页会自己暂停，翻回来再接着放（见 VideoPlayer 里的 resumeOnReturn）
-                            active = page == pagerState.currentPage,
+                            active = active,
                             state = videoState,
                             // 点画面只切「界面露不露面」，播放 / 暂停归底部控制条管
                             onTap = {
@@ -846,10 +859,11 @@ internal fun PreviewPage(
                     } else {
                         LocalImage(
                             item = item,
+                            zoom = zoom,
                             thumbnail = preview.sources[item.uri]?.thumbnail(),
                             modifier = Modifier.fillMaxSize(),
                             // 被翻走的一瞬间把缩放还原，翻回来是正常大小
-                            isActive = page == pagerState.currentPage,
+                            isActive = active,
                             // 单击 = 切换沉浸；双击缩放由 Telephoto 自己认，
                             // 它会等过双击窗口才把单击交出来，所以不会和缩放打架。
                             // 面板展开时点画面什么都不做，别把顶栏和底栏切成沉浸
@@ -1065,6 +1079,7 @@ internal fun PreviewPage(
 @Composable
 private fun LocalImage(
     item: GalleryItem,
+    zoom: ZoomableState,
     thumbnail: ImageBitmap?,
     modifier: Modifier,
     /** 这一页是不是 pager 当前停住的那页；被翻走时把缩放还原 */
@@ -1097,6 +1112,7 @@ private fun LocalImage(
     (fullImage ?: thumbnail ?: cached)?.let {
         ZoomableImage(
             bitmap = it,
+            state = zoom,
             contentDescription = item.displayName,
             isActive = isActive,
             onClick = onClick,
@@ -1120,16 +1136,13 @@ private fun LocalImage(
 @Composable
 private fun ZoomableImage(
     bitmap: ImageBitmap,
+    state: ZoomableState,
     contentDescription: String?,
     isActive: Boolean,
     /** 单击回调：只认「点一下」，双击 / 缩放后拖动都不会走到这里 */
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val state = rememberZoomableState(
-        zoomSpec = ZoomSpec(maxZoomFactor = MAX_ZOOM),
-    )
-
     // 内容尺寸给 Telephoto：它按这个算边界，拖到图片边缘就停住
     SideEffect {
         state.contentScale = ContentScale.Fit
@@ -1151,6 +1164,8 @@ private fun ZoomableImage(
         contentScale = ContentScale.Inside,
         modifier = modifier.zoomable(
             state = state,
+            // 由外层按当前转场窗口统一裁切。若在这里先裁到屏幕，缩小时屏外的像素就找不回来了。
+            clipToBounds = false,
             // 单击：切换沉浸。Telephoto 自己就有「等过双击窗口再算单击」的时序，
             // 所以和下面的双击缩放不会互相抢
             onClick = { onClick() },

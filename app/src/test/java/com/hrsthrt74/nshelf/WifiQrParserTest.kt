@@ -20,7 +20,9 @@ package com.hrsthrt74.nshelf
 
 import com.hrsthrt74.nshelf.data.WifiQrParser
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -28,6 +30,21 @@ import org.junit.Test
  * 这里把已知的几种都钉住，改动解析器时先看这些用例还绿不绿。
  */
 class WifiQrParserTest {
+
+    @Test
+    fun refreshRejectsOrdinaryAndHiddenNetworkNames() {
+        // 冷启动没有扫码连接记录，普通 Wi-Fi 即使暂时不能上网也不能触发探测。
+        for (ssid in listOf(null, "", "<unknown ssid>", "Home", "Switchboard", "switch_")) {
+            assertFalse("不应识别为 Switch 热点：$ssid", WifiQrParser.isSwitchSsid(ssid))
+        }
+    }
+
+    @Test
+    fun refreshRecognizesManuallyConnectedSwitch() {
+        // 手动连上后仍可刷新，兼容扫码解析器支持的两种分隔符和大小写。
+        assertTrue(WifiQrParser.isSwitchSsid("switch_abc12345"))
+        assertTrue(WifiQrParser.isSwitchSsid("Switch-abc12345"))
+    }
 
     @Test
     fun standardWifiFormat() {

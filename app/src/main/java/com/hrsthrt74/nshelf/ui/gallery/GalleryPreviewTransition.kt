@@ -26,9 +26,13 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.center
+import androidx.compose.ui.geometry.lerp
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -36,6 +40,10 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.util.lerp
+import me.saket.telephoto.ExperimentalTelephotoApi
+import me.saket.telephoto.zoomable.Viewport
+import me.saket.telephoto.zoomable.ZoomableState
+import me.saket.telephoto.zoomable.spatial.CoordinateSpace
 
 /** 网格和预览共用的页码。只保存页码，旋转或进程恢复后不沿用旧窗口的坐标。 */
 internal class GalleryPreviewState(initialIndex: Int = -1) {
@@ -50,71 +58,89 @@ internal class GalleryPreviewState(initialIndex: Int = -1) {
 }
 
 /** 保留布局坐标的引用，等绘制时再读位置，滚动和横竖屏切换后都能对准图片。 */
-internal class GalleryPreviewSource(val radius: Dp, val isVideo: Boolean, val thumbnail: () -> ImageBitmap?) {
+internal class GalleryPreviewSource(val radius: Dp, val thumbnail: () -> ImageBitmap?) {
     var coordinates: LayoutCoordinates? = null
 }
 
 /**
- * 只变换居中显示媒体的图层，背景和工具栏留在原地。进度允许略微超过 1，让弹簧自然回落。
- * 网格按 Crop 裁切，预览按 Fit 居中，两端都等比缩放，靠逐渐打开的裁剪框露出完整画面。
+ * 只变换当前页的媒体，背景和工具栏留在原地。Telephoto 仍负责手势，转场只读取它的结果，
+ * 不把缩放写回手势状态。这样从任意位置开始侧滑再取消，都能回到原来的放大细节。
  */
+@OptIn(ExperimentalTelephotoApi::class)
 internal fun Modifier.previewImageTransition(
     source: () -> GalleryPreviewSource?,
-    progress: () -> Float,
+    zoom: ZoomableState?,
+    expansion: () -> Float,
+    back: () -> Float,
     fade: () -> Float,
     drag: () -> Float,
-    dragScale: () -> Float,
+    dragProgress: () -> Float,
 ): Modifier = graphicsLayer {
-    val p = progress()
-    // 拖动关闭时，从手指松开处直接飞回格子，位移和缩放共用一条弹簧。
+    // 静止时也要限制在本页，防止放大后横滑时图像越过分页边缘。
+    clip = true
+    val open = expansion()
+    val swipe = back()
+    val pull = dragProgress()
+    val p = open * (1f - 0.16f * swipe)
+    val previewScale = 1f - 0.04f * pull
     translationY = drag() * p
-    // 跟手缩放始终以画面中心为轴，不改变转场进度，避免下滑时图片横向偏向来源格子。
-    val previewScale = dragScale()
-    scaleX = previewScale
-    scaleY = previewScale
-    if (p == 1f || size.isEmpty()) return@graphicsLayer
+    if (size.isEmpty() || (p == 1f && pull == 0f)) return@graphicsLayer
 
     val cell = source()
-    val coordinates = cell?.coordinates
-    // 图库和预览都铺满导航根节点。用未裁切的格子尺寸，屏幕边缘只露半张时也不会压扁。
-    val bounds = coordinates?.takeIf { it.isAttached }?.let { Rect(it.positionInRoot(), it.size.toSize()) }
-    if (bounds == null || bounds.isEmpty || !bounds.overlaps(Rect(0f, 0f, size.width, size.height))) {
-        // 横滑到网格可见范围外，或布局还未恢复时，原地淡出入，避免缩回上一张的位置。
-        alpha = fade()
-        return@graphicsLayer
+    // 用未裁切的格子尺寸，屏幕边缘只露半张时也不会压扁。
+    val viewport = Rect(Offset.Zero, size)
+    val target = cell?.coordinates?.takeIf { it.isAttached }
+        ?.let { Rect(it.positionInRoot(), it.size.toSize()) }
+        ?.takeIf { !it.isEmpty && it.overlaps(viewport) }
+
+    // 必须拿到屏幕外那部分像素的位置。只用视口内的矩形会把放大后的局部当成整张图缩回去。
+    val image = zoom?.coordinateSystem?.run {
+        contentBounds(clipToViewport = false).rectIn(CoordinateSpace.Viewport)
+    }?.takeUnless { it.isEmpty } ?: run {
+        // 视频封面可能被系统补成方图，按播放器比例计算。图片首帧还没测量时沿用缩略图比例。
+        val bitmap = cell?.thumbnail()
+        val aspect = when {
+            zoom == null -> DEFAULT_VIDEO_ASPECT
+            bitmap != null -> bitmap.width.toFloat() / bitmap.height
+            target != null -> target.width / target.height
+            else -> size.width / size.height
+        }
+        val width = minOf(size.width, size.height * aspect)
+        val fit = Size(width, width / aspect)
+        Rect(viewport.center - fit.center, fit)
     }
 
-    val bitmap = cell.thumbnail()
-    // 系统可能把录像首帧补成方图，播放器和格子都会裁掉补边，不能用封面的宽高比推算视频尺寸。
-    val aspect = when {
-        cell.isVideo -> DEFAULT_VIDEO_ASPECT
-        bitmap != null -> bitmap.width.toFloat() / bitmap.height
-        else -> bounds.width / bounds.height
+    // 翻到屏幕外的格子时没有可用落点。仍在原处淡出，同时把放大的细节缩回居中的整图。
+    val bounds = target ?: run {
+        alpha = fade()
+        // 单张图片可直接调透明度，避免离屏缓冲区按屏幕尺寸截掉放大后超出的内容。
+        if (zoom != null) compositingStrategy = CompositingStrategy.ModulateAlpha
+        val fit = image.size * minOf(size.width / image.width, size.height / image.height)
+        Rect(viewport.center - fit.center, fit)
     }
-    val fitWidth = minOf(size.width, size.height * aspect)
-    val fitHeight = fitWidth / aspect
-    val startScale = maxOf(bounds.width / fitWidth, bounds.height / fitHeight)
-    // 松手后以拖动时的大小为起点，落回格子时精确恢复缩略图的尺寸。
-    val scale = lerp(startScale, previewScale, p)
+
+    // 格子端以整图居中 Crop，预览端保留用户的缩放和平移。按同一进度插值整图和可见窗口，
+    // 即便拖到了最边上，图像的四条边也始终能覆盖窗口，收尾时恰好与缩略图重合。
+    val cellScale = maxOf(bounds.width / image.width, bounds.height / image.height)
+    val scale = lerp(cellScale, previewScale, p)
     scaleX = scale
     scaleY = scale
-    translationX = (bounds.center.x - size.width / 2f) * (1f - p)
-    translationY += (bounds.center.y - size.height / 2f) * (1f - p)
+    // 图层默认绕视口中心缩放，落在格子时需要额外抵消图像相对视口的偏移。
+    val pan = image.center - viewport.center
+    val shift = (bounds.center - viewport.center - pan * cellScale) * (1f - p)
+    translationX = shift.x
+    translationY += shift.y
 
-    if (p < 1f) {
-        // 裁剪在图层缩放前执行，起点需要除以缩放倍率，保证首帧的尺寸、圆角和格子一致。
-        // 先贴着图片边缘展开圆角，最后一段放开到整个视口，兼顾放大看细节时直接返回的情况。
-        val reveal = ((p - 0.85f) / 0.15f).coerceIn(0f, 1f)
-        val window = Size(
-            lerp(lerp(bounds.width / startScale, fitWidth, p), size.width, reveal),
-            lerp(lerp(bounds.height / startScale, fitHeight, p), size.height, reveal),
-        )
-        val radius = CornerRadius(cell.radius.toPx() * (1f - p) / scale)
-        shape = GenericShape { viewport, _ ->
-            val left = (viewport.width - window.width) / 2f
-            val top = (viewport.height - window.height) / 2f
-            addRoundRect(RoundRect(Rect(left, top, left + window.width, top + window.height), radius))
-        }
-        clip = true
+    if (p < 1f || pull > 0f) {
+        // 裁切先于图层变换。起点是整图中心对应格子的区域，终点是放大后实际可见的区域。
+        // 两端的倍率不同，按预览端在当前倍率中的占比插值，让屏幕上的窗口与整图同步缩放。
+        val cropSize = bounds.size / cellScale
+        val crop = Rect(image.center - cropSize.center, cropSize)
+        val visible = image.intersect(viewport)
+        val window = lerp(crop, visible, p * previewScale / scale)
+        // 侧滑只改变一小段位置，但圆角走完整的手势进度。提交后从松手时的半径继续，取消则原路还原。
+        val rounding = 1f - open.coerceIn(0f, 1f) * (1f - maxOf(swipe, pull))
+        val radius = CornerRadius((cell?.radius ?: galleryCorner(1)).toPx() * rounding / scale)
+        shape = GenericShape { _, _ -> addRoundRect(RoundRect(window, radius)) }
     }
 }

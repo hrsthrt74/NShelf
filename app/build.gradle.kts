@@ -43,7 +43,7 @@ android {
         minSdk = 34
         targetSdk = 37
         versionCode = 1
-        versionName = "1.0"
+        versionName = "0.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -80,6 +80,14 @@ android {
     }
     buildFeatures {
         compose = true
+    }
+}
+
+androidComponents.onVariants { variant ->
+    // 当前所有 APK 统一标记为 alpha，应用内仍显示纯版本号。
+    // 变体名目前是 release 或 debug，将来添加 flavor 后也能区分不同渠道。
+    variant.outputs.forEach { output ->
+        output.outputFileName.set(output.versionName.map { "NShelf-alpha$it-${variant.name}.apk" })
     }
 }
 

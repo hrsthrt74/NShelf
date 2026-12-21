@@ -32,6 +32,12 @@ object WifiQrParser {
     private val SWITCH_SSID = Regex("^switch[_-].+", RegexOption.IGNORE_CASE)
     private val EIGHT_ALNUM = Regex("^[A-Za-z0-9]{8}$")
 
+    /**
+     * 扫码和手动连接后的刷新共用同一条热点名称规则。
+     * 系统隐藏名称时可能返回 null 或 `<unknown ssid>`，都不能用来确认热点身份。
+     */
+    internal fun isSwitchSsid(ssid: String?): Boolean = ssid != null && SWITCH_SSID.matches(ssid)
+
     /** 出现在载荷里、但显然不是 SSID/密码的标记。 */
     private val KEYWORDS = setOf(
         "wpa", "wpa2", "wpa3", "wpa2-psk", "wpa-psk", "wep", "nopass", "sae",
@@ -104,13 +110,13 @@ object WifiQrParser {
             ?.substring(2)
         if (prefixedSsid != null && prefixedPassword != null) return WifiCredentials(prefixedSsid, prefixedPassword)
 
-        val ssidIndex = tokens.indexOfFirst { SWITCH_SSID.matches(it) }
+        val ssidIndex = tokens.indexOfFirst(::isSwitchSsid)
         val ssid = when {
             ssidIndex >= 0 -> tokens[ssidIndex]
             prefixedSsid != null -> prefixedSsid
             else -> tokens.firstOrNull { it.length in 4..32 && !it.isKeyword() }
         } ?: return null
-        if (!SWITCH_SSID.matches(ssid)) return null
+        if (!isSwitchSsid(ssid)) return null
 
         val password = tokens.drop(ssidIndex + 1)
             .firstOrNull { !it.isKeyword() && it.length in 8..63 }

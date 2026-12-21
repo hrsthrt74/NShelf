@@ -914,8 +914,8 @@ private fun GalleryCell(
 
         // 只记录图片本身的坐标，排除分组标题。按 URI 关联，列表刷新后下标可能已变。
         // 转场直接取格子正在画的位图，即使内存缓存已淘汰它，也能从同一帧开始。
-        val source = remember(item.uri, radius, item.isVideo) {
-            GalleryPreviewSource(radius, item.isVideo) { thumbnail }
+        val source = remember(item.uri, radius) {
+            GalleryPreviewSource(radius) { thumbnail }
         }
         DisposableEffect(preview, source) {
             preview?.sources?.put(item.uri, source)
