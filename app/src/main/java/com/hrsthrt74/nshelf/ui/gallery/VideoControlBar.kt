@@ -18,6 +18,7 @@
 
 package com.hrsthrt74.nshelf.ui.gallery
 
+import ui.feice.mochi.effect.glass.MochiGlassSurface
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -190,250 +191,251 @@ internal fun VideoControlBar(
     val shown = if (scrubMs >= 0L) scrubMs else state.positionMs
     val ratio = if (duration > 0L) (shown.toFloat() / duration).coerceIn(0f, 1f) else 0f
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(MochiRoundedRectangle(BAR_CORNER))
-            .background(colors.container)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-    ) {
-        // ---------- 上：时间行 ----------
-        // 高度用 expandVertically 从 0 长出来，而不是直接占位：整条胶囊就是靠它变高的，
-        // 高度和内容在同一帧里一起变，下面那一行完全感觉不到
-        AnimatedVisibility(
-            visible = scrubbing,
-            enter = fadeIn(tween(140)) + expandVertically(
-                animationSpec = tween(170),
-                expandFrom = Alignment.Top,
-            ),
-            exit = fadeOut(tween(90)) + shrinkVertically(
-                animationSpec = tween(140),
-                shrinkTowards = Alignment.Top,
-            ),
+    // 视频控制栏与下方操作栏取样同一帧，沿用原来的圆角和展开高度。
+    MochiGlassSurface(modifier = modifier.fillMaxWidth(), cornerRadius = BAR_CORNER) {
+        Column(
+            modifier = Modifier.fillMaxWidth()
+                .clip(MochiRoundedRectangle(BAR_CORNER))
+                .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    // 左右和下面轨道对齐（外层已经留了 12dp，这一格再留 8dp）；
-                    // 上面多给 4dp：时间行紧贴着胶囊顶边会显得挤，而且它是往上「长」出来的，
-                    // 留出这段空白，展开的过程才像推开一条边，而不是文字从缝里挤出来
-                    .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 0.dp),
+            // ---------- 上：时间行 ----------
+            // 高度用 expandVertically 从 0 长出来，而不是直接占位：整条胶囊就是靠它变高的，
+            // 高度和内容在同一帧里一起变，下面那一行完全感觉不到
+            AnimatedVisibility(
+                visible = scrubbing,
+                enter = fadeIn(tween(140)) + expandVertically(
+                    animationSpec = tween(170),
+                    expandFrom = Alignment.Top,
+                ),
+                exit = fadeOut(tween(90)) + shrinkVertically(
+                    animationSpec = tween(140),
+                    shrinkTowards = Alignment.Top,
+                ),
             ) {
-                Text(
-                    text = formatScrubClock(shown),
-                    style = timeStyle,
-                    color = scheme.onSurface,
-                )
-                Spacer(Modifier.weight(1f))
-                Text(
-                    text = formatClock(duration),
-                    style = timeStyle,
-                    color = scheme.onSurfaceVariant,
-                )
-            }
-        }
-
-        // ---------- 下：按钮 + 轨道 ----------
-        // 高度写死成按钮那么高（40dp）：两侧按钮淡出后 Row 不会塌，胶囊也不会跟着矮一截。
-        // 拖动时变高的只有上面那段时间行
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(SIDE_BUTTON_SIZE),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            // ---------- 左：播放 / 暂停 / 重播 ----------
-            // 展开时横向让位，把宽度让给轨道（这就是「进度条变长」的来源）
-            Column(
-                modifier = Modifier
-                    // 宽度跟着在场程度走：从 40dp 收到 0，轨道顺势变长
-                    .width(SIDE_BUTTON_SIZE * sidePresence)
-                    .height(SIDE_BUTTON_SIZE)
-                    .clipToBounds(),
-            ) {
-                Box(
+                Row(
                     modifier = Modifier
-                        // requiredSize：外面那层正在缩到 0，这里不能被约束压扁，
-                        // 否则图标会先被拉成一条线再消失。让它保持原尺寸，由 clipToBounds 裁掉
-                        .requiredSize(SIDE_BUTTON_SIZE)
-                        .graphicsLayer { alpha = sidePresence }
-                        .blur(
-                            radius = SIDE_BLUR * (1f - sidePresence),
-                            edgeTreatment = BlurredEdgeTreatment.Unbounded,
-                        )
-                        .clip(CircleShape)
-                        .clickable(
-                            enabled = !scrubbing,
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                        ) {
-                            // 播放 / 暂停 / 重播都算「拨了一下开关」：一下轻 click，
-                            // 和设置页里的开关同一个手感
-                            haptics.confirm()
-                            state.togglePlay()
-                        },
-                    contentAlignment = Alignment.Center,
+                        .fillMaxWidth()
+                        // 左右和下面轨道对齐（外层已经留了 12dp，这一格再留 8dp）；
+                        // 上面多给 4dp：时间行紧贴着胶囊顶边会显得挤，而且它是往上「长」出来的，
+                        // 留出这段空白，展开的过程才像推开一条边，而不是文字从缝里挤出来
+                        .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 0.dp),
                 ) {
-                    // 播放 / 暂停 / 重播之间用 mochi 的模糊交叉淡化：这三个符号的形状差得太远
-                    // （三角 vs 两条竖线），硬切会「啪」地闪一下，是整条控制条里最刺眼的一处
-                    MochiBlurCrossfade(
-                        targetState = playIconOf(state.ended, state.isPlaying),
-                        transition = MochiBlurTransitions.Replace,
-                    ) { icon ->
-                        MochiLucideIcon(
-                            name = icon,
-                            size = 22.dp,
-                            tint = colors.content,
-                            contentDescription = when (icon) {
-                                "pause" -> "暂停"
-                                "rotate-ccw" -> "重播"
-                                else -> "播放"
-                            },
-                        )
-                    }
+                    Text(
+                        text = formatScrubClock(shown),
+                        style = timeStyle,
+                        color = scheme.onSurface,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        text = formatClock(duration),
+                        style = timeStyle,
+                        color = scheme.onSurfaceVariant,
+                    )
                 }
             }
 
-            // ---------- 中：轨道 ----------
-            Box(
+            // ---------- 下：按钮 + 轨道 ----------
+            // 高度写死成按钮那么高（40dp）：两侧按钮淡出后 Row 不会塌，胶囊也不会跟着矮一截。
+            // 拖动时变高的只有上面那段时间行
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 8.dp)
-                    .height(TRACK_TOUCH_HEIGHT)
-                    // 每次布局后记下自己在窗口里的位置，供拖动换算用
-                    .onGloballyPositioned { coordinates ->
-                        trackLeftInWindow = coordinates.positionInWindow().x
-                    }
-                    .pointerInput(duration) {
-                        if (duration <= 0L) return@pointerInput
-
-                        // 按下就展开、按住一直跟手：不走 detectHorizontalDragGestures，
-                        // 那个要过了 touch slop 才回调，「按住不动看时间」这个动作就没了
-                        awaitEachGesture {
-                            val down = awaitFirstDown()
-                            // 这一下归我们：不消费的话 pager 会顺手把页面翻走
-                            down.consume()
-                            scrubbing = true
-                            latestScrubChange(true)
-                            // 松手之后要不要接着播，看按下那一刻用户「想不想看」：
-                            //   正在播   → 接着播
-                            //   已经播完 → 也算想看：往回拖本来就是为了重看那一段，松手就该从新位置播下去
-                            //   手动暂停 → 保持停着，不能被一次没要求的拖动弄响
-                            //
-                            // 但按下这一刻必须无条件 pause()：播完时 playWhenReady 仍然是 true，
-                            // 不把它按下去的话，预览 seek 一次它就自己开播了 —— 手指还按在进度条上、
-                            // 画面先动起来，看着像「我还没动手它自己就播了」
-                            resumeAfterScrub = state.isPlaying || state.ended
-                            state.pause()
-
-                            // 相对拖动：把手指按住那一刻的位置当成「抓取点」，之后移动了多少像素，
-                            // 进度就走多少 —— 而不是「手指落在轨道的百分之几，视频就跳到百分之几」。
-                            // 后者一点就跳，想点一下把控件叫出来、或者手滑按到轨道上，视频都会跑掉
-                            val originMs = state.positionMs.coerceAtLeast(0L)
-                            // 抓取点记成**窗口坐标**：之后按钮让位、轨道变长，这个值永远是手指
-                            // 按在屏幕上的那个绝对位置，不会跟着布局漂
-                            val originWindowX = trackLeftInWindow + down.position.x
-                            var targetMs = originMs
-                            scrubMs = originMs
-
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                if (!change.pressed) {
-                                    change.consume()
-                                    break
-                                }
-                                change.consume()
-                                // 同样还原成窗口坐标再相减，两边用的是同一套基准
-                                val windowX = trackLeftInWindow + change.position.x
-                                val dx = windowX - originWindowX
-                                // 先过死区：手指站稳时的那点坐标抖动不该推动进度
-                                if (abs(dx) < SCRUB_DEADZONE.toPx()) continue
-                                // 宽度必须**每次现读**，不能在协程开头存一份：
-                                // 这个 block 在 modifier 挂上时就启动了，那一刻这一列很可能还没测量完，
-                                // size.width 是 0，兜底成 1 之后「手指挪一点点」就等于是拖满整条 ——
-                                // 7.5 秒的视频会让 0.2px 的抖动算出 1.4 秒
-                                val width = size.width.toFloat().coerceAtLeast(1f)
-                                // 手指可以拖出轨道外面继续微调，范围靠 coerce 兜住
-                                val deltaMs = (dx / width * duration).toLong()
-                                targetMs = (originMs + deltaMs).coerceIn(0L, duration)
-                                scrubMs = targetMs
-                                // 实时预览：让画面跟着手指走（节流和「跳关键帧」的策略在 state 那边）。
-                                // 播放器本来就是暂停的，所以这里只是「挪到某一帧」，不会有声音
-                                state.previewSeek(targetMs)
-                            }
-
-                            // 松手才 seek：每动一像素就 seek 一次，解码器会反复重排，画面卡成幻灯片。
-                            // 没拖动过（或者拖出去又拖回来）就干脆别动播放器 —— 对同一个位置 seek
-                            // 也会让它丢帧重建，明明是「看一眼时间」，画面不该抖那一下
-                            if (targetMs != originMs) state.seekTo(targetMs)
-                            if (resumeAfterScrub) state.play()
-                            resumeAfterScrub = false
-                            scrubMs = -1L
-                            scrubbing = false
-                            latestScrubChange(false)
+                    .fillMaxWidth()
+                    .height(SIDE_BUTTON_SIZE),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                // ---------- 左：播放 / 暂停 / 重播 ----------
+                // 展开时横向让位，把宽度让给轨道（这就是「进度条变长」的来源）
+                Column(
+                    modifier = Modifier
+                        // 宽度跟着在场程度走：从 40dp 收到 0，轨道顺势变长
+                        .width(SIDE_BUTTON_SIZE * sidePresence)
+                        .height(SIDE_BUTTON_SIZE)
+                        .clipToBounds(),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            // requiredSize：外面那层正在缩到 0，这里不能被约束压扁，
+                            // 否则图标会先被拉成一条线再消失。让它保持原尺寸，由 clipToBounds 裁掉
+                            .requiredSize(SIDE_BUTTON_SIZE)
+                            .graphicsLayer { alpha = sidePresence }
+                            .blur(
+                                radius = SIDE_BLUR * (1f - sidePresence),
+                                edgeTreatment = BlurredEdgeTreatment.Unbounded,
+                            )
+                            .clip(CircleShape)
+                            .clickable(
+                                enabled = !scrubbing,
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) {
+                                // 播放 / 暂停 / 重播都算「拨了一下开关」：一下轻 click，
+                                // 和设置页里的开关同一个手感
+                                haptics.confirm()
+                                state.togglePlay()
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        // 播放 / 暂停 / 重播之间用 mochi 的模糊交叉淡化：这三个符号的形状差得太远
+                        // （三角 vs 两条竖线），硬切会「啪」地闪一下，是整条控制条里最刺眼的一处
+                        MochiBlurCrossfade(
+                            targetState = playIconOf(state.ended, state.isPlaying),
+                            transition = MochiBlurTransitions.Replace,
+                        ) { icon ->
+                            MochiLucideIcon(
+                                name = icon,
+                                size = 22.dp,
+                                tint = colors.content,
+                                contentDescription = when (icon) {
+                                    "pause" -> "暂停"
+                                    "rotate-ccw" -> "重播"
+                                    else -> "播放"
+                                },
+                            )
                         }
-                    },
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                // 轨道底色
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(trackThickness)
-                        .clip(CircleShape)
-                        .background(colors.content.copy(alpha = 0.22f)),
-                )
-                // 已播部分
-                Box(
-                    Modifier
-                        .fillMaxWidth(ratio)
-                        .height(trackThickness)
-                        .clip(CircleShape)
-                        .background(colors.content.copy(alpha = 0.9f)),
-                )
-            }
+                    }
+                }
 
-            // ---------- 右：静音 ----------
-            Column(
-                modifier = Modifier
-                    .width(SIDE_BUTTON_SIZE * sidePresence)
-                    .height(SIDE_BUTTON_SIZE)
-                    .clipToBounds(),
-            ) {
+                // ---------- 中：轨道 ----------
                 Box(
                     modifier = Modifier
-                        .requiredSize(SIDE_BUTTON_SIZE)
-                        .graphicsLayer { alpha = sidePresence }
-                        // 和左边同一个模糊刻度：拖动时它也该「虚掉再消失」，
-                        // 而不是单纯缩成一个点
-                        .blur(
-                            radius = SIDE_BLUR * (1f - sidePresence),
-                            edgeTreatment = BlurredEdgeTreatment.Unbounded,
-                        )
-                        .clip(CircleShape)
-                        .clickable(
-                            enabled = !scrubbing,
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                        ) {
-                            // 静音也是开关：和左边同一套触感
-                            haptics.confirm()
-                            state.toggleMute()
+                        .weight(1f)
+                        .padding(horizontal = 8.dp)
+                        .height(TRACK_TOUCH_HEIGHT)
+                        // 每次布局后记下自己在窗口里的位置，供拖动换算用
+                        .onGloballyPositioned { coordinates ->
+                            trackLeftInWindow = coordinates.positionInWindow().x
+                        }
+                        .pointerInput(duration) {
+                            if (duration <= 0L) return@pointerInput
+
+                            // 按下就展开、按住一直跟手：不走 detectHorizontalDragGestures，
+                            // 那个要过了 touch slop 才回调，「按住不动看时间」这个动作就没了
+                            awaitEachGesture {
+                                val down = awaitFirstDown()
+                                // 这一下归我们：不消费的话 pager 会顺手把页面翻走
+                                down.consume()
+                                scrubbing = true
+                                latestScrubChange(true)
+                                // 松手之后要不要接着播，看按下那一刻用户「想不想看」：
+                                //   正在播   → 接着播
+                                //   已经播完 → 也算想看：往回拖本来就是为了重看那一段，松手就该从新位置播下去
+                                //   手动暂停 → 保持停着，不能被一次没要求的拖动弄响
+                                //
+                                // 但按下这一刻必须无条件 pause()：播完时 playWhenReady 仍然是 true，
+                                // 不把它按下去的话，预览 seek 一次它就自己开播了 —— 手指还按在进度条上、
+                                // 画面先动起来，看着像「我还没动手它自己就播了」
+                                resumeAfterScrub = state.isPlaying || state.ended
+                                state.pause()
+
+                                // 相对拖动：把手指按住那一刻的位置当成「抓取点」，之后移动了多少像素，
+                                // 进度就走多少 —— 而不是「手指落在轨道的百分之几，视频就跳到百分之几」。
+                                // 后者一点就跳，想点一下把控件叫出来、或者手滑按到轨道上，视频都会跑掉
+                                val originMs = state.positionMs.coerceAtLeast(0L)
+                                // 抓取点记成**窗口坐标**：之后按钮让位、轨道变长，这个值永远是手指
+                                // 按在屏幕上的那个绝对位置，不会跟着布局漂
+                                val originWindowX = trackLeftInWindow + down.position.x
+                                var targetMs = originMs
+                                scrubMs = originMs
+
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!change.pressed) {
+                                        change.consume()
+                                        break
+                                    }
+                                    change.consume()
+                                    // 同样还原成窗口坐标再相减，两边用的是同一套基准
+                                    val windowX = trackLeftInWindow + change.position.x
+                                    val dx = windowX - originWindowX
+                                    // 先过死区：手指站稳时的那点坐标抖动不该推动进度
+                                    if (abs(dx) < SCRUB_DEADZONE.toPx()) continue
+                                    // 宽度必须**每次现读**，不能在协程开头存一份：
+                                    // 这个 block 在 modifier 挂上时就启动了，那一刻这一列很可能还没测量完，
+                                    // size.width 是 0，兜底成 1 之后「手指挪一点点」就等于是拖满整条 ——
+                                    // 7.5 秒的视频会让 0.2px 的抖动算出 1.4 秒
+                                    val width = size.width.toFloat().coerceAtLeast(1f)
+                                    // 手指可以拖出轨道外面继续微调，范围靠 coerce 兜住
+                                    val deltaMs = (dx / width * duration).toLong()
+                                    targetMs = (originMs + deltaMs).coerceIn(0L, duration)
+                                    scrubMs = targetMs
+                                    // 实时预览：让画面跟着手指走（节流和「跳关键帧」的策略在 state 那边）。
+                                    // 播放器本来就是暂停的，所以这里只是「挪到某一帧」，不会有声音
+                                    state.previewSeek(targetMs)
+                                }
+
+                                // 松手才 seek：每动一像素就 seek 一次，解码器会反复重排，画面卡成幻灯片。
+                                // 没拖动过（或者拖出去又拖回来）就干脆别动播放器 —— 对同一个位置 seek
+                                // 也会让它丢帧重建，明明是「看一眼时间」，画面不该抖那一下
+                                if (targetMs != originMs) state.seekTo(targetMs)
+                                if (resumeAfterScrub) state.play()
+                                resumeAfterScrub = false
+                                scrubMs = -1L
+                                scrubbing = false
+                                latestScrubChange(false)
+                            }
                         },
-                    contentAlignment = Alignment.Center,
+                    contentAlignment = Alignment.CenterStart,
                 ) {
-                    // 静音 / 有声也走同一套淡化：让喇叭右边的叉号和声波平滑切换
-                    MochiBlurCrossfade(
-                        targetState = if (state.muted) "volume-x" else "volume-2",
-                        transition = MochiBlurTransitions.Replace,
-                    ) { icon ->
-                        MochiLucideIcon(
-                            name = icon,
-                            size = 22.dp,
-                            tint = colors.content,
-                            contentDescription = if (icon == "volume-x") "取消静音" else "静音",
-                        )
+                    // 轨道底色
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(trackThickness)
+                            .clip(CircleShape)
+                            .background(colors.content.copy(alpha = 0.22f)),
+                    )
+                    // 已播部分
+                    Box(
+                        Modifier
+                            .fillMaxWidth(ratio)
+                            .height(trackThickness)
+                            .clip(CircleShape)
+                            .background(colors.content.copy(alpha = 0.9f)),
+                    )
+                }
+
+                // ---------- 右：静音 ----------
+                Column(
+                    modifier = Modifier
+                        .width(SIDE_BUTTON_SIZE * sidePresence)
+                        .height(SIDE_BUTTON_SIZE)
+                        .clipToBounds(),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .requiredSize(SIDE_BUTTON_SIZE)
+                            .graphicsLayer { alpha = sidePresence }
+                            // 和左边同一个模糊刻度：拖动时它也该「虚掉再消失」，
+                            // 而不是单纯缩成一个点
+                            .blur(
+                                radius = SIDE_BLUR * (1f - sidePresence),
+                                edgeTreatment = BlurredEdgeTreatment.Unbounded,
+                            )
+                            .clip(CircleShape)
+                            .clickable(
+                                enabled = !scrubbing,
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) {
+                                // 静音也是开关：和左边同一套触感
+                                haptics.confirm()
+                                state.toggleMute()
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        // 静音 / 有声也走同一套淡化：让喇叭右边的叉号和声波平滑切换
+                        MochiBlurCrossfade(
+                            targetState = if (state.muted) "volume-x" else "volume-2",
+                            transition = MochiBlurTransitions.Replace,
+                        ) { icon ->
+                            MochiLucideIcon(
+                                name = icon,
+                                size = 22.dp,
+                                tint = colors.content,
+                                contentDescription = if (icon == "volume-x") "取消静音" else "静音",
+                            )
+                        }
                     }
                 }
             }

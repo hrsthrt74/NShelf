@@ -18,13 +18,13 @@
 
 package com.hrsthrt74.nshelf.ui.gallery
 
+import ui.feice.mochi.effect.glass.MochiGlassSurface
 import android.app.Activity
 import android.content.ContentValues
 import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -101,34 +101,35 @@ internal fun GalleryActionBar(
 ) {
     MochiBottomToolbar(modifier = modifier, edgeColor = edgeColor) {
         Spacer(Modifier.weight(1f))
-        Row(
-            modifier = Modifier
-                .clip(MochiCapsule)
-                .background(MochiButtonDefaults.barColors().container)
-                // 两端多留一点：第一格和最后一格的按压区不贴着胶囊边
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            GalleryActionItem(
-                label = "分享",
-                icon = "share",
-                onClick = onShare,
-                enabled = shareEnabled,
-            )
-            // 「删除」自己不是按钮：点击从这一格长出一列操作确认（iOS 26 那种），
-            // 危险项标红、取消在最后，点外面就是取消
-            DeleteActionSlot(
-                expanded = deleteExpanded,
-                onExpandedChange = onDeleteExpandedChange,
-                actions = deleteActions,
-                // 底栏这一格的高度由内容自己撑开（图标 + 一行字），不要按钮的最小高度
-                buttonMinHeight = 0.dp,
-                title = deleteTitle,
-                message = deleteMessage,
+        // 自定义双行按钮保留原有尺寸，未启用玻璃时由组件回退到栏按钮底色。
+        MochiGlassSurface {
+            Row(
+                modifier = Modifier
+                    // 两端多留一点：第一格和最后一格的按压区不贴着胶囊边
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                GalleryActionItem(label = "删除", icon = "trash", onClick = null)
+                GalleryActionItem(
+                    label = "分享",
+                    icon = "share",
+                    onClick = onShare,
+                    enabled = shareEnabled,
+                )
+                // 「删除」自己不是按钮：点击从这一格长出一列操作确认（iOS 26 那种），
+                // 危险项标红、取消在最后，点外面就是取消
+                DeleteActionSlot(
+                    expanded = deleteExpanded,
+                    onExpandedChange = onDeleteExpandedChange,
+                    actions = deleteActions,
+                    // 底栏这一格的高度由内容自己撑开（图标 + 一行字），不要按钮的最小高度
+                    buttonMinHeight = 0.dp,
+                    title = deleteTitle,
+                    message = deleteMessage,
+                ) {
+                    GalleryActionItem(label = "删除", icon = "trash", onClick = null)
+                }
+                more?.invoke()
             }
-            more?.invoke()
         }
         Spacer(Modifier.weight(1f))
     }

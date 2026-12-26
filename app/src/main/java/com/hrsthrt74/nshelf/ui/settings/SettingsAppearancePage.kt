@@ -53,6 +53,7 @@ internal fun AppearancePage(
     settings: AppSettings,
     currentIcon: AppIcon,
     onAppearance: (AppAppearance) -> Unit,
+    onLiquidGlass: (Boolean) -> Unit,
     onColorSchemeMode: (ColorSchemeMode) -> Unit,
     onPaletteStyle: (PaletteStyle) -> Unit,
     onKeyColor: (Color) -> Unit,
@@ -60,6 +61,19 @@ internal fun AppearancePage(
 ) {
     SettingsPageColumn {
         ColorSection(settings, onAppearance, onColorSchemeMode, onPaletteStyle, onKeyColor)
+        // 材质与配色无关，iOS 隐藏取色卡片时仍可切换玻璃。
+        // 卡片和说明放在同一组，避免页面的分组间距把页脚推远。
+        Column(Modifier.fillMaxWidth()) {
+            MochiListCard {
+                MochiListRow(
+                    title = "液态玻璃",
+                    trailing = {
+                        MochiSwitch(checked = settings.liquidGlass, onCheckedChange = onLiquidGlass)
+                    },
+                )
+            }
+            MochiListSectionFooter("开启后可能会显著影响性能。")
+        }
         IconSection(currentIcon, onAppIcon)
     }
 }

@@ -57,6 +57,8 @@ data class AppSettings(
      * 布局、动效、手势两边完全一样，换的是配色和控件色。
      */
     val appearance: AppAppearance = AppAppearance.Mochi,
+    // 两套外观共用这个偏好，旧版本升级时沿用原来的纯色材质。
+    val liquidGlass: Boolean = false,
     /** VPN 提示里勾过「不再提示」，以后不再拦扫码。 */
     val vpnHintDismissed: Boolean = false,
     /**
@@ -337,6 +339,7 @@ class SettingsRepository(private val context: Context) {
         .map { prefs ->
             AppSettings(
                 appearance = prefs[Keys.Appearance].toEnum(AppAppearance.Mochi),
+                liquidGlass = prefs[Keys.LiquidGlass] ?: false,
                 vpnHintDismissed = prefs[Keys.VpnHintDismissed] ?: false,
                 analyticsEnabled = prefs[Keys.AnalyticsEnabled] ?: false,
                 analyticsSeen = prefs[Keys.AnalyticsSeen] ?: false,
@@ -408,6 +411,11 @@ class SettingsRepository(private val context: Context) {
     /** 换整体外观（Mochi / iOS）。写完设置流推回去，整棵树按新外观重装。 */
     suspend fun setAppearance(appearance: AppAppearance) = write { prefs ->
         prefs[Keys.Appearance] = appearance.name
+    }
+
+    // 单独写入材质偏好，切换外观或明暗模式时不覆盖它。
+    suspend fun setLiquidGlass(enabled: Boolean) = write { prefs ->
+        prefs[Keys.LiquidGlass] = enabled
     }
 
     suspend fun setColorSchemeMode(mode: ColorSchemeMode) = write { prefs ->
@@ -533,6 +541,7 @@ class SettingsRepository(private val context: Context) {
     /** 存进 DataStore 的键名。改名等于丢用户已存的设置，别随便动。 */
     private object Keys {
         val Appearance = stringPreferencesKey("appearance")
+        val LiquidGlass = booleanPreferencesKey("liquid_glass")
         val VpnHintDismissed = booleanPreferencesKey("vpn_hint_dismissed")
         val AnalyticsSeen = booleanPreferencesKey("analytics_seen")
         val AnalyticsInviteDismissed = booleanPreferencesKey("analytics_invite_dismissed")

@@ -138,6 +138,7 @@ fun SettingsSheet(
     currentIcon: AppIcon,
     /** 整体外观：Mochi / iOS */
     onAppearance: (AppAppearance) -> Unit,
+    onLiquidGlass: (Boolean) -> Unit,
     onColorSchemeMode: (ColorSchemeMode) -> Unit,
     onKeyColor: (Color) -> Unit,
     onPaletteStyle: (PaletteStyle) -> Unit,
@@ -285,6 +286,7 @@ fun SettingsSheet(
                             settings = settings,
                             currentIcon = currentIcon,
                             onAppearance = onAppearance,
+                            onLiquidGlass = onLiquidGlass,
                             onColorSchemeMode = onColorSchemeMode,
                             onPaletteStyle = onPaletteStyle,
                             onKeyColor = onKeyColor,

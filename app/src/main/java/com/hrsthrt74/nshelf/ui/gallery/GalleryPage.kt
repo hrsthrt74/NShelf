@@ -18,6 +18,8 @@
 
 package com.hrsthrt74.nshelf.ui.gallery
 
+import ui.feice.mochi.effect.glass.LocalMochiBackdrop
+import ui.feice.mochi.effect.glass.mochiBackdropSource
 import android.util.Size
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
@@ -463,133 +465,137 @@ internal fun GalleryPage(
             }
         }
 
-        if (items.isEmpty()) {
-            // 空状态不走网格：没内容就没有框可以形变。
-            // items 是「游戏筛选 + 媒体类型」两层过滤后的结果，空了不一定是真没内容——
-            // 比如某个游戏有图片但没视频。这里按当前媒体档位说「没有视频 / 没有图片」才准确。
-            val kind = when (mediaFilter) {
-                MediaFilter.Videos -> "视频"
-                MediaFilter.Images -> "图片"
-                MediaFilter.All -> "截图"
-            }
-            MochiEmptyState(
-                title = when {
-                    loading -> "正在读取相册"
-                    activeFilter == SYSTEM_KEY -> "还没有系统$kind"
-                    activeFilter == OTHER_KEY -> "这里还没有$kind"
-                    activeFilter != null -> "这个游戏还没有$kind"
-                    // 「全部 + 全部内容」才是真的什么都没有
-                    mediaFilter == MediaFilter.All -> "还没有保存的内容"
-                    else -> "还没有$kind"
-                },
-                // 提示顺序：媒体过滤可能是空的原因（有图没视频 / 有视频没图），先指这条路；
-                // 再是切分组；都没有才说「去传输页拉」这种情况。
-                message = when {
-                    loading -> null
-                    mediaFilter != MediaFilter.All -> "切回「全部内容」看看"
-                    activeFilter != null -> "切回「全部」看看别的分组"
-                    showHistoricalMedia -> "去「传输」页从 Switch 拉一组回来"
-                    else -> "去「传输」页从 Switch 拉一组回来。重装过应用的话，" +
-                        "可以在设置里打开「显示以前的图片」找回旧文件。"
-                },
-                icon = {
-                    MochiLucideIcon(
-                        when (mediaFilter) {
-                            MediaFilter.Videos -> "video"
-                            MediaFilter.Images -> "image"
-                            MediaFilter.All -> "images"
-                        },
-                        size = 32.dp,
-                    )
-                },
-                modifier = Modifier.padding(
-                    top = topInset + MochiTitleBarDefaults.Height + 72.dp,
-                    start = 24.dp,
-                    end = 24.dp,
-                ),
-            )
-        } else {
-            MorphingGrid(
-                itemCount = items.size,
-                fromColumns = liveColumns,
-                toColumns = toColumns,
-                // 用 lambda 传进度：进度是在测量阶段读的，手指动的时候只重排不重组
-                progress = { morph.value },
-                scrollState = scrollState,
-                contentPadding = PaddingValues(
-                    start = GRID_SIDE_PADDING,
-                    end = GRID_SIDE_PADDING,
-                    top = gridTop,
-                    // 编辑态那条操作栏就盖在标签栏那一条上（标签栏没被摘掉），
-                    // 让开标签栏的这份留白正好也给它让开了
-                    bottom = MochiTabScaffoldDefaults.contentBottomPadding(),
-                ),
-                // 间距按列数给：两套布局各算各的，形变中间按进度插值
-                spacing = ::gallerySpacing,
-                aspectRatio = SCREENSHOT_ASPECT,
-                modifier = Modifier.fillMaxSize(),
-                // 分段：每段的标题由「段首那一格」自己画（见 GalleryCell 的 header 参数），
-                // 网格只负责给那一格多留一行的高度。标题跟着内容一起滚走，不 sticky
-                sectionStarts = groupStarts,
-                headerHeight = GALLERY_HEADER_HEIGHT,
-                // 形变以屏幕中心为锚，网格把「提交时该补多少滚动」报上来
-                onCenterShift = { centerShift = it },
-                gridOpacity = { gridOpacity.value },
-                topContent = if (shelfMode) {
-                    {
-                        GalleryShelf(
-                            games = filters,
-                            activeKey = activeFilter,
-                            onScrollingChange = { moving ->
-                                // 上一次淡出还没结束又拨动展示架时，取消旧目标，避免中途切图。
-                                if (moving) nextGame = null
-                                shelfScrolling = moving
-                            },
-                            onSelect = { key ->
-                                nextGame = if (key == activeFilter) null else filters.firstOrNull { it.key == key }
-                            },
-                            enabled = !editing,
-                            unit = shelfUnit,
-                            modifier = Modifier.fillMaxSize().padding(top = contentTop),
-                        )
-                    }
-                } else null,
-            ) { index, layer, imageWidth ->
-                // 这一格属于哪一层：新层（正在收窄、右边挤进来那一套）用目标列数那一档的圆角，
-                // 其余用当前档位。两层圆角不一样看不出来 —— 交叉时两层本来就错着
-                val layerColumns = if (layer == MorphLayer.To) toColumns else liveColumns
-                GalleryCell(
-                    item = items[index],
-                    // 这一段的第一张：头顶带一行分组标题
-                    header = headerByStart[index],
-                    // 段首那一格是整行宽，图片要靠这个宽度（跟着形变走）收回格子大小
-                    imageWidth = imageWidth,
-                    // 捏合时同一张图可能同时出现在两层，只让保留下来的那一层提供位置。
-                    preview = if (layer == MorphLayer.From) null else preview,
-                    hidden = preview.index == index,
-                    // 相册里一律按 720p 解：所有档位共用同一份缓存。
-                    // 以前 1 列按 1080 解，1↔2 切过去就得重解一次，那一帧的锐度变化看着就像闪；
-                    // 现在尺寸恒定，isDecodedAt 永远命中，切换过程一次解码都不会有
-                    targetPx = GALLERY_THUMBNAIL_PX,
-                    // 圆角按层给：两层各自用自己那一档。跟着进度插值的话，
-                    // 收缩中的格子会比圆角变得快或慢，边缘看着会「错开」
-                    radius = galleryCorner(layerColumns),
-                    // 编辑态：格子右上角显示复选框，点整格都是「选中 / 取消」；
-                    // 非编辑态才是打开预览
-                    editing = editing,
-                    selected = editing && selectedUris.contains(items[index].uri.toString()),
-                    onClick = click@{
-                        // 旧图淡出时索引马上要换，不能让预览拿这个下标打开新游戏的图片。
-                        if (nextGame != null) return@click
-                        if (editing) {
-                            onToggleSelect(items[index].uri.toString())
-                        } else {
-                            preview.index = index
-                        }
+        // 顶栏只绘制原有渐隐，避免滚动时逐帧模糊网格。按钮仍采样叠好渐隐的背景。
+        Box(Modifier.fillMaxSize().mochiBackdropSource(LocalMochiBackdrop.current)) {
+            if (items.isEmpty()) {
+                // 空状态不走网格：没内容就没有框可以形变。
+                // items 是「游戏筛选 + 媒体类型」两层过滤后的结果，空了不一定是真没内容——
+                // 比如某个游戏有图片但没视频。这里按当前媒体档位说「没有视频 / 没有图片」才准确。
+                val kind = when (mediaFilter) {
+                    MediaFilter.Videos -> "视频"
+                    MediaFilter.Images -> "图片"
+                    MediaFilter.All -> "截图"
+                }
+                MochiEmptyState(
+                    title = when {
+                        loading -> "正在读取相册"
+                        activeFilter == SYSTEM_KEY -> "还没有系统$kind"
+                        activeFilter == OTHER_KEY -> "这里还没有$kind"
+                        activeFilter != null -> "这个游戏还没有$kind"
+                        // 「全部 + 全部内容」才是真的什么都没有
+                        mediaFilter == MediaFilter.All -> "还没有保存的内容"
+                        else -> "还没有$kind"
                     },
-                    onLongPress = { if (nextGame == null) onEnterEdit(items[index].uri.toString()) },
+                    // 提示顺序：媒体过滤可能是空的原因（有图没视频 / 有视频没图），先指这条路；
+                    // 再是切分组；都没有才说「去传输页拉」这种情况。
+                    message = when {
+                        loading -> null
+                        mediaFilter != MediaFilter.All -> "切回「全部内容」看看"
+                        activeFilter != null -> "切回「全部」看看别的分组"
+                        showHistoricalMedia -> "去「传输」页从 Switch 拉一组回来"
+                        else -> "去「传输」页从 Switch 拉一组回来。重装过应用的话，" +
+                            "可以在设置里打开「显示以前的图片」找回旧文件。"
+                    },
+                    icon = {
+                        MochiLucideIcon(
+                            when (mediaFilter) {
+                                MediaFilter.Videos -> "video"
+                                MediaFilter.Images -> "image"
+                                MediaFilter.All -> "images"
+                            },
+                            size = 32.dp,
+                        )
+                    },
+                    modifier = Modifier.padding(
+                        top = topInset + MochiTitleBarDefaults.Height + 72.dp,
+                        start = 24.dp,
+                        end = 24.dp,
+                    ),
                 )
+            } else {
+                MorphingGrid(
+                    itemCount = items.size,
+                    fromColumns = liveColumns,
+                    toColumns = toColumns,
+                    // 用 lambda 传进度：进度是在测量阶段读的，手指动的时候只重排不重组
+                    progress = { morph.value },
+                    scrollState = scrollState,
+                    contentPadding = PaddingValues(
+                        start = GRID_SIDE_PADDING,
+                        end = GRID_SIDE_PADDING,
+                        top = gridTop,
+                        // 编辑态那条操作栏就盖在标签栏那一条上（标签栏没被摘掉），
+                        // 让开标签栏的这份留白正好也给它让开了
+                        bottom = MochiTabScaffoldDefaults.contentBottomPadding(),
+                    ),
+                    // 间距按列数给：两套布局各算各的，形变中间按进度插值
+                    spacing = ::gallerySpacing,
+                    aspectRatio = SCREENSHOT_ASPECT,
+                    modifier = Modifier.fillMaxSize(),
+                    // 分段：每段的标题由「段首那一格」自己画（见 GalleryCell 的 header 参数），
+                    // 网格只负责给那一格多留一行的高度。标题跟着内容一起滚走，不 sticky
+                    sectionStarts = groupStarts,
+                    headerHeight = GALLERY_HEADER_HEIGHT,
+                    // 形变以屏幕中心为锚，网格把「提交时该补多少滚动」报上来
+                    onCenterShift = { centerShift = it },
+                    gridOpacity = { gridOpacity.value },
+                    topContent = if (shelfMode) {
+                        {
+                            GalleryShelf(
+                                games = filters,
+                                activeKey = activeFilter,
+                                onScrollingChange = { moving ->
+                                    // 上一次淡出还没结束又拨动展示架时，取消旧目标，避免中途切图。
+                                    if (moving) nextGame = null
+                                    shelfScrolling = moving
+                                },
+                                onSelect = { key ->
+                                    nextGame = if (key == activeFilter) null else filters.firstOrNull { it.key == key }
+                                },
+                                enabled = !editing,
+                                unit = shelfUnit,
+                                modifier = Modifier.fillMaxSize().padding(top = contentTop),
+                            )
+                        }
+                    } else null,
+                ) { index, layer, imageWidth ->
+                    // 这一格属于哪一层：新层（正在收窄、右边挤进来那一套）用目标列数那一档的圆角，
+                    // 其余用当前档位。两层圆角不一样看不出来 —— 交叉时两层本来就错着
+                    val layerColumns = if (layer == MorphLayer.To) toColumns else liveColumns
+                    GalleryCell(
+                        item = items[index],
+                        // 这一段的第一张：头顶带一行分组标题
+                        header = headerByStart[index],
+                        // 段首那一格是整行宽，图片要靠这个宽度（跟着形变走）收回格子大小
+                        imageWidth = imageWidth,
+                        // 捏合时同一张图可能同时出现在两层，只让保留下来的那一层提供位置。
+                        preview = if (layer == MorphLayer.From) null else preview,
+                        hidden = preview.index == index,
+                        // 相册里一律按 720p 解：所有档位共用同一份缓存。
+                        // 以前 1 列按 1080 解，1↔2 切过去就得重解一次，那一帧的锐度变化看着就像闪；
+                        // 现在尺寸恒定，isDecodedAt 永远命中，切换过程一次解码都不会有
+                        targetPx = GALLERY_THUMBNAIL_PX,
+                        // 圆角按层给：两层各自用自己那一档。跟着进度插值的话，
+                        // 收缩中的格子会比圆角变得快或慢，边缘看着会「错开」
+                        radius = galleryCorner(layerColumns),
+                        // 编辑态：格子右上角显示复选框，点整格都是「选中 / 取消」；
+                        // 非编辑态才是打开预览
+                        editing = editing,
+                        selected = editing && selectedUris.contains(items[index].uri.toString()),
+                        onClick = click@{
+                            // 旧图淡出时索引马上要换，不能让预览拿这个下标打开新游戏的图片。
+                            if (nextGame != null) return@click
+                            if (editing) {
+                                onToggleSelect(items[index].uri.toString())
+                            } else {
+                                preview.index = index
+                            }
+                        },
+                        onLongPress = { if (nextGame == null) onEnterEdit(items[index].uri.toString()) },
+                    )
+                }
             }
+            GalleryTitleBackground(topInset, edgeProgress)
         }
 
         // 标题分两行：没筛选时大标题是「列表顶部那张的日期」，筛选后是游戏名；
@@ -617,7 +623,6 @@ internal fun GalleryPage(
             topInset = topInset,
             title = if (editing) "已选择 ${selectedUris.size} 项" else titles.first,
             subtitle = if (editing) null else titles.second,
-            backgroundProgress = edgeProgress,
             actions = {
                 // 编辑态和平时，右上角是两套完全不同的东西（一颗「完成」vs 筛选 + 更多那组胶囊）。
                 // 直接 if/else 是硬切；这里做模糊替换 —— 旧的糊掉淡出、新的从糊里清晰起来，
@@ -1074,6 +1079,42 @@ private const val SOLID_TOP_FRACTION = 0.55f
 /** 渐变背景在顶栏底下再向下延伸的距离：让淡出尾巴更长，和内容区的交接更柔。 */
 private val GRADIENT_EXTENSION = 24.dp
 
+/** 渐隐与标题分层，玻璃只采样背景，不把文字和按钮自身录进去。 */
+@Composable
+private fun GalleryTitleBackground(topInset: Dp, backgroundProgress: () -> Float) {
+    val background = MochiDefaults.groupedBackground()
+    val extensionPx = with(LocalDensity.current) { GRADIENT_EXTENSION.toPx() }
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(topInset + MochiTitleBarDefaults.Height + GRADIENT_EXTENSION)
+            // 背景画在绘制层：alpha 跟着滚动进度走，不触发重组。
+            .drawBehind {
+                val alpha = backgroundProgress().coerceIn(0f, 1f)
+                if (alpha > 0f) {
+                    val solid = background.copy(alpha = background.alpha * alpha)
+                    // 内容区的底边（= 背景层底边减去延伸量）就是原本顶栏的落脚点。
+                    // 实色段按「原顶栏高 × 占比」算成 px，保持物理高度不变；总高多了 24dp，
+                    // 于是只有淡出尾巴被拉长，实色段不受影响。
+                    val barBottomPx = size.height - extensionPx
+                    val solidEnd = (barBottomPx * SOLID_TOP_FRACTION) / size.height
+                    // 终点必须是「同一颜色 + alpha=0」，不能直接用 Color.Transparent：
+                    // 后者是透明的黑（0x00000000），而 lerp 是在颜色空间里插值 RGB 的，
+                    // 于是浅色模式下会把浅底一路拉向黑，渐隐尾巴看起来是一层灰黑色的雾。
+                    // 自己按 alpha 归零，RGB 不变，只有不透明度衰减，深浅两套主题都干净。
+                    val transparentSameHue = solid.copy(alpha = 0f)
+                    val stops = buildList {
+                        add(0f to solid)
+                        MochiSmoothGradient.stops(solid, transparentSameHue).forEach { (t, color) ->
+                            add(solidEnd + (1f - solidEnd) * t to color)
+                        }
+                    }
+                    drawRect(Brush.verticalGradient(*stops.toTypedArray()))
+                }
+            },
+    )
+}
+
 /**
  * 相册页专用顶栏：标题左对齐 + 上不透下透的渐变背景。
  *
@@ -1089,7 +1130,6 @@ private val GRADIENT_EXTENSION = 24.dp
  *
  * @param title 大标题（日期 / 游戏名）
  * @param subtitle 小标题（数量），null 时不占位置
- * @param backgroundProgress 背景显现进度，跟随网格滚动
  * @param actions 右上角按钮，和 mochi 顶栏的 actions 用法一致
  */
 @Composable
@@ -1097,45 +1137,12 @@ private fun GalleryTitleBar(
     topInset: Dp,
     title: String,
     subtitle: String?,
-    backgroundProgress: () -> Float,
     modifier: Modifier = Modifier,
     actions: @Composable RowScope.() -> Unit,
 ) {
     val scheme = MochiTheme.colorScheme
-    val background = MochiDefaults.groupedBackground()
-    val extensionPx = with(LocalDensity.current) { GRADIENT_EXTENSION.toPx() }
 
     Box(modifier.fillMaxWidth()) {
-        // 背景单独一层、比内容高 GRADIENT_EXTENSION：往下多铺的那截是淡出的尾巴，
-        // 内容（标题行）仍贴在顶栏原本的高度上，不会被这 24dp 顶下去。
-        Box(
-            Modifier
-                .matchParentSize()
-                // 背景画在绘制层：alpha 跟着滚动进度走，不触发重组。
-                .drawBehind {
-                    val alpha = backgroundProgress().coerceIn(0f, 1f)
-                    if (alpha > 0f) {
-                        val solid = background.copy(alpha = background.alpha * alpha)
-                        // 内容区的底边（= 背景层底边减去延伸量）就是原本顶栏的落脚点。
-                        // 实色段按「原顶栏高 × 占比」算成 px，保持物理高度不变；总高多了 24dp，
-                        // 于是只有淡出尾巴被拉长，实色段不受影响。
-                        val barBottomPx = size.height - extensionPx
-                        val solidEnd = (barBottomPx * SOLID_TOP_FRACTION) / size.height
-                        // 终点必须是「同一颜色 + alpha=0」，不能直接用 Color.Transparent：
-                        // 后者是透明的黑（0x00000000），而 lerp 是在颜色空间里插值 RGB 的，
-                        // 于是浅色模式下会把浅底一路拉向黑，渐隐尾巴看起来是一层灰黑色的雾。
-                        // 自己按 alpha 归零，RGB 不变，只有不透明度衰减，深浅两套主题都干净。
-                        val transparentSameHue = solid.copy(alpha = 0f)
-                        val stops = buildList {
-                            add(0f to solid)
-                            MochiSmoothGradient.stops(solid, transparentSameHue).forEach { (t, color) ->
-                                add(solidEnd + (1f - solidEnd) * t to color)
-                            }
-                        }
-                        drawRect(Brush.verticalGradient(*stops.toTypedArray()))
-                    }
-                },
-        )
 
         // 内容占原本的顶栏高度，底下用 Spacer 把父 Box 撑高，给背景多出的那截留地方
         Column {

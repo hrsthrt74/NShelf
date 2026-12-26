@@ -18,6 +18,8 @@
 
 package com.hrsthrt74.nshelf
 
+import ui.feice.mochi.effect.glass.LocalMochiBackdrop
+import ui.feice.mochi.effect.glass.rememberMochiBarBackdrop
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.LocalActivity
 import com.microsoft.clarity.Clarity
@@ -122,6 +124,7 @@ import ui.feice.mochi.theme.ColorSchemeMode
 import ui.feice.mochi.theme.LocalMochiControlPalette
 import ui.feice.mochi.theme.MochiDefaults
 import ui.feice.mochi.theme.MochiMaterials
+import ui.feice.mochi.theme.mochiGlassMaterials
 import ui.feice.mochi.theme.MochiTheme
 import ui.feice.mochi.theme.ThemeController
 import ui.feice.mochi.theme.animateMochiColorScheme
@@ -228,7 +231,12 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
     // iOS 外观不收 ThemeController，明暗得自己从同一个设置里算出来：
     // 「跟随系统」那几档读系统当前值，「浅 / 深」按用户选的来。库里有这个扩展，直接用
     val iosDark = settings.colorSchemeMode.isDark(isSystemInDarkTheme())
-    AppTheme(appearance = settings.appearance, controller = controller, isDark = iosDark) {
+    AppTheme(
+        appearance = settings.appearance,
+        liquidGlass = settings.liquidGlass,
+        controller = controller,
+        isDark = iosDark,
+    ) {
         // 走到这里说明：设置读完了、主题按用户选择装好了。
         // 等这一帧真正画出去之后再放行启动画面 —— 提前放行的话，撤掉 logo 的那一帧
         // 屏幕上可能还只有窗口底色（系统那层），看起来就是「闪一下」。
@@ -498,6 +506,8 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
             ) {
                 // 仍由 MochiNavHost 提供菜单的玻璃取样，预览直接覆盖在标签页上，避免叠加整页转场。
                 Box(Modifier.fillMaxSize()) {
+                    // 顶部按钮组和跨标签栏显示的多选操作栏共用图库内容，避免采到栏本身。
+                    val galleryBackdrop = rememberMochiBarBackdrop()
                     val previewVisible = preview.index >= 0
                     Box(
                         Modifier
@@ -582,34 +592,36 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                                     onRefresh = { transfer.probe() },
                                 )
 
-                                else -> GalleryPage(
-                                    // visibleItems：已按顶栏筛选过滤过的列表，网格和预览都跟它走
-                                    items = gallery.visibleItems,
-                                    filters = gallery.filters,
-                                    shelfMode = gallery.shelfMode,
-                                    activeFilter = gallery.filterKey,
-                                    onSelectFilter = gallery::setFilter,
-                                    mediaFilter = gallery.mediaFilter,
-                                    onSelectMediaFilter = gallery::chooseMediaFilter,
-                                    grouping = gallery.grouping,
-                                    onSelectGrouping = gallery::chooseGrouping,
-                                    // 排序：默认按拍摄时间，三点菜单里可切成按加入时间
-                                    sortOrder = gallery.sortOrder,
-                                    onSelectSort = gallery::chooseSort,
-                                    // 时间分组在筛选单个游戏后也会按当前可见列表生成段首。
-                                    groups = gallery.groups,
-                                    loading = gallery.loading,
-                                    preferredColumns = gallery.columns,
-                                    onColumnsChange = gallery::setColumnCount,
-                                    preview = preview,
-                                    showHistoricalMedia = settings.showHistoricalMedia,
-                                    // ---------- 编辑态（长按多选）----------
-                                    editing = gallery.editing,
-                                    selectedUris = gallery.selectedUris,
-                                    onEnterEdit = gallery::enterEdit,
-                                    onToggleSelect = gallery::toggleSelect,
-                                    onExitEdit = gallery::exitEdit,
-                                )
+                                else -> CompositionLocalProvider(LocalMochiBackdrop provides galleryBackdrop) {
+                                    GalleryPage(
+                                        // visibleItems：已按顶栏筛选过滤过的列表，网格和预览都跟它走
+                                        items = gallery.visibleItems,
+                                        filters = gallery.filters,
+                                        shelfMode = gallery.shelfMode,
+                                        activeFilter = gallery.filterKey,
+                                        onSelectFilter = gallery::setFilter,
+                                        mediaFilter = gallery.mediaFilter,
+                                        onSelectMediaFilter = gallery::chooseMediaFilter,
+                                        grouping = gallery.grouping,
+                                        onSelectGrouping = gallery::chooseGrouping,
+                                        // 排序：默认按拍摄时间，三点菜单里可切成按加入时间
+                                        sortOrder = gallery.sortOrder,
+                                        onSelectSort = gallery::chooseSort,
+                                        // 时间分组在筛选单个游戏后也会按当前可见列表生成段首。
+                                        groups = gallery.groups,
+                                        loading = gallery.loading,
+                                        preferredColumns = gallery.columns,
+                                        onColumnsChange = gallery::setColumnCount,
+                                        preview = preview,
+                                        showHistoricalMedia = settings.showHistoricalMedia,
+                                        // ---------- 编辑态（长按多选）----------
+                                        editing = gallery.editing,
+                                        selectedUris = gallery.selectedUris,
+                                        onEnterEdit = gallery::enterEdit,
+                                        onToggleSelect = gallery::toggleSelect,
+                                        onExitEdit = gallery::exitEdit,
+                                    )
+                                }
                             }
 
                             // 只有图库会滚到标签栏背后。传输页已避开标签栏，再叠渐变会淡化横屏插图和按钮下沿。
@@ -660,15 +672,17 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                                     },
                                 contentAlignment = Alignment.BottomCenter,
                             ) {
-                                GalleryEditBar(
-                                    selectedItems = gallery.selectedItems,
-                                    onToast = { toast.show(it) },
-                                    onTrashed = {
-                                        // 删完就退出编辑态，再重读一遍相册
-                                        gallery.exitEdit()
-                                        gallery.refresh()
-                                    },
-                                )
+                                CompositionLocalProvider(LocalMochiBackdrop provides galleryBackdrop) {
+                                    GalleryEditBar(
+                                        selectedItems = gallery.selectedItems,
+                                        onToast = { toast.show(it) },
+                                        onTrashed = {
+                                            // 删完就退出编辑态，再重读一遍相册
+                                            gallery.exitEdit()
+                                            gallery.refresh()
+                                        },
+                                    )
+                                }
                             }
                         }
                     }
@@ -789,6 +803,7 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                 currentIcon = currentIcon,
                 // 换外观：写进 DataStore，settings 流推回来之后整棵树按新外观重装
                 onAppearance = { appearance -> scope.launch { settingsRepo.setAppearance(appearance) } },
+                onLiquidGlass = { enabled -> scope.launch { settingsRepo.setLiquidGlass(enabled) } },
                 onColorSchemeMode = { mode -> scope.launch { settingsRepo.setColorSchemeMode(mode) } },
                 onKeyColor = { color ->
                     scope.launch {
@@ -933,6 +948,7 @@ private val TAB_BAR_HEIGHT = 96.dp
 @Composable
 private fun AppTheme(
     appearance: AppAppearance,
+    liquidGlass: Boolean,
     controller: ThemeController,
     isDark: Boolean,
     content: @Composable () -> Unit,
@@ -947,19 +963,12 @@ private fun AppTheme(
         animateMochiColorScheme(controller.currentColorScheme())
     }
 
-    // 材质
-    // Mochi：只把顶栏的「滚动边缘」关掉。mochi 0.3.0 照 iOS 27 把顶栏改成了
-    //   「均匀模糊 + 半透明底色 + 下沿一条细线」，细线写死在库的 mochiScrollEdgeFade 里、
-    //   没有单独开关；但它只在「有模糊」时才画。所以这里把 scrollEdge 置 null：
-    //   栏不再模糊，退回实底 + 向下渐隐，那条线也就不存在了。其余材质保持默认的纯色。
-    // iOS：玻璃和模糊都关。
-    //   1）玻璃要有背景来源才看得到背后的内容（rememberMochiBackdrop + mochiBackdropSource），
-    //      本应用没有接，开了只会退化成纯色；
-    //   2）模糊就是上面那条细线的来源，和 Mochi 外观保持一致，也不要。
-    val materials = if (ios) {
-        iosMaterials(glass = false, blur = false)
-    } else {
-        MochiMaterials(scrollEdge = null)
+    // MochiTabScaffold 会在栏启用玻璃时自动采样底部内容，无需整页重复采样。
+    // 只切换材质，保留原有顶栏渐隐，避免引入滚动边缘的分隔线。
+    val materials = when {
+        ios -> iosMaterials(glass = liquidGlass, blur = false)
+        liquidGlass -> mochiGlassMaterials(scrollEdge = null)
+        else -> MochiMaterials(scrollEdge = null)
     }
 
     // iOS 的控件色（开关、分段选中、选择标记）是单独一套；Mochi 外观下沿用外层的值，

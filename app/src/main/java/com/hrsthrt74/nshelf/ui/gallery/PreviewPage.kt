@@ -18,6 +18,10 @@
 
 package com.hrsthrt74.nshelf.ui.gallery
 
+import ui.feice.mochi.effect.glass.LocalMochiBackdrop
+import ui.feice.mochi.effect.glass.mochiBackdropSource
+import ui.feice.mochi.effect.glass.rememberMochiBarBackdrop
+import androidx.compose.runtime.CompositionLocalProvider
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -770,8 +774,11 @@ internal fun PreviewPage(
         // ---------- 图片区 ----------
         // 分享面板升起时把图片整体上推（上推半个面板高，视觉上像被面板托起来），尺寸不变；
         // 全在绘制层里读进度，拖动时不会重组
+        // 只采样当前预览媒体，避免玻璃透出下层图库或叠加操作栏自身。
+        val previewBackdrop = rememberMochiBarBackdrop(themedBackground)
         Box(
             Modifier
+                .mochiBackdropSource(previewBackdrop)
                 .fillMaxSize()
                 .clipToBounds()
                 .then(dismissDragModifier)
@@ -877,135 +884,137 @@ internal fun PreviewPage(
         // 面板展开时不铺全屏点击遮罩：那层会连按下事件一起吃掉，横滑就传不到 HorizontalPager。
         // 收面板只认两种操作：面板上的下滑手势、返回键。点图片空白处什么都不做。
 
-        // 沉浸时整条栏淡出。用 AnimatedVisibility 而不是把 alpha 调成 0：
-        // 淡出后它连同里面的返回按钮一起移出组合，不再吃点击，
-        // 于是点屏幕顶部也能把 UI 叫回来（否则那一块永远是按钮，点了没反应）
-        AnimatedVisibility(
-            visible = !immersive,
-            enter = fadeIn(tween(durationMillis = 200)),
-            exit = fadeOut(tween(durationMillis = 160)),
-            modifier = Modifier.graphicsLayer { alpha = backgroundAlpha() },
-        ) {
-            PreviewTitleBar(
-                isLandscape = isLandscape,
-                title = "${pagerState.currentPage + 1} / ${items.size}",
-                subtitle = currentItem?.let { formatFullTime(context, it.dateAdded * 1000L) },
-                onBack = { dismissing = true },
-                actions = {
-                    // 旋转按钮自己站一颗：竖屏时右边就它一个，横屏时它和下面那组操作分开 ——
-                    // 它管的是「这块画面怎么摆」，分享 / 删除 / 更多管的是「拿这张图做什么」，
-                    // 混进同一枚胶囊会让人以为它们是一套东西
-                    MochiBarIconButton(
-                        onClick = onRotate,
-                        // 拿不到宿主 Activity 就没法转（正常情况下不会），别让按钮点了没反应
-                        enabled = hostActivity != null,
+        CompositionLocalProvider(LocalMochiBackdrop provides previewBackdrop) {
+            // 沉浸时整条栏淡出。用 AnimatedVisibility 而不是把 alpha 调成 0：
+            // 淡出后它连同里面的返回按钮一起移出组合，不再吃点击，
+            // 于是点屏幕顶部也能把 UI 叫回来（否则那一块永远是按钮，点了没反应）
+            AnimatedVisibility(
+                visible = !immersive,
+                enter = fadeIn(tween(durationMillis = 200)),
+                exit = fadeOut(tween(durationMillis = 160)),
+                modifier = Modifier.graphicsLayer { alpha = backgroundAlpha() },
+            ) {
+                PreviewTitleBar(
+                    isLandscape = isLandscape,
+                    title = "${pagerState.currentPage + 1} / ${items.size}",
+                    subtitle = currentItem?.let { formatFullTime(context, it.dateAdded * 1000L) },
+                    onBack = { dismissing = true },
+                    actions = {
+                        // 旋转按钮自己站一颗：竖屏时右边就它一个，横屏时它和下面那组操作分开 ——
+                        // 它管的是「这块画面怎么摆」，分享 / 删除 / 更多管的是「拿这张图做什么」，
+                        // 混进同一枚胶囊会让人以为它们是一套东西
+                        MochiBarIconButton(
+                            onClick = onRotate,
+                            // 拿不到宿主 Activity 就没法转（正常情况下不会），别让按钮点了没反应
+                            enabled = hostActivity != null,
+                        ) {
+                            MochiLucideIcon(
+                                name = rotationIcon,
+                                size = 22.dp,
+                                contentDescription = rotationLabel,
+                            )
+                        }
+                        if (isLandscape) {
+                            // 横屏：底栏那一条没地方待了（屏幕本来就矮），整组搬进顶栏 ——
+                            // 三格共用一枚胶囊，贴屏幕右边缘收尾，和左边的返回按钮一左一右撑住顶栏
+                            PreviewActionGroup(
+                                onShare = onShareAction,
+                                deleteExpanded = deleteMenuExpanded,
+                                onDeleteExpandedChange = onDeleteExpandedChange,
+                                deleteActions = deleteActions,
+                                moreExpanded = moreExpanded,
+                                onMoreExpandedChange = onMoreExpandedChange,
+                                moreItems = moreItems,
+                                onMoreItemClick = onMoreItemClick,
+                                moreMounted = moreMenuMounted,
+                            )
+                        }
+                    },
+                )
+            }
+
+            // ---------- 底栏 ----------
+            // 和顶栏共用同一个「沉浸时隐去」，淡出后一起移出组合
+            AnimatedVisibility(
+                visible = !immersive,
+                enter = fadeIn(tween(durationMillis = 200)),
+                exit = fadeOut(tween(durationMillis = 160)),
+                modifier = Modifier.align(Alignment.BottomCenter).graphicsLayer { alpha = backgroundAlpha() },
+            ) {
+                // 视频页在这条底栏上面再长出一条控制条（播放 / 进度 / 静音）。
+                // 整列的 alpha 跟着面板升降走 —— 分享面板升起来时，控制条也得一起退场，
+                // 否则它会浮在面板上面，看着像穿帮
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer { alpha = 1f - progress },
+                ) {
+                    // 控制条的进出只由「是不是视频页」决定，用展开 / 收起动画。
+                    //
+                    // 这里**不能**给整列套 animateContentSize：那个东西会把「控制条自己被按住展开」
+                    // 也算成一次尺寸变化，然后按住高度不给，内容只能往下溢出去 ——
+                    // 表现就是拖进度时操作栏先被挤下去、再被顶回来。上面这一层只管页面切换，
+                    // 控制条内部的高度变化让它自己 immediate 地报给父级
+                    AnimatedVisibility(
+                        visible = isVideoPage,
+                        enter = fadeIn(tween(durationMillis = 160)) + expandVertically(tween(durationMillis = 200)),
+                        exit = fadeOut(tween(durationMillis = 120)) + shrinkVertically(tween(durationMillis = 160)),
                     ) {
-                        MochiLucideIcon(
-                            name = rotationIcon,
-                            size = 22.dp,
-                            contentDescription = rotationLabel,
+                        // AnimatedVisibility 的 content 是叠着放的（多个子项会重叠），所以间距
+                        // 用 padding 而不是再塞一个 Spacer —— 底部那 8dp 是它和操作栏之间的那条缝。
+                        //
+                        // 横屏没有操作栏兜底，底边直接就是屏幕：系统导航栏那一段得自己补回来，
+                        // 否则手势条会压在进度条上（竖屏时这段由下面的 MochiBottomToolbar 给）
+                        VideoControlBar(
+                            state = videoState,
+                            onScrubChange = { videoScrubbing = it },
+                            modifier = Modifier.padding(
+                                start = 16.dp,
+                                end = 16.dp,
+                                bottom = if (isLandscape) navBottom + 8.dp else 8.dp,
+                            ),
                         )
                     }
-                    if (isLandscape) {
-                        // 横屏：底栏那一条没地方待了（屏幕本来就矮），整组搬进顶栏 ——
-                        // 三格共用一枚胶囊，贴屏幕右边缘收尾，和左边的返回按钮一左一右撑住顶栏
-                        PreviewActionGroup(
+
+                    // 横屏时这一条整个让出来：操作栏已经搬进顶栏（见 PreviewTitleBar 的 actions）。
+                    // 屏幕本来就不高，省下这一条画面能多露一截；图片页在横屏下于是没有任何底栏，
+                    // 画面一直铺到屏幕下缘
+                    if (!isLandscape) {
+                        // 底栏和图库编辑态共用同一个组件（见 GalleryActionBar）：分享 / 删除两格一样，
+                        // 「更多」这一格只有预览页有，通过 more 挂进来
+                        GalleryActionBar(
                             onShare = onShareAction,
                             deleteExpanded = deleteMenuExpanded,
                             onDeleteExpandedChange = onDeleteExpandedChange,
                             deleteActions = deleteActions,
-                            moreExpanded = moreExpanded,
-                            onMoreExpandedChange = onMoreExpandedChange,
-                            moreItems = moreItems,
-                            onMoreItemClick = onMoreItemClick,
-                            moreMounted = moreMenuMounted,
-                        )
-                    }
-                },
-            )
-        }
-
-        // ---------- 底栏 ----------
-        // 和顶栏共用同一个「沉浸时隐去」，淡出后一起移出组合
-        AnimatedVisibility(
-            visible = !immersive,
-            enter = fadeIn(tween(durationMillis = 200)),
-            exit = fadeOut(tween(durationMillis = 160)),
-            modifier = Modifier.align(Alignment.BottomCenter).graphicsLayer { alpha = backgroundAlpha() },
-        ) {
-            // 视频页在这条底栏上面再长出一条控制条（播放 / 进度 / 静音）。
-            // 整列的 alpha 跟着面板升降走 —— 分享面板升起来时，控制条也得一起退场，
-            // 否则它会浮在面板上面，看着像穿帮
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .graphicsLayer { alpha = 1f - progress },
-            ) {
-                // 控制条的进出只由「是不是视频页」决定，用展开 / 收起动画。
-                //
-                // 这里**不能**给整列套 animateContentSize：那个东西会把「控制条自己被按住展开」
-                // 也算成一次尺寸变化，然后按住高度不给，内容只能往下溢出去 ——
-                // 表现就是拖进度时操作栏先被挤下去、再被顶回来。上面这一层只管页面切换，
-                // 控制条内部的高度变化让它自己 immediate 地报给父级
-                AnimatedVisibility(
-                    visible = isVideoPage,
-                    enter = fadeIn(tween(durationMillis = 160)) + expandVertically(tween(durationMillis = 200)),
-                    exit = fadeOut(tween(durationMillis = 120)) + shrinkVertically(tween(durationMillis = 160)),
-                ) {
-                    // AnimatedVisibility 的 content 是叠着放的（多个子项会重叠），所以间距
-                    // 用 padding 而不是再塞一个 Spacer —— 底部那 8dp 是它和操作栏之间的那条缝。
-                    //
-                    // 横屏没有操作栏兜底，底边直接就是屏幕：系统导航栏那一段得自己补回来，
-                    // 否则手势条会压在进度条上（竖屏时这段由下面的 MochiBottomToolbar 给）
-                    VideoControlBar(
-                        state = videoState,
-                        onScrubChange = { videoScrubbing = it },
-                        modifier = Modifier.padding(
-                            start = 16.dp,
-                            end = 16.dp,
-                            bottom = if (isLandscape) navBottom + 8.dp else 8.dp,
-                        ),
-                    )
-                }
-
-                // 横屏时这一条整个让出来：操作栏已经搬进顶栏（见 PreviewTitleBar 的 actions）。
-                // 屏幕本来就不高，省下这一条画面能多露一截；图片页在横屏下于是没有任何底栏，
-                // 画面一直铺到屏幕下缘
-                if (!isLandscape) {
-                    // 底栏和图库编辑态共用同一个组件（见 GalleryActionBar）：分享 / 删除两格一样，
-                    // 「更多」这一格只有预览页有，通过 more 挂进来
-                    GalleryActionBar(
-                        onShare = onShareAction,
-                        deleteExpanded = deleteMenuExpanded,
-                        onDeleteExpandedChange = onDeleteExpandedChange,
-                        deleteActions = deleteActions,
-                        // 看图上没有可滚动的内容，不需要栏自带的那条往上渐隐底色
-                        edgeColor = Color.Transparent,
-                    ) {
-                        // 「更多」自己不是按钮：点击交给下拉，面板从这一格长出来。
-                        // 点掉菜单里的项之后先把下拉摘出组合（见 moreMenuMounted）：
-                        // 不摘的话那层窗口级的浮层会一直飘在升起的面板上
-                        if (moreMenuMounted) {
-                            MoreActionSlot(
-                                expanded = moreExpanded,
-                                onExpandedChange = onMoreExpandedChange,
-                                items = moreItems,
-                                onItemClick = onMoreItemClick,
-                            ) {
+                            // 看图上没有可滚动的内容，不需要栏自带的那条往上渐隐底色
+                            edgeColor = Color.Transparent,
+                        ) {
+                            // 「更多」自己不是按钮：点击交给下拉，面板从这一格长出来。
+                            // 点掉菜单里的项之后先把下拉摘出组合（见 moreMenuMounted）：
+                            // 不摘的话那层窗口级的浮层会一直飘在升起的面板上
+                            if (moreMenuMounted) {
+                                MoreActionSlot(
+                                    expanded = moreExpanded,
+                                    onExpandedChange = onMoreExpandedChange,
+                                    items = moreItems,
+                                    onItemClick = onMoreItemClick,
+                                ) {
+                                    GalleryActionItem(
+                                        label = "更多",
+                                        icon = "ellipsis",
+                                        onClick = null,
+                                    )
+                                }
+                            } else {
+                                // 下拉刚被摘掉、面板还在上面的时候这一格退化成静态格子：
+                                // 尺寸和样式一模一样，胶囊不会忽然少一格
                                 GalleryActionItem(
                                     label = "更多",
                                     icon = "ellipsis",
                                     onClick = null,
                                 )
                             }
-                        } else {
-                            // 下拉刚被摘掉、面板还在上面的时候这一格退化成静态格子：
-                            // 尺寸和样式一模一样，胶囊不会忽然少一格
-                            GalleryActionItem(
-                                label = "更多",
-                                icon = "ellipsis",
-                                onClick = null,
-                            )
                         }
                     }
                 }
