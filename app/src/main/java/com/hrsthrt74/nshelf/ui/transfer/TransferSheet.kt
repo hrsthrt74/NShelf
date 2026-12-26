@@ -82,6 +82,7 @@ import com.hrsthrt74.nshelf.ui.share.shareMedia
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
+import ui.feice.mochi.basic.LocalMochiSheetPresentation
 import ui.feice.mochi.basic.MochiActivityIndicator
 import ui.feice.mochi.basic.MochiBarButton
 import ui.feice.mochi.basic.MochiBarIconButton
@@ -90,7 +91,9 @@ import ui.feice.mochi.basic.MochiCheckbox
 import ui.feice.mochi.basic.MochiCheckboxDefaults
 import ui.feice.mochi.basic.MochiProgressRing
 import ui.feice.mochi.basic.MochiSheet
+import ui.feice.mochi.basic.MochiSheetDefaults
 import ui.feice.mochi.basic.MochiSheetHeader
+import ui.feice.mochi.basic.MochiSheetPresentation
 import ui.feice.mochi.basic.MochiSheetState
 import ui.feice.mochi.basic.MochiSkeleton
 import ui.feice.mochi.basic.Text
@@ -199,6 +202,34 @@ internal fun scanFrameLimit(windowHeight: Dp, navigation: Dp, lineHeight: Dp): D
     val caption = 16.dp + lineHeight
     // 手机横屏或极矮分屏下仍给镜头留出画面，提示文字可以随面板上拉查看。
     return (mediumBodyHeight(windowHeight, navigation) - caption).coerceAtLeast(64.dp)
+}
+
+/**
+ * 宽屏居中面板（平板、折叠屏展开、横屏宽窗）的取景框上限。
+ *
+ * 居中面板由 MochiSheet 按面板自身的固定高度测量，不再是「窗口的一半」：外层 [BoxWithConstraints]
+ * 量到的 [bodyHeight] 已经扣掉了标题栏，这里再扣上下留白就是可见正文高度。再减去取景框底下
+ * 那行提示（16dp 间距 + 行高），剩下的高度可以全部给正方形取景框；宽度上限仍由 ScanBody 的
+ * `maxWidth * 0.75` 限制，所以不会顶到面板两侧。
+ */
+internal fun centeredScanFrameLimit(bodyHeight: Dp, lineHeight: Dp): Dp {
+    val caption = 16.dp + lineHeight
+    return (bodyHeight - caption).coerceAtLeast(64.dp)
+}
+
+/**
+ * 当前传输面板是不是宽屏居中形态。判断口径与 MochiSheet 的 Adaptive 一致：
+ * 宿主通过 LocalMochiSheetPresentation 提供呈现方式时以宿主为准，否则旧重载固定是 Bottom。
+ */
+@Composable
+private fun isCenteredTransferSheet(): Boolean {
+    val presentation = LocalMochiSheetPresentation.current ?: MochiSheetPresentation.Bottom
+    val windowWidth = LocalWindowInfo.current.containerDpSize.width
+    return when (presentation) {
+        MochiSheetPresentation.Centered -> true
+        MochiSheetPresentation.Bottom -> false
+        MochiSheetPresentation.Adaptive -> windowWidth >= MochiSheetDefaults.CenteredBreakpoint
+    }
 }
 
 /**
@@ -356,64 +387,88 @@ fun TransferSheet(
         // 正文自己排，不用 MochiSheetContent：它会把整块内容测成「面板宽 − 两侧内缩」，
         // 横滑列表的滚动视口跟着缩在里头，滑到边上会停在一块留白上（见 [SHEET_CONTENT_INSET]）。
         // 平板上把横滑视口和顶栏一起居中，列表自己的留白仍放在横滑区里。
-        Column(
+        //
+        // 外层 BoxWithConstraints 带 weight：MochiSheet 用固定高度测量整块面板内容
+        // （底部抽屉按最高一档，居中模态按居中面板高度），标题栏量完后剩下的就是这里的 maxHeight。
+        // 居中面板的可见高度就是这块高度，取景框和预览区直接按它算；
+        // 底部抽屉半屏时只能看到窗口下半截，仍用 [scanFrameLimit] / [previewBodyHeight] 的窗口公式。
+        val centeredSheet = isCenteredTransferSheet()
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                // 放不下时能竖着滚：滚到顶再往下拖、往上推还没到最高一档时，拖的是面板（见 MochiSheet）
-                .verticalScroll(rememberScrollState())
-                .sheetContentWidth()
-                // 顶部留白统一由这一层给：header 下沿到状态区总共 16dp，里面不再叠第二层 padding
-                .padding(top = SHEET_CONTENT_TOP, bottom = SHEET_CONTENT_INSET),
+                .weight(1f),
         ) {
-            // 取景框和状态内容是两块完全不同的东西，硬切太突然。
-            // 这里用纯淡入淡出（blur = 0、scale = 1）：相机是 AndroidView，Compose 的模糊对它不生效，
-            // 半糊半清楚比不糊更难看；尺寸还是由 MochiBlurCrossfade 平滑过渡 —— 两屏高度不同，硬换会跳一下。
-            MochiBlurCrossfade(
-                targetState = scanning,
-                transition = SheetFade,
-                modifier = Modifier.fillMaxWidth(),
-            ) { scan ->
-                if (scan) {
-                    // 取景框自己不带容器（原来直接摆在面板的 Column 里），这里给它垫一个
-                    Column(Modifier.fillMaxWidth()) {
-                        // 只给方框限宽，提示和错误文案继续使用整行。
-                        ScanBody(
-                            maxFrameSide = scanFrameLimit(),
-                            onScanned = onScanned,
-                            zoomPreset = zoomPreset,
-                        )
-                    }
-                } else {
-                    TransferDetails(
-                        state = state,
-                        bodyHeight = previewBodyHeight(),
-                        selecting = expanded && !single,
-                        selection = {
-                            MediaStrip(
-                                items = savedItems,
-                                selected = selected,
-                                onToggle = { item ->
-                                    selected = if (item.uri in selected) {
-                                        selected - item.uri
-                                    } else {
-                                        selected + item.uri
-                                    }
-                                },
+            val centeredBodyHeight: Dp? = if (centeredSheet && maxHeight != Dp.Infinity) {
+                // 正文 Column 的上下 padding 在滚动容器里面，对一屏能放下的内容也要先扣掉。
+                (maxHeight - SHEET_CONTENT_TOP - SHEET_CONTENT_INSET).coerceAtLeast(0.dp)
+            } else {
+                null
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    // 放不下时能竖着滚：滚到顶再往下拖、往上推还没到最高一档时，拖的是面板（见 MochiSheet）
+                    .verticalScroll(rememberScrollState())
+                    .sheetContentWidth()
+                    // 顶部留白统一由这一层给：header 下沿到状态区总共 16dp，里面不再叠第二层 padding
+                    .padding(top = SHEET_CONTENT_TOP, bottom = SHEET_CONTENT_INSET),
+            ) {
+                // 取景框和状态内容是两块完全不同的东西，硬切太突然。
+                // 这里用纯淡入淡出（blur = 0、scale = 1）：相机是 AndroidView，Compose 的模糊对它不生效，
+                // 半糊半清楚比不糊更难看；尺寸还是由 MochiBlurCrossfade 平滑过渡 —— 两屏高度不同，硬换会跳一下。
+                MochiBlurCrossfade(
+                    targetState = scanning,
+                    transition = SheetFade,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { scan ->
+                    if (scan) {
+                        val lineHeight = with(LocalDensity.current) { MochiTheme.textStyles.footnote.lineHeight.toDp() }
+                        val frameLimit = if (centeredBodyHeight != null) {
+                            centeredScanFrameLimit(centeredBodyHeight, lineHeight)
+                        } else {
+                            scanFrameLimit()
+                        }
+                        // 取景框自己不带容器（原来直接摆在面板的 Column 里），这里给它垫一个
+                        Column(Modifier.fillMaxWidth()) {
+                            // 只给方框限宽，提示和错误文案继续使用整行。
+                            ScanBody(
+                                maxFrameSide = frameLimit,
+                                onScanned = onScanned,
+                                zoomPreset = zoomPreset,
                             )
-                        },
-                    ) {
-                        SheetActions(
+                        }
+                    } else {
+                        TransferDetails(
                             state = state,
-                            shareMode = shareMode,
-                            expanded = expanded,
-                            picked = picked,
-                            onReconnect = onReconnect,
-                            onShareStart = ::startShare,
-                            onShare = { app, entry ->
-                                sharePicked(app.packageName, entry?.component)
+                            bodyHeight = centeredBodyHeight ?: previewBodyHeight(),
+                            selecting = expanded && !single,
+                            selection = {
+                                MediaStrip(
+                                    items = savedItems,
+                                    selected = selected,
+                                    onToggle = { item ->
+                                        selected = if (item.uri in selected) {
+                                            selected - item.uri
+                                        } else {
+                                            selected + item.uri
+                                        }
+                                    },
+                                )
                             },
-                            onSystemShare = { sharePicked(packageName = null) },
-                        )
+                        ) {
+                            SheetActions(
+                                state = state,
+                                shareMode = shareMode,
+                                expanded = expanded,
+                                picked = picked,
+                                onReconnect = onReconnect,
+                                onShareStart = ::startShare,
+                                onShare = { app, entry ->
+                                    sharePicked(app.packageName, entry?.component)
+                                },
+                                onSystemShare = { sharePicked(packageName = null) },
+                            )
+                        }
                     }
                 }
             }

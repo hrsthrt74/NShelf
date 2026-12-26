@@ -96,7 +96,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import ui.feice.mochi.anim.MochiMotionTokens
+import ui.feice.mochi.basic.LocalMochiSheetPresentation
 import ui.feice.mochi.basic.MochiSheetDetent
+import ui.feice.mochi.basic.MochiSheetPresentation
 import ui.feice.mochi.basic.MochiTabBarDefaults
 import ui.feice.mochi.basic.MochiTabItem
 import ui.feice.mochi.basic.MochiToastHost
@@ -520,6 +522,11 @@ fun NShelfApp(appReady: MutableState<Boolean>) {
                             animationSpec = MochiMotionTokens.Control,
                         )
                         MochiTabScaffold(
+                            // 只有「传输 / 图库」两个顶层入口，不常驻窄侧栏占用横向空间：
+                            // 宽屏、平板和横屏也始终用底部标签栏（MochiTabScaffold 默认会在 600dp
+                            // 以上自动换成 MochiNavigationRail，这里显式关掉）。MochiSidebar /
+                            // MochiSidebarStyle.Docked 那套带目录的宽侧栏本应用没有使用。
+                            adaptiveNavigation = false,
                             // 骨架连同标签栏一起往下滑（只画不动布局：网格不会重新排版）
                             modifier = Modifier.graphicsLayer { translationY = barSlide },
                             items = tabs,
@@ -963,6 +970,11 @@ private fun AppTheme(
     CompositionLocalProvider(
         LocalMochiControlPalette provides controlPalette,
         LocalIosPalette provides iosPalette,
+        // 面板呈现方式：窄屏手机保持底部抽屉；当前窗口宽度达到 600dp（平板、折叠屏展开、
+        // 横屏宽窗）时四个面板自动切成居中模态面板（最大约 624×680dp、32dp 圆角），
+        // 背后页面只加遮罩、不再整页缩退。旧版 MochiSheet 调用默认固定 Bottom，所以统一
+        // 在这里提供 Adaptive，不用逐个改四个面板的调用点，也避免以后再漏。
+        LocalMochiSheetPresentation provides MochiSheetPresentation.Adaptive,
     ) {
         MochiTheme(
             colors = colors,

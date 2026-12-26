@@ -67,4 +67,25 @@ class ScanFrameTest {
             assertTrue("横屏取景框应避开下沿", 70.dp + 16.dp + side <= height.dp / 2 - 8.dp)
         }
     }
+
+    @Test
+    fun centeredSheetUsesVisibleBodyHeight() {
+        // 平板横屏居中面板约 622dp 高：扣掉 54dp 标题栏后 Box 量到 568dp，正文再去掉上下 36dp 留白 = 532dp。
+        // 取景框应能放大到接近正文全高，而不是沿用半屏公式算出的 ~195dp。
+        for (line in listOf(18, 30)) {
+            val body = 532.dp
+            val side = centeredScanFrameLimit(body, line.dp)
+            assertTrue("居中面板取景框应明显大于旧的半屏值", side > 400.dp)
+            assertTrue("取景框和提示仍要留在正文内", side + 16.dp + line.dp <= body)
+        }
+    }
+
+    @Test
+    fun centeredSheetShortWindowStillKeepsCaptionVisible() {
+        // 上下分屏等矮窗口下按实际剩余高度收窄，不挤掉提示；极矮时至少保留完整画面。
+        val body = 200.dp
+        val side = centeredScanFrameLimit(body, 30.dp)
+        assertTrue("矮窗口下取景框加提示不超过正文", side + 16.dp + 30.dp <= body)
+        assertTrue("极矮窗口仍保留基本取景框", centeredScanFrameLimit(60.dp, 30.dp) >= 64.dp)
+    }
 }
